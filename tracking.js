@@ -63,11 +63,7 @@ window.sendTrackingEvent = function (vercelEventName, webhookStatus, payload = {
     params.append('message', payload.message || '');
 
     // Determine the most relevant contact
-    let contact = '';
-    if (payload.fakeDoorLeadContact) contact = payload.fakeDoorLeadContact;
-    else if (payload.senderPhone) contact = payload.senderPhone;
-    else if (payload.receiverPhone) contact = payload.receiverPhone;
-
+    const contact = payload.senderPhone || payload.receiverPhone || '';
     params.append('contact', contact);
 
     // 3. Dispatch Webhook

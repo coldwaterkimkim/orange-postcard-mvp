@@ -111,12 +111,6 @@
                 }
             }, [isFlipped]);
 
-            // State for Postcode Modal (Removed)
-
-            // State for Fake Door Modal (Pre-order Lead)
-            const [isFakeDoorOpen, setIsFakeDoorOpen] = useState(false);
-            const [fakeDoorLead, setFakeDoorLead] = useState('');
-
             // Auto-save to localStorage whenever formData changes
             useEffect(() => {
                 localStorage.setItem('letterave_formData', JSON.stringify(formData));
@@ -536,79 +530,17 @@
                                         data-gtm="submit"
                                         onClick={() => {
                                             // Tracking Step 4: Final Payment Button Click
-                                            if (typeof window.sendTrackingEvent === 'function') {
-                                                window.sendTrackingEvent('click_payment', 'Payment_Reached', formData);
+                                            try {
+                                                window.sendTrackingEvent?.('click_payment', 'Payment_Reached', formData);
+                                            } finally {
+                                                window.location.assign('/');
                                             }
-                                            setIsFakeDoorOpen(true);
                                         }}
                                         disabled={!formData.senderPhone}
                                         className="w-full mt-16 bg-[#1A1A1A] text-white py-5 text-center font-black text-xl hover:bg-black transition-colors shadow-xl disabled:bg-gray-300 disabled:cursor-not-allowed"
                                     >
-                                        결제하기 (₩1,500)
+                                        결제하기 (₩3,900)
                                     </button>
-                                </motion.div>
-                            )}
-                        </AnimatePresence>
-
-                        {/* Fake Door Modal */}
-                        <AnimatePresence>
-                            {isFakeDoorOpen && (
-                                <motion.div
-                                    initial={{ opacity: 0 }}
-                                    animate={{ opacity: 1 }}
-                                    exit={{ opacity: 0 }}
-                                    className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4"
-                                >
-                                    <motion.div
-                                        initial={{ scale: 0.95, opacity: 0, y: 20 }}
-                                        animate={{ scale: 1, opacity: 1, y: 0 }}
-                                        exit={{ scale: 0.95, opacity: 0, y: 20 }}
-                                        className="bg-[#F9F8F6] p-8 w-full max-w-sm border border-[#E5E5E5] shadow-2xl relative flex flex-col"
-                                    >
-                                        <button
-                                            onClick={() => setIsFakeDoorOpen(false)}
-                                            className="absolute top-4 right-4 text-2xl font-light text-[#1A1A1A] hover:text-black leading-none"
-                                        >
-                                            ×
-                                        </button>
-
-                                        <h3 className="text-3xl font-black text-[#1A1A1A] mb-4 tracking-tighter">SOLD OUT</h3>
-                                        <p className="text-sm text-[#555555] leading-relaxed mb-6 break-keep">
-                                            준비된 첫 번째 오렌지 매트지 배치가 모두 소진되었습니다. 다음 배치가 오픈될 때, 가장 먼저 이 문장을 실물로 완성할 수 있도록 알려드릴까요?
-                                        </p>
-
-                                        <input
-                                            type="text"
-                                            value={fakeDoorLead}
-                                            onChange={(e) => setFakeDoorLead(e.target.value)}
-                                            placeholder="이메일 또는 전화번호 입력"
-                                            className="border-b border-[#1A1A1A] bg-transparent w-full pb-2 mb-8 text-lg outline-none placeholder:text-[#1A1A1A]/30 text-[#1A1A1A]"
-                                            autoFocus
-                                        />
-
-                                        <button
-                                            onClick={() => {
-                                                const payload = {
-                                                    ...formData,
-                                                    fakeDoorLeadContact: fakeDoorLead
-                                                };
-                                                console.log("Captured Lead Data:", JSON.stringify(payload, null, 2));
-
-                                                // Tracking Step 5: Fake Door Reservation Completion
-                                                if (typeof window.sendTrackingEvent === 'function') {
-                                                    window.sendTrackingEvent('complete_fake_door_reservation', 'Reservation_Completed', payload);
-                                                }
-
-                                                alert("예약이 완료되었습니다.");
-                                                localStorage.removeItem('letterave_formData');
-                                                window.location.href = '/';
-                                            }}
-                                            disabled={!fakeDoorLead.trim()}
-                                            className="w-full bg-[#1A1A1A] text-white py-4 font-bold tracking-widest uppercase active:scale-[0.98] transition-transform disabled:bg-gray-300 disabled:cursor-not-allowed"
-                                        >
-                                            다음 배치 우선 예약하기
-                                        </button>
-                                    </motion.div>
                                 </motion.div>
                             )}
                         </AnimatePresence>
