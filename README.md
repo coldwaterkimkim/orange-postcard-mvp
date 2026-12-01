@@ -42,11 +42,26 @@ MVP 테스트에서 최종 결제 의향 단계 기준 **6% 전환율**을 확�
 
 ## 기술 구성
 
-- HTML, CSS, JavaScript
-- Tailwind CDN
+- 홈페이지는 HTML, CSS, JavaScript로 구성합니다.
+- 엽서 작성 화면은 React와 Framer Motion으로 만들고, esbuild로 배포용 JavaScript를 생성합니다.
+- 두 화면에서 사용하는 Tailwind CSS는 배포 전에 정적 CSS 파일로 생성합니다.
 - Google Tag Manager
 - Vercel Analytics
 - Vercel 배포
+
+## 로컬에서 보기
+
+처음 내려받았을 때는 `npm ci`로 패키지를 설치합니다. 이후에는 프로젝트 폴더에서 아래 명령을 실행하고 [로컬 홈페이지](http://127.0.0.1:8000/)를 엽니다. 로컬 서버에는 Python 3가 필요합니다.
+
+```sh
+npm run dev
+```
+
+이 명령은 두 화면을 빌드한 뒤 서버를 엽니다. 서버가 켜진 동안 소스를 수정했다면 다른 터미널에서 `npm run build`를 실행하고 브라우저를 새로고침합니다.
+
+## 배포
+
+Vercel은 `npm run build`를 실행하고 결과물인 `dist/`를 게시합니다. 홈페이지는 `/`, 엽서 작성 화면은 `/write/`에서 열립니다. 두 화면 모두 같은 사이트에서 빌드된 파일을 불러옵니다.
 
 ## 현재 범위
 
