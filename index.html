@@ -109,12 +109,14 @@
                     margin: 0;
                     opacity: 0;
                     animation: heroFadeIn 0.8s ease-in-out 1.4s forwards;
-                ">지금 떠오른 그 사람에게<br>문자 대신 물성을.</p>
+                ">지금 떠오른 그 사람에게<br>문자 대신 진짜 엽서를.</p>
 
                 <!-- Anim 4: fade-in + warm pulse after, delay 1.8s -->
                 <p id="hero-subcopy-2" style="
                     font-family: 'Pretendard', sans-serif;
-                    font-size: clamp(15px, 4.5vw, 24px);
+                    font-size: clamp(14px, calc(5vw - 2px), 24px);
+                    width: max-content;
+                    white-space: nowrap;
                     font-weight: 400;
                     color: #FFFFFF;
                     line-height: 1.19;
@@ -150,16 +152,15 @@
                             font-size: clamp(14px, 3.5vw, 17px);
                             font-weight: 600;
                             color: #FFFFFF;
-                            background-color: rgba(0, 0, 0, 0.30);
+                            background-color: #111111;
+                            -webkit-tap-highlight-color: transparent;
                             border: none;
                             border-radius: 999px;
                             padding: 14px 32px;
                             cursor: pointer;
                             letter-spacing: -0.01em;
                             white-space: nowrap;
-                            transition: background-color 0.2s ease;
-                        " onmouseover="this.style.backgroundColor='rgba(0,0,0,0.45)'"
-                        onmouseout="this.style.backgroundColor='rgba(0,0,0,0.30)'">지금, 엽서 전달 신청하기</button>
+                        ">지금, 엽서 전달 신청하기</button>
                 </div>
             </div>
 
