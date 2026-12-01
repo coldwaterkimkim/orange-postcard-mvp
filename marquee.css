@@ -1,0 +1,60 @@
+.collage-marquee {
+    /* Whole CSS pixels keep the two 12%-overlapped runs aligned at the wrap. */
+    --collage-width: 657px;
+    --collage-overlap: 79px;
+    overflow: hidden;
+    overflow: clip;
+    touch-action: pan-y pinch-zoom;
+    user-select: none;
+    -webkit-user-select: none;
+    cursor: grab;
+}
+
+.collage-marquee:active {
+    cursor: grabbing;
+}
+
+.collage-marquee:focus-visible {
+    outline: 2px solid #b8550c;
+    outline-offset: -2px;
+}
+
+.collage-track,
+.collage-group {
+    display: flex;
+    width: max-content;
+}
+
+.collage-track {
+    /* Start inside the first tile so its uncovered leading edge never appears. */
+    margin-left: calc(-1 * var(--collage-overlap));
+}
+
+.collage-group,
+.collage-group img {
+    flex: none;
+}
+
+/* The rightmost portraits on an outgoing tile stay in front at each seam. */
+.collage-group {
+    isolation: isolate;
+}
+
+.collage-group:first-child {
+    z-index: 1;
+}
+
+.collage-group img {
+    display: block;
+    width: var(--collage-width);
+    height: auto;
+    max-width: none;
+    margin-right: calc(-1 * var(--collage-overlap));
+}
+
+@media (min-width: 768px) {
+    .collage-marquee {
+        --collage-width: 985px;
+        --collage-overlap: 118px;
+    }
+}

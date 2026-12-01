@@ -7,19 +7,25 @@ document.addEventListener('DOMContentLoaded', () => {
         });
     }
 
-    // ─── Sticky CTA Scroll Detection ─────────────────────────────
-    const stickyCta = document.getElementById('sticky-cta');
-    if (stickyCta) {
-        const toggleStickyCta = () => {
-            if (window.scrollY > 10) {
-                stickyCta.classList.remove('translate-y-full');
-                stickyCta.classList.add('translate-y-0');
-            } else {
-                stickyCta.classList.add('translate-y-full');
-                stickyCta.classList.remove('translate-y-0');
-            }
-        };
-        toggleStickyCta();
-        window.addEventListener('scroll', toggleStickyCta, { passive: true });
+    const offer = document.getElementById('sticky-cta');
+    const hero = document.getElementById('hero-section');
+    const heroButton = document.getElementById('hero-cta-button');
+    if (!offer || !hero || !heroButton) return;
+
+    let buttonBottom = 0;
+    function updateOffer() {
+        const visible = window.scrollY > 0 && window.scrollY >= buttonBottom;
+        offer.classList.toggle('is-visible', visible);
+        offer.inert = !visible;
     }
+
+    function measureHero() {
+        buttonBottom = heroButton.getBoundingClientRect().bottom + window.scrollY;
+        updateOffer();
+    }
+
+    new ResizeObserver(measureHero).observe(hero);
+    window.addEventListener('scroll', updateOffer, { passive: true });
+    window.addEventListener('pageshow', measureHero);
+    measureHero();
 });

@@ -106,7 +106,7 @@
                     // Removed auto-focus so placeholders can be seen.
                     // Tracking Step 2: Form Focus (Start Postcard)
                     if (typeof window.sendTrackingEvent === 'function') {
-                        window.sendTrackingEvent('start_write_postcard', 'Write_Started', formData);
+                        window.sendTrackingEvent('start_write_postcard');
                     }
                 }
             }, [isFlipped]);
@@ -163,7 +163,7 @@
             const nextStep = () => {
                 if (step === 1 && typeof window.sendTrackingEvent === 'function') {
                     // Tracking Step 3: Complete Step 1 / Move to Step 2
-                    window.sendTrackingEvent('complete_write_step_1', 'Write_Step1_Done', formData);
+                    window.sendTrackingEvent('complete_write_step_1');
                 }
                 setStep((prev) => Math.min(prev + 1, 3));
             };
@@ -475,7 +475,7 @@
                                         onClick={() => {
                                             if (typeof window.sendTrackingEvent === 'function') {
                                                 // Tracking Step 3.5: Checkout Reached (Post-address input)
-                                                window.sendTrackingEvent('reach_checkout', 'Checkout_Reached', formData);
+                                                window.sendTrackingEvent('reach_checkout');
                                             }
                                             nextStep();
                                         }}
@@ -531,7 +531,7 @@
                                         onClick={() => {
                                             // Tracking Step 4: Final Payment Button Click
                                             try {
-                                                window.sendTrackingEvent?.('click_payment', 'Payment_Reached', formData);
+                                                window.sendTrackingEvent?.('click_payment');
                                             } finally {
                                                 window.location.assign('/');
                                             }
