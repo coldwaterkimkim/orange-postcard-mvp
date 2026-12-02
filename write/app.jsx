@@ -1,6 +1,65 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { AnimatePresence, motion } from 'framer-motion';
+import { useMessageInput } from './message-input.js';
+import { defaultSuggestions, recipientSuggestions } from './suggestions.js';
+
+function StepButton({ className, children, ...props }) {
+    const [pressed, setPressed] = useState(false);
+    const release = () => setPressed(false);
+    return (
+        <button type="button" {...props} className={`postcard-cta w-full ${className}`}
+            data-pressed={pressed || undefined}
+            onPointerDown={event => {
+                if (event.isPrimary && event.pointerType !== 'mouse') setPressed(true);
+            }}
+            onPointerUp={release} onPointerCancel={release} onLostPointerCapture={release} onBlur={release}>
+            {children}
+        </button>
+    );
+}
+
+function MotionPlaceholder({ starters, fontSize }) {
+    const [text, setText] = useState(() => starters[0].slice(0, 1));
+
+    useEffect(() => {
+        if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+            setText(starters[0]);
+            return;
+        }
+
+        let index = 0;
+        let length = 0;
+        let deleting = false;
+        let timer;
+
+        function tick() {
+            const sentence = starters[index];
+            length += deleting ? -1 : 1;
+            setText(sentence.slice(0, length));
+            let delay = 500 / sentence.length;
+            if (length === sentence.length) {
+                deleting = true;
+                delay = 2000;
+            } else if (length === 0) {
+                deleting = false;
+                index = (index + 1) % starters.length;
+                delay = 500;
+            }
+            timer = window.setTimeout(tick, delay);
+        }
+
+        tick();
+        return () => window.clearTimeout(timer);
+    }, [starters]);
+
+    return (
+        <div aria-hidden="true" className="absolute inset-0 p-8 pt-10 pointer-events-none text-black/30 leading-loose overflow-hidden"
+            style={{ fontSize }}>
+            {text}
+        </div>
+    );
+}
 
 function Wizard() {
     const [step, setStep] = useState(1);
@@ -24,15 +83,10 @@ function Wizard() {
 
     // State for Postcard 3D flip (Step 1)
     const [isFlipped, setIsFlipped] = useState(false);
-    const [selectedFont, setSelectedFont] = useState('handwriting');
+    const [recipient, setRecipient] = useState(null);
+    const suggestions = recipientSuggestions[recipient] ?? defaultSuggestions;
+    const [isPlaceholderVisible, setIsPlaceholderVisible] = useState(true);
     const textareaRef = useRef(null);
-
-    // Mapping for dynamically changing font-family
-    const fontMap = {
-        'typewriter': "'Courier Prime', monospace",
-        'editorial': "'Nanum Myeongjo', serif",
-        'handwriting': "'Gowun Dodum', sans-serif"
-    };
 
     // Focus textarea after flip
     useEffect(() => {
@@ -52,49 +106,24 @@ function Wizard() {
 
     const handleChange = (e) => {
         const { name, value } = e.target;
-        if (name === 'message' && value.length > 150) return; // Enforce 150 char limit
 
         let processedValue = value;
         if (name === 'receiverName' || name === 'senderName') {
             // 숫자와 특수문자 차단 (한글 완성/자모, 영문, 공백 허용)
             processedValue = value.replace(/[^가-힣ㄱ-ㅎㅏ-ㅣa-zA-Z\s]/g, '');
         } else if (name === 'receiverPhone' || name === 'senderPhone') {
-        // 숫자만 남기고 하이픈 포맷팅
-        const onlyNums = value.replace(/[^\d]/g, '');
-        if (onlyNums.length <= 3) processedValue = onlyNums;
-        else if (onlyNums.length <= 7) processedValue = `${onlyNums.slice(0, 3)}-${onlyNums.slice(3)}`;
-        else processedValue = `${onlyNums.slice(0, 3)}-${onlyNums.slice(3, 7)}-${onlyNums.slice(7, 11)}`;
-    }
-
-    // Stop placeholder animation on manual typing
-    if (name === 'message' && value.length > 0) {
-        setIsPlaceholderVisible(false);
-    }
-
-    // Scroll Height Rollback Logic for message overflow
-        if (name === 'message' && textareaRef.current) {
-            const el = textareaRef.current;
-            // Temporary apply value to check height
-            const currentVal = el.value;
-            el.value = processedValue;
-            const isOverflowing = el.scrollHeight > el.clientHeight && dynamicFontSize <= 12;
-            el.value = currentVal; // revert
-            if (isOverflowing) return; // Ignore input if it fundamentally breaks layout at min-size
+            // 숫자만 남기고 하이픈 포맷팅
+            const onlyNums = value.replace(/[^\d]/g, '');
+            if (onlyNums.length <= 3) processedValue = onlyNums;
+            else if (onlyNums.length <= 7) processedValue = `${onlyNums.slice(0, 3)}-${onlyNums.slice(3)}`;
+            else processedValue = `${onlyNums.slice(0, 3)}-${onlyNums.slice(3, 7)}-${onlyNums.slice(7, 11)}`;
         }
 
         setFormData(prev => ({ ...prev, [name]: processedValue }));
     };
 
-    const handleKeyDown = (e) => {
-        if (e.target.name === 'message' && e.key === 'Enter') {
-            const lines = e.target.value.split('\n').length;
-            if (lines >= 5) {
-                e.preventDefault(); // Block more than 5 explicit line breaks
-            }
-        }
-    };
-
     const nextStep = () => {
+        if (step === 1 && !canContinueMessage) return;
         if (step === 1 && typeof window.sendTrackingEvent === 'function') {
             // Tracking Step 3: Complete Step 1 / Move to Step 2
             window.sendTrackingEvent('complete_write_step_1');
@@ -103,14 +132,13 @@ function Wizard() {
     };
     const prevStep = () => setStep((prev) => Math.max(prev - 1, 1));
 
-    const getTextSizeClass = (length) => {
-        if (length > 110) return 'text-sm leading-relaxed';
-        if (length > 60) return 'text-base leading-relaxed';
-        return 'text-lg leading-loose';
-    };
-
     // Dynamic Font Scaling Logic
     const [dynamicFontSize, setDynamicFontSize] = useState(18); // Default text-lg is 18px
+    const { fieldProps, warning, canContinue: canContinueMessage } = useMessageInput(
+        formData.message,
+        message => setFormData(prev => ({ ...prev, message })),
+        dynamicFontSize <= 12,
+    );
 
     useEffect(() => {
         if (textareaRef.current) {
@@ -130,75 +158,15 @@ function Wizard() {
             // If even at 12px it overflows, we can't type more.
             // This creates a physical boundary stop.
         }
-    }, [formData.message, selectedFont]);
+    }, [formData.message, step]);
 
-    // Postcode logic removed
-
-    // Motion Placeholder Logic (Typing Effect)
-    const templates = [
-        "문득 네 생각이 나서 엽서를 보내.",
-        "나에게 쓰는 편지. 이 엽서가 도착할 즈음의 나는...",
-        "지금까지 정말 수고 많았어. 참 잘하고 있어.",
-        "이거 좀 특이해서 한 번 보내봐. 엽서 받고 웃으라고.",
-        "늘 고맙고 미안해. 앞으로도 잘 부탁해.",
-        "오랜만에 안부 전해. 조만간 얼굴 보고 밥이나 먹자.",
-        "요즘 많이 바쁘지? 다치지 말고 항상 건강해라.",
-        "거창한 이유는 없어. 그냥 네가 좋아할 것 같아서 골랐어."
-    ];
-    const [placeholderIndex, setPlaceholderIndex] = useState(0);
-    const [isPlaceholderVisible, setIsPlaceholderVisible] = useState(true);
-    const [displayedText, setDisplayedText] = useState("");
-
-    useEffect(() => {
-        if (!isFlipped || !isPlaceholderVisible || formData.message.length > 0) return;
-
-        let isMounted = true;
-        let currentText = "";
-        let isDeleting = false;
-        let loopNum = 0;
-        let typingTimer;
-
-        const tick = () => {
-            if (!isMounted) return;
-
-            const fullText = templates[loopNum % templates.length];
-            const typeSpeed = 500 / fullText.length; // 500ms total type in/out time
-
-            if (isDeleting) {
-                currentText = fullText.substring(0, currentText.length - 1);
-            } else {
-                currentText = fullText.substring(0, currentText.length + 1);
-            }
-
-            setDisplayedText(currentText);
-
-            let delta = typeSpeed;
-
-            if (!isDeleting && currentText === fullText) {
-                // Hold for 2s at the end of typing
-                delta = 2000;
-                isDeleting = true;
-            } else if (isDeleting && currentText === "") {
-                // Pause for 0.5s before typing next
-                isDeleting = false;
-                loopNum++;
-                setPlaceholderIndex(loopNum % templates.length);
-                delta = 500;
-            }
-
-            typingTimer = setTimeout(tick, delta);
-        };
-
-        typingTimer = setTimeout(tick, 500); // initial small pause
-
-        return () => {
-            isMounted = false;
-            clearTimeout(typingTimer);
-        };
-    }, [isFlipped, isPlaceholderVisible, formData.message.length]);
+    function toggleRecipient(id) {
+        setRecipient(current => current === id ? null : id);
+        setIsPlaceholderVisible(true);
+    }
 
     const handleTapToAdopt = (selectedText, index) => {
-        setFormData(prev => ({ ...prev, message: selectedText, selectedTemplate: `template_${index + 1}` }));
+        setFormData(prev => ({ ...prev, message: selectedText, selectedTemplate: recipient ? `${recipient}_${index + 1}` : `template_${index + 1}` }));
         setIsPlaceholderVisible(false);
 
         if (textareaRef.current) {
@@ -246,10 +214,24 @@ function Wizard() {
                             transition={{ duration: 0.3 }}
                             className="w-full flex-1 flex flex-col items-center justify-center pt-4"
                         >
-                            {/* Centered Microcopy */}
-                            <div className={`text-center text-[#adb5bd] text-[12px] font-medium tracking-tight mb-4 transition-opacity duration-1000 ${isFlipped ? 'opacity-100' : 'opacity-0'}`}>
-                                한 줄만 적어도 마음은 전달됩니다.
-                            </div>
+                            {isFlipped && (
+                                <div className="w-full mb-4">
+                                    <p aria-live="polite" className="text-center text-[#adb5bd] text-[12px] font-medium tracking-tight break-keep">
+                                        {suggestions.prompt}
+                                    </p>
+                                    <div role="group" aria-label="엽서 받는 대상" className="mt-3 flex justify-center gap-1.5">
+                                        {Object.entries(recipientSuggestions).map(([id, option]) => (
+                                            <button key={id} type="button" aria-pressed={recipient === id}
+                                                onClick={() => toggleRecipient(id)}
+                                                className={`rounded-full border px-3.5 py-2 text-xs font-medium whitespace-nowrap transition-colors ${recipient === id
+                                                    ? 'border-[#1A1A1A] bg-[#1A1A1A] text-white'
+                                                    : 'border-[#E5E5E5] bg-white text-[#555555] hover:border-[#555555]'}`}>
+                                                {option.label}
+                                            </button>
+                                        ))}
+                                    </div>
+                                </div>
+                            )}
 
                             {/* 3D Flip Container */}
                             <div className="w-full aspect-[2313/1509] relative perspective-[1500px]" onClick={() => { if (!isFlipped) setIsFlipped(true); }}>
@@ -262,94 +244,75 @@ function Wizard() {
                                         className="absolute inset-0 backface-hidden bg-[url('/assets/real-letter-front-page.webp')] bg-contain bg-no-repeat bg-center flex items-center justify-center cursor-pointer border border-[#E5E5E5] bg-[#F9F8F6]"
                                     >
                                         {!isFlipped && (
-                                            <span className="text-black/60 font-semibold tracking-widest text-sm animate-pulse bg-white/60 px-5 py-3 rounded-full backdrop-blur-md shadow-sm">
+                                            <button type="button" className="text-black/60 font-semibold tracking-widest text-sm animate-pulse bg-white/60 px-5 py-3 rounded-full backdrop-blur-md shadow-sm">
                                                 터치해서 엽서 작성하기
-                                            </span>
+                                            </button>
                                         )}
                                     </div>
 
                                     {/* Back Face */}
                                     <div
+                                        style={{ fontFamily: "'Gowun Dodum', sans-serif" }}
                                         className="absolute inset-0 backface-hidden [transform:rotateY(180deg)] bg-[url('/assets/real-letter-back-page.png')] bg-contain bg-no-repeat bg-center flex flex-col border border-[#E5E5E5] bg-[#F9F8F6]"
                                     >
                                         <textarea
                                             ref={textareaRef}
                                             name="message"
-                                            value={formData.message}
-                                            onChange={handleChange}
-                                            onKeyDown={handleKeyDown}
+                                            aria-label="엽서 본문"
+                                            disabled={!isFlipped}
+                                            {...fieldProps}
                                             onFocus={() => setIsPlaceholderVisible(false)}
-                                            maxLength={150}
                                             placeholder=""
-                                            style={{ fontFamily: fontMap[selectedFont], fontSize: `${dynamicFontSize}px` }}
+                                            style={{ fontSize: dynamicFontSize }}
                                             className={`w-full h-full bg-transparent resize-none outline-none text-[#1A1A1A] p-8 pt-10 overflow-hidden leading-loose text-base md:text-lg z-10 relative`}
                                         />
-                                        {isPlaceholderVisible && formData.message.length === 0 && (
-                                            <div
-                                                className="absolute inset-0 p-8 pt-10 pointer-events-none text-black/30 leading-loose flex items-start"
-                                                style={{
-                                                    fontFamily: fontMap[selectedFont],
-                                                    fontSize: `${dynamicFontSize}px`
-                                                }}
-                                            >
-                                                {displayedText}
-                                            </div>
+                                        {isFlipped && isPlaceholderVisible && !formData.message && (
+                                            <MotionPlaceholder key={recipient ?? 'default'} starters={suggestions.starters} fontSize={dynamicFontSize} />
                                         )}
                                     </div>
                                 </motion.div>
                             </div>
 
                             {/* Tap-to-Adopt Carousel Area */}
-                            <div className={`w-full mt-6 transition-all duration-700 ease-in-out ${isFlipped && formData.message.length === 0 ? 'opacity-100 max-h-[150px]' : 'opacity-0 max-h-0 overflow-hidden mb-0'}`}>
-                                <div className="flex justify-center mb-3">
-                                    <span className="text-[#adb5bd] text-[12px] font-medium tracking-tight">[ 이 문장으로 시작하기 ]</span>
+                            {isFlipped && !formData.message && (
+                                <div className="w-full mt-6">
+                                    <div className="flex justify-center mb-3">
+                                        <span className="text-[#adb5bd] text-[12px] font-medium tracking-tight">[ 이 문장으로 시작하기 ]</span>
+                                    </div>
+                                    <div key={recipient ?? 'default'} className="w-full overflow-x-auto overflow-y-hidden hide-scrollbar flex space-x-3 px-1 py-1 snap-x">
+                                        {suggestions.starters.map((txt, idx) => (
+                                            <button
+                                                key={idx}
+                                                onClick={() => handleTapToAdopt(txt, idx)}
+                                                className="flex-shrink-0 whitespace-nowrap snap-center text-[13px] bg-white border border-[#E5E5E5] px-4 py-2.5 rounded-full shadow-sm text-[#555555] hover:border-[#1A1A1A] hover:text-[#1A1A1A] transition-colors text-left"
+                                            >
+                                                {txt}
+                                            </button>
+                                        ))}
+                                    </div>
                                 </div>
-                                <div className="w-full overflow-x-auto overflow-y-hidden hide-scrollbar flex space-x-3 px-1 py-1 snap-x">
-                                    {templates.map((txt, idx) => (
-                                        <button
-                                            key={idx}
-                                            onClick={() => handleTapToAdopt(txt, idx)}
-                                            className="flex-shrink-0 snap-center text-[13px] bg-white border border-[#E5E5E5] px-4 py-2.5 rounded-full shadow-sm text-[#555555] hover:border-[#1A1A1A] hover:text-[#1A1A1A] transition-colors text-left"
-                                        >
-                                            {txt}
-                                        </button>
-                                    ))}
-                                </div>
-                            </div>
+                            )}
 
                             {/* Content below card */}
                             <div className="flex flex-col items-center w-full mt-4 opacity-0 animate-[fadeIn_0.5s_ease-out_forwards]" style={{ animationDelay: '0.4s' }}>
-                                <div className="flex justify-center w-full mb-6">
+                                <div className="flex justify-center w-full">
                                     <p className="text-center text-sm font-medium text-gray-400">
                                         <span className={formData.message.length >= 150 ? 'text-red-500 font-bold' : ''}>{formData.message.length}</span> <span className="text-gray-300">/ 150</span>
                                     </p>
                                 </div>
 
-                                {/* Font Selection */}
-                                <div className="flex space-x-6">
-                                    {[
-                                        { id: 'typewriter', name: 'Typewriter' },
-                                        { id: 'editorial', name: 'Editorial' },
-                                        { id: 'handwriting', name: 'Handwriting' }
-                                    ].map(font => (
-                                        <button
-                                            key={font.id}
-                                            onClick={() => setSelectedFont(font.id)}
-                                            className={`text-[10px] font-bold uppercase tracking-widest pb-1 border-b transition-colors ${selectedFont === font.id ? 'border-[#1A1A1A] text-[#1A1A1A]' : 'border-transparent text-gray-400 hover:text-black'}`}
-                                        >
-                                            {font.name}
-                                        </button>
-                                    ))}
-                                </div>
+                                <p id="message-warning" role="status" className="text-center text-sm text-[#875012]">
+                                    {warning}
+                                </p>
 
                                 {/* Dynamic CTA Button */}
-                                <button
+                                <StepButton
                                     onClick={nextStep}
-                                    disabled={!formData.message.trim() || formData.message.length > 150}
-                                    className={`w-full mt-10 py-5 text-center font-black text-xl transition-colors shadow-sm disabled:cursor-not-allowed ${formData.message.length > 0 ? 'bg-[#E77115] text-white hover:bg-[#c25e11]' : 'bg-gray-200 text-gray-400'}`}
+                                    disabled={!canContinueMessage}
+                                    className="mt-6"
                                 >
                                     {formData.message.length > 0 ? '이대로 엽서 보내기 ➔' : '마음을 먼저 적어주세요'}
-                                </button>
+                                </StepButton>
                             </div>
                             <style>{`
                                 @keyframes fadeIn {
@@ -405,7 +368,7 @@ function Wizard() {
 
 
 
-                            <button
+                            <StepButton
                                 onClick={() => {
                                     if (typeof window.sendTrackingEvent === 'function') {
                                         // Tracking Step 3.5: Checkout Reached (Post-address input)
@@ -414,10 +377,10 @@ function Wizard() {
                                     nextStep();
                                 }}
                                 disabled={!formData.receiverName || !formData.receiverPhone}
-                                className="w-full mt-12 bg-[#1A1A1A] text-white py-4 text-center font-bold text-lg hover:bg-black transition-colors disabled:bg-gray-300 disabled:cursor-not-allowed"
+                                className="mt-12"
                             >
                                 다음 ➔
-                            </button>
+                            </StepButton>
                         </motion.div>
                     )}
 
@@ -460,7 +423,7 @@ function Wizard() {
                                 </div>
                             </div>
 
-                            <button
+                            <StepButton
                                 data-gtm="submit"
                                 onClick={() => {
                                     // Tracking Step 4: Final Payment Button Click
@@ -471,10 +434,10 @@ function Wizard() {
                                     }
                                 }}
                                 disabled={!formData.senderPhone}
-                                className="w-full mt-16 bg-[#1A1A1A] text-white py-5 text-center font-black text-xl hover:bg-black transition-colors shadow-xl disabled:bg-gray-300 disabled:cursor-not-allowed"
+                                className="mt-16"
                             >
                                 결제하기 (₩3,900)
-                            </button>
+                            </StepButton>
                         </motion.div>
                     )}
                 </AnimatePresence>

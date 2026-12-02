@@ -8,24 +8,16 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     const offer = document.getElementById('sticky-cta');
-    const hero = document.getElementById('hero-section');
-    const heroButton = document.getElementById('hero-cta-button');
-    if (!offer || !hero || !heroButton) return;
+    if (!offer) return;
 
-    let buttonBottom = 0;
     function updateOffer() {
-        const visible = window.scrollY > 0 && window.scrollY >= buttonBottom;
-        offer.classList.toggle('is-visible', visible);
-        offer.inert = !visible;
+        const atTop = window.scrollY <= 0;
+        if (offer.inert === atTop) return;
+        offer.inert = atTop;
+        offer.classList.toggle('is-visible', !atTop);
     }
 
-    function measureHero() {
-        buttonBottom = heroButton.getBoundingClientRect().bottom + window.scrollY;
-        updateOffer();
-    }
-
-    new ResizeObserver(measureHero).observe(hero);
     window.addEventListener('scroll', updateOffer, { passive: true });
-    window.addEventListener('pageshow', measureHero);
-    measureHero();
+    window.addEventListener('pageshow', updateOffer);
+    updateOffer();
 });

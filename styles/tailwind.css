@@ -1,3 +1,23 @@
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
+
+@layer components {
+  .postcard-cta {
+    @apply bg-[#1A1A1A] px-10 py-5 text-center text-lg font-bold tracking-widest text-white transition-colors duration-300;
+  }
+
+  @media (hover: hover) {
+    .postcard-cta:enabled:hover { background-color: #ff4500; }
+  }
+
+  .postcard-cta:enabled:active,
+  .postcard-cta:enabled[data-pressed] {
+    background-color: #ff4500;
+    transition-duration: 0s;
+  }
+
+  .postcard-cta:disabled {
+    @apply cursor-not-allowed bg-gray-200 text-gray-500;
+  }
+}
