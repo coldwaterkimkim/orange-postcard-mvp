@@ -3,6 +3,17 @@
 @tailwind utilities;
 
 @layer components {
+  @media (max-width: 767px) {
+    #root { overflow-x: clip; }
+
+    /* Start the first pill at the postcard's edge, but scroll across the whole screen. */
+    .starter-rail {
+      width: 100vw;
+      margin-inline: calc(50% - 50vw);
+      padding-inline: calc(50vw - 50%);
+    }
+  }
+
   .postcard-cta {
     @apply bg-[#1A1A1A] px-10 py-5 text-center text-lg font-bold tracking-widest text-white transition-colors duration-300;
   }

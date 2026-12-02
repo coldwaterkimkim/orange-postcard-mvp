@@ -112,12 +112,20 @@ export function useMessageInput(message, save, minimumFontSize) {
         }
     }
 
+    function resetInputState() {
+        composing.current = false;
+        pasted.current = null;
+        setComposition(null);
+        setRemovedEmoji(false);
+    }
+
     const warning = containsEmoji
         ? '저장된 글에 그림 이모지가 있어요. 이모지를 지우면 다음 단계로 갈 수 있어요.'
         : removedEmoji ? '손글씨로 옮겨 적을 수 있도록 그림 이모지는 뺐어요.' : '';
     return {
         canContinue: composition === null && !!message.trim() && message.length <= MAX_LENGTH && !containsEmoji,
         warning,
+        resetInputState,
         fieldProps: {
             value: composition ?? message,
             'aria-invalid': containsEmoji || undefined,

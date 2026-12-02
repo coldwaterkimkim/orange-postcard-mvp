@@ -134,7 +134,7 @@ function Wizard() {
 
     // Dynamic Font Scaling Logic
     const [dynamicFontSize, setDynamicFontSize] = useState(18); // Default text-lg is 18px
-    const { fieldProps, warning, canContinue: canContinueMessage } = useMessageInput(
+    const { fieldProps, warning, resetInputState, canContinue: canContinueMessage } = useMessageInput(
         formData.message,
         message => setFormData(prev => ({ ...prev, message })),
         dynamicFontSize <= 12,
@@ -166,15 +166,16 @@ function Wizard() {
     }
 
     const handleTapToAdopt = (selectedText, index) => {
-        setFormData(prev => ({ ...prev, message: selectedText, selectedTemplate: recipient ? `${recipient}_${index + 1}` : `template_${index + 1}` }));
+        resetInputState();
+        setFormData(prev => ({
+            ...prev,
+            message: selectedText,
+            selectedTemplate: recipient ? `${recipient}_${index + 1}` : `template_${index + 1}`,
+        }));
         setIsPlaceholderVisible(false);
-
-        if (textareaRef.current) {
-            textareaRef.current.focus();
-            setTimeout(() => {
-                textareaRef.current.setSelectionRange(selectedText.length, selectedText.length);
-            }, 10);
-        }
+        const field = textareaRef.current;
+        field.focus({ preventScroll: true });
+        field.setSelectionRange(field.value.length, field.value.length);
     };
 
     // Framer motion variants for sliding pages
@@ -185,7 +186,7 @@ function Wizard() {
     };
 
     return (
-        <div className="min-h-screen max-w-[375px] mx-auto bg-[#F9F8F6] relative overflow-x-hidden flex flex-col justify-between shadow-sm">
+        <div className="min-h-screen max-w-[375px] mx-auto bg-[#F9F8F6] relative md:overflow-x-hidden flex flex-col justify-between shadow-sm">
             {/* Header */}
             <header className="p-5 flex items-center justify-between z-10">
                 {step > 1 ? (
@@ -274,12 +275,12 @@ function Wizard() {
                             </div>
 
                             {/* Tap-to-Adopt Carousel Area */}
-                            {isFlipped && !formData.message && (
+                            {isFlipped && (
                                 <div className="w-full mt-6">
                                     <div className="flex justify-center mb-3">
                                         <span className="text-[#adb5bd] text-[12px] font-medium tracking-tight">[ 이 문장으로 시작하기 ]</span>
                                     </div>
-                                    <div key={recipient ?? 'default'} className="w-full overflow-x-auto overflow-y-hidden hide-scrollbar flex space-x-3 px-1 py-1 snap-x">
+                                    <div key={recipient ?? 'default'} className="starter-rail overflow-x-auto overflow-y-hidden hide-scrollbar flex space-x-3 py-1 md:px-1 md:w-full md:snap-x">
                                         {suggestions.starters.map((txt, idx) => (
                                             <button
                                                 key={idx}
