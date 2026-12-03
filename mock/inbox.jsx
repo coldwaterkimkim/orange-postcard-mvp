@@ -1,0 +1,110 @@
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { api } from './client.js';
+import { absoluteOrderLink } from './share.jsx';
+import { displayPhone } from '../write/phone-field.jsx';
+
+const eventNames = {
+    paid: '결제 완료', address: '주소 등록 완료', reminder: '주소 입력 안내',
+    resend: '주문 링크 다시 받기', shipped: '우편 접수 안내',
+};
+const previewTypes = ['reminder', 'resend', 'shipped'];
+const clock = new Intl.DateTimeFormat('ko-KR', {
+    timeZone: 'Asia/Seoul', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit',
+});
+
+function Message({ message }) {
+    const date = new Date(message.createdAt);
+    return <li className="inbox-message">
+        <div className="message-heading"><h3>{eventNames[message.type] || '주문 안내'}</h3>
+            {Number.isFinite(+date) && <time dateTime={date.toISOString()}>{clock.format(date)}</time>}</div>
+        <p className="message-to">받는 번호 · {displayPhone(message.phone)}</p>
+        <p className="message-body">{message.text}</p>
+        <p className="message-order">주문번호 {message.orderId}</p>
+        {message.ownerToken && <a className="text-link" href={absoluteOrderLink('complete', message.ownerToken)}>내 주문 열기</a>}
+    </li>;
+}
+
+export function Inbox() {
+    const [messages, setMessages] = useState(null);
+    const [error, setError] = useState('');
+    const [forbidden, setForbidden] = useState(false);
+    const [orderId, setOrderId] = useState('');
+    const [type, setType] = useState('reminder');
+    const [busy, setBusy] = useState(false);
+    const [feedback, setFeedback] = useState('');
+    const submitLock = useRef(false);
+    const controller = useRef(null);
+    const refresh = useCallback(async () => {
+        controller.current?.abort();
+        const request = new AbortController();
+        controller.current = request;
+        try {
+            const result = await api('inbox', { signal: request.signal });
+            if (request.signal.aborted) return;
+            const list = result.messages.slice().sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+            setMessages(list);
+            setError('');
+            setForbidden(false);
+            setOrderId(current => list.some(m => m.orderId === current) ? current : list[0]?.orderId || '');
+        } catch (e) {
+            if (request.signal.aborted) return;
+            if (e.status === 401 || e.status === 403) {
+                setMessages(null); setForbidden(true);
+                setError('개발 메시지함은 서버를 실행한 Mac의 localhost에서 열어 주세요.');
+            } else setError(e.message);
+        }
+    }, []);
+
+    useEffect(() => {
+        refresh();
+        return () => controller.current?.abort();
+    }, [refresh]);
+
+    useEffect(() => {
+        if (forbidden) return;
+        function visible() { if (!document.hidden) refresh(); }
+        const timer = setInterval(visible, 5000);
+        document.addEventListener('visibilitychange', visible);
+        return () => { clearInterval(timer); document.removeEventListener('visibilitychange', visible); };
+    }, [forbidden, refresh]);
+
+    async function preview(e) {
+        e.preventDefault();
+        if (submitLock.current || !orderId) return;
+        submitLock.current = true;
+        setBusy(true); setFeedback('');
+        try {
+            const result = await api('inbox/preview', { body: { orderId, type } });
+            await refresh();
+            setFeedback(result.created === false ? '현재 주문 상태에서는 샘플이 추가되지 않았어요.'
+                : eventNames[type] + ' 샘플을 메시지함에 추가했어요.');
+        } catch (e) {
+            setFeedback(type === 'reminder' && e.status === 409
+                ? '이미 주소가 등록된 주문에는 주소 입력 안내를 추가할 수 없어요.' : e.message);
+        } finally { setBusy(false); submitLock.current = false; }
+    }
+
+    const orders = [...new Set(messages?.map(m => m.orderId))];
+    return <><h1>개발 메시지함</h1><p className="intro">발신인에게 전달할 주문 알림을 이곳에서 미리 봐요.</p>
+        {error && <p className="error" role="alert">{error}</p>}
+        {!forbidden && <>
+            {messages === null && !error && <p role="status">메시지를 불러오고 있어요…</p>}
+            {orders.length > 0 && <form className="sample-form" onSubmit={preview}>
+                <fieldset disabled={busy}><legend>샘플 알림 만들기</legend>
+                    <label htmlFor="sample-order">주문번호</label>
+                    <select id="sample-order" value={orderId} onChange={e => { setOrderId(e.target.value); setFeedback(''); }}>
+                        {orders.map(id => <option key={id} value={id}>{id}</option>)}</select>
+                    <label htmlFor="sample-type">알림 종류</label>
+                    <select id="sample-type" value={type} onChange={e => { setType(e.target.value); setFeedback(''); }}>
+                        {previewTypes.map(key => <option key={key} value={key}>{eventNames[key]}</option>)}</select>
+                    <button type="submit" className="secondary" disabled={!orderId}>{busy ? '추가하는 중…' : '샘플 추가'}</button>
+                </fieldset>
+                {feedback && <p role="status" className="field-help">{feedback}</p>}
+            </form>}
+            <div className="message-heading"><h2>주문 알림{messages && ' (' + messages.length + ')'}</h2>
+                <button type="button" className="text-button" onClick={refresh}>새로고침</button></div>
+            {messages?.length === 0 && <p className="intro">모의 결제를 승인하면 첫 안내가 여기에 표시돼요.</p>}
+            {messages?.length > 0 && <ul className="inbox-list">{messages.map(message => <Message key={message.id} message={message} />)}</ul>}
+        </>}
+    </>;
+}

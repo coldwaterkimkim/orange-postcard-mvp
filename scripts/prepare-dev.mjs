@@ -17,7 +17,7 @@ await cp('mock/style.css', out + '/build/mock.css');
 await cp('mock/postcode.html', out + '/build/mock-postcode.html');
 const writer = await readFile('write/index.html', 'utf8');
 const writerStyles = writer.match(/<style>[\s\S]*?<\/style>/)[0];
-const routes = { write: '편지 쓰기', pay: '개발용 결제창', complete: '내 주문', address: '엽서 받을 주소' };
+const routes = { write: '편지 쓰기', pay: '개발용 결제창', complete: '내 주문', address: '엽서 받을 주소', inbox: '개발 메시지함' };
 for (const [page, title] of Object.entries(routes)) {
     await mkdir(out + '/' + page, { recursive: true });
     const isWrite = page === 'write';

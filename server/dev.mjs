@@ -59,6 +59,8 @@ async function api(req, path, store) {
     if (req.headers['sec-fetch-site'] && !['same-origin', 'none'].includes(req.headers['sec-fetch-site'])) {
         throw new HttpError(403, '같은 사이트에서 요청해 주세요.');
     }
+    if (req.method === 'GET' && path === '/api/inbox') return store.inbox();
+    if (req.method === 'POST' && path === '/api/inbox/preview') return store.preview(await readJson(req));
     if (req.method === 'POST' && path === '/api/orders') return store.create(await readJson(req));
     if (req.method === 'GET' && path === '/api/order') return store.order(bearer(req));
     if (req.method === 'GET' && path === '/api/address') return store.address(bearer(req));
@@ -122,7 +124,9 @@ export async function start({ host = '0.0.0.0', port = 8000, filename = resolve(
             if (!policy) throw new HttpError(503, '서버를 시작하고 있어요.');
             const context = policy.check(req);
             const path = routePath(req.url);
-            if (path.startsWith('/api/')) json(res, 200, await api(req, path, store, context));
+            const inboxPath = /^\/(?:api\/)?inbox(?:\/|$)/.test(path);
+            if (inboxPath && !context.local) throw new HttpError(403, '테스트 수신함은 이 Mac에서만 열 수 있어요.');
+            if (path.startsWith('/api/')) json(res, 200, await api(req, path, store));
             else if (req.method === 'GET' || req.method === 'HEAD') await servePublic(req, res, path, context, roots);
             else throw new HttpError(405, '지원하지 않는 요청이에요.');
         } catch (error) {

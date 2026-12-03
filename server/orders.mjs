@@ -1,5 +1,6 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
+import { openInbox } from './inbox.mjs';
 import { openAddresses } from './addresses.mjs';
 import { HttpError, fields, orderInput } from './input.mjs';
 
@@ -19,7 +20,8 @@ export function openStore(filename, clock = Date.now) {
         ) STRICT;
         CREATE INDEX IF NOT EXISTS orders_due ON orders(dueAt) WHERE dueAt IS NOT NULL;
     `);
-    const addresses = openAddresses(db);
+    const addresses = transaction(() => openAddresses(db));
+    const inbox = transaction(() => openInbox(db));
     let timer;
 
     function transaction(fn) {
@@ -125,6 +127,18 @@ export function openStore(filename, clock = Date.now) {
             });
             schedule();
             return result;
+        },
+        inbox() {
+            return transaction(() => {
+                settleDue();
+                return inbox.list();
+            });
+        },
+        preview(body) {
+            return transaction(() => {
+                settleDue();
+                return inbox.preview(body);
+            });
         },
         close() {
             clearTimeout(timer);

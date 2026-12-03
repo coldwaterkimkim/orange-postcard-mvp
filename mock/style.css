@@ -47,3 +47,14 @@ body { margin: 0; background: var(--paper); color: var(--ink); font-family: Pret
 .share-options > button { font-size: 16px; color: var(--ink); font-weight: 600; }
 .share-details { padding: 14px; background: #f0ece6; }
 .link-field .secondary { margin-top: 6px; }
+.sample-form { padding: 16px; background: #f0ece6; margin-bottom: 24px; }
+.sample-form fieldset { min-width: 0; }
+.sample-form legend, .inbox-message h3 { font-size: 17px; font-weight: 700; }
+.sample-form label { display: block; font-size: 14px; font-weight: 600; margin: 12px 0 4px; }
+.sample-form select { display: block; width: 100%; min-height: 44px; padding: 8px; border: 1px solid #b8b2aa; background: var(--paper); color: var(--ink); font-size: 16px; }
+.sample-form button { margin-top: 14px; }
+.message-heading { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
+.inbox-list { margin: 8px 0; padding: 0; list-style: none; }
+.inbox-message { padding: 16px 0; border-top: 1px solid var(--line); }
+.inbox-message time, .message-order, .message-to { font-size: 13px; color: var(--muted); }
+.message-body { margin: 12px 0; white-space: pre-line; }
