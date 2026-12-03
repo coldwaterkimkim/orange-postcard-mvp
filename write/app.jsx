@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { AnimatePresence, motion } from 'framer-motion';
 import { useMessageInput } from './message-input.js';
+import { PhoneField, isValidPhone, normalizePhone } from './phone-field.jsx';
 import { defaultSuggestions, recipientSuggestions } from './suggestions.js';
 
 function StepButton({ className, children, ...props }) {
@@ -64,13 +65,7 @@ function MotionPlaceholder({ starters, fontSize }) {
 function Wizard() {
     const [step, setStep] = useState(1);
     const [formData, setFormData] = useState(() => {
-        const saved = localStorage.getItem('letterave_formData');
-        if (saved) {
-            try {
-                return JSON.parse(saved);
-            } catch (e) { console.error('Failed to parse local storage', e); }
-        }
-        return {
+        const defaults = {
             message: '',
             receiverName: '',
             receiverPhone: '',
@@ -79,6 +74,19 @@ function Wizard() {
             senderPhone: '',
             selectedTemplate: 'manual_typing'
         };
+        const saved = localStorage.getItem('letterave_formData');
+        if (!saved) return defaults;
+        try {
+            const draft = JSON.parse(saved);
+            return {
+                ...defaults, ...draft,
+                receiverPhone: normalizePhone(draft.receiverPhone),
+                senderPhone: normalizePhone(draft.senderPhone),
+            };
+        } catch (e) {
+            console.error('Failed to parse local storage', e);
+            return defaults;
+        }
     });
 
     // State for Postcard 3D flip (Step 1)
@@ -104,23 +112,14 @@ function Wizard() {
         localStorage.setItem('letterave_formData', JSON.stringify(formData));
     }, [formData]);
 
-    const handleChange = (e) => {
+    const updateField = (name, value) => setFormData(prev => ({ ...prev, [name]: value }));
+
+    const handleNameChange = (e) => {
         const { name, value } = e.target;
-
-        let processedValue = value;
-        if (name === 'receiverName' || name === 'senderName') {
-            // 숫자와 특수문자 차단 (한글 완성/자모, 영문, 공백 허용)
-            processedValue = value.replace(/[^가-힣ㄱ-ㅎㅏ-ㅣa-zA-Z\s]/g, '');
-        } else if (name === 'receiverPhone' || name === 'senderPhone') {
-            // 숫자만 남기고 하이픈 포맷팅
-            const onlyNums = value.replace(/[^\d]/g, '');
-            if (onlyNums.length <= 3) processedValue = onlyNums;
-            else if (onlyNums.length <= 7) processedValue = `${onlyNums.slice(0, 3)}-${onlyNums.slice(3)}`;
-            else processedValue = `${onlyNums.slice(0, 3)}-${onlyNums.slice(3, 7)}-${onlyNums.slice(7, 11)}`;
-        }
-
-        setFormData(prev => ({ ...prev, [name]: processedValue }));
+        updateField(name, value.replace(/[^가-힣ㄱ-ㅎㅏ-ㅣa-zA-Z\s]/g, ''));
     };
+    const receiverReady = Boolean(formData.receiverName) && isValidPhone('receiverPhone', formData.receiverPhone);
+    const paymentReady = receiverReady && isValidPhone('senderPhone', formData.senderPhone);
 
     const nextStep = () => {
         if (step === 1 && !canContinueMessage) return;
@@ -186,7 +185,7 @@ function Wizard() {
     };
 
     return (
-        <div className="min-h-screen max-w-[375px] mx-auto bg-[#F9F8F6] relative md:overflow-x-hidden flex flex-col justify-between shadow-sm">
+        <div className="min-h-screen max-w-[375px] mx-auto bg-[#F9F8F6] relative md:overflow-x-hidden flex flex-col justify-between md:shadow-sm">
             {/* Header */}
             <header className="p-5 flex items-center justify-between z-10">
                 {step > 1 ? (
@@ -216,21 +215,16 @@ function Wizard() {
                             className="w-full flex-1 flex flex-col items-center justify-center pt-4"
                         >
                             {isFlipped && (
-                                <div className="w-full mb-4">
-                                    <p aria-live="polite" className="text-center text-[#adb5bd] text-[12px] font-medium tracking-tight break-keep">
-                                        {suggestions.prompt}
-                                    </p>
-                                    <div role="group" aria-label="엽서 받는 대상" className="mt-3 flex justify-center gap-1.5">
-                                        {Object.entries(recipientSuggestions).map(([id, option]) => (
-                                            <button key={id} type="button" aria-pressed={recipient === id}
-                                                onClick={() => toggleRecipient(id)}
-                                                className={`rounded-full border px-3.5 py-2 text-xs font-medium whitespace-nowrap transition-colors ${recipient === id
-                                                    ? 'border-[#1A1A1A] bg-[#1A1A1A] text-white'
-                                                    : 'border-[#E5E5E5] bg-white text-[#555555] hover:border-[#555555]'}`}>
-                                                {option.label}
-                                            </button>
-                                        ))}
-                                    </div>
+                                <div role="group" aria-label="엽서 받는 대상" className="w-full mb-4 flex justify-center gap-1.5">
+                                    {Object.entries(recipientSuggestions).map(([id, option]) => (
+                                        <button key={id} type="button" aria-pressed={recipient === id}
+                                            onClick={() => toggleRecipient(id)}
+                                            className={`rounded-full border px-3.5 py-2 text-xs font-medium whitespace-nowrap transition-colors ${recipient === id
+                                                ? 'border-[#1A1A1A] bg-[#1A1A1A] text-white'
+                                                : 'border-[#E5E5E5] bg-white text-[#555555] hover:border-[#555555]'}`}>
+                                            {option.label}
+                                        </button>
+                                    ))}
                                 </div>
                             )}
 
@@ -254,7 +248,7 @@ function Wizard() {
                                     {/* Back Face */}
                                     <div
                                         style={{ fontFamily: "'Gowun Dodum', sans-serif" }}
-                                        className="absolute inset-0 backface-hidden [transform:rotateY(180deg)] bg-[url('/assets/real-letter-back-page.png')] bg-contain bg-no-repeat bg-center flex flex-col border border-[#E5E5E5] bg-[#F9F8F6]"
+                                        className="absolute inset-0 backface-hidden [transform:rotateY(180deg)] bg-[url('/assets/real-letter-back-page.png')] bg-cover bg-no-repeat bg-center flex flex-col border border-[#E5E5E5] bg-[#F9F8F6]"
                                     >
                                         <textarea
                                             ref={textareaRef}
@@ -277,9 +271,9 @@ function Wizard() {
                             {/* Tap-to-Adopt Carousel Area */}
                             {isFlipped && (
                                 <div className="w-full mt-6">
-                                    <div className="flex justify-center mb-3">
-                                        <span className="text-[#adb5bd] text-[12px] font-medium tracking-tight">[ 이 문장으로 시작하기 ]</span>
-                                    </div>
+                                    <p aria-live="polite" className="mb-3 text-center text-[#adb5bd] text-[12px] font-medium tracking-tight break-keep">
+                                        {suggestions.prompt}
+                                    </p>
                                     <div key={recipient ?? 'default'} className="starter-rail overflow-x-auto overflow-y-hidden hide-scrollbar flex space-x-3 py-1 md:px-1 md:w-full md:snap-x">
                                         {suggestions.starters.map((txt, idx) => (
                                             <button
@@ -344,22 +338,12 @@ function Wizard() {
                                         type="text"
                                         name="receiverName"
                                         value={formData.receiverName}
-                                        onChange={handleChange}
+                                        onChange={handleNameChange}
                                         placeholder="홍길동"
                                         className="bg-transparent border-b border-[#E5E5E5] pb-2 outline-none text-xl font-medium focus:border-black transition-colors"
                                     />
                                 </div>
-                                <div className="flex flex-col">
-                                    <label className="text-xs font-bold text-gray-400 mb-2 uppercase tracking-wide">연락처</label>
-                                    <input
-                                        type="tel"
-                                        name="receiverPhone"
-                                        value={formData.receiverPhone}
-                                        onChange={handleChange}
-                                        placeholder="010-0000-0000"
-                                        className="bg-transparent border-b border-[#E5E5E5] pb-2 outline-none text-xl font-medium focus:border-black transition-colors"
-                                    />
-                                </div>
+                                <PhoneField name="receiverPhone" value={formData.receiverPhone} onChange={updateField} />
 
                                 <div className="notice-box" style={{ backgroundColor: '#F8F9FA', padding: '12px', borderRadius: '8px', marginTop: '16px', fontSize: '14px', color: '#495057' }}>
                                     <p style={{ margin: '0', fontWeight: 'bold' }}>안내: 받는 분의 주소는 지금 몰라도 괜찮습니다.</p>
@@ -377,7 +361,7 @@ function Wizard() {
                                     }
                                     nextStep();
                                 }}
-                                disabled={!formData.receiverName || !formData.receiverPhone}
+                                disabled={!receiverReady}
                                 className="mt-12"
                             >
                                 다음 ➔
@@ -405,23 +389,13 @@ function Wizard() {
                                         type="text"
                                         name="senderName"
                                         value={formData.senderName}
-                                        onChange={handleChange}
+                                        onChange={handleNameChange}
                                         placeholder="김철수 (또는 익명)"
                                         className="bg-transparent border-b border-[#E5E5E5] pb-2 outline-none text-xl font-medium focus:border-black transition-colors"
                                     />
                                 </div>
-                                <div className="flex flex-col">
-                                    <label className="text-xs font-bold text-gray-400 mb-2 uppercase tracking-wide">연락처</label>
-                                    <input
-                                        type="tel"
-                                        name="senderPhone"
-                                        value={formData.senderPhone}
-                                        onChange={handleChange}
-                                        placeholder="010-0000-0000"
-                                        className="bg-transparent border-b border-[#E5E5E5] pb-2 outline-none text-xl font-medium focus:border-black transition-colors"
-                                    />
-                                    <p className="text-xs text-gray-400 mt-2">결제 내역 및 발송 현황 안내를 위해 필요합니다.</p>
-                                </div>
+                                <PhoneField name="senderPhone" value={formData.senderPhone} onChange={updateField}
+                                    description="결제 내역 및 발송 현황 안내를 위해 필요합니다." />
                             </div>
 
                             <StepButton
@@ -434,7 +408,7 @@ function Wizard() {
                                         window.location.assign('/');
                                     }
                                 }}
-                                disabled={!formData.senderPhone}
+                                disabled={!paymentReady}
                                 className="mt-16"
                             >
                                 결제하기 (₩3,900)
