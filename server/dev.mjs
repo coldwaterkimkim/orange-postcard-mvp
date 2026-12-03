@@ -1,0 +1,124 @@
+import { createServer } from 'node:http';
+import { mkdirSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { HttpError } from './input.mjs';
+import { networkPolicy } from './network.mjs';
+import { openStore } from './orders.mjs';
+import { servePublic } from './static.mjs';
+
+const project = fileURLToPath(new URL('../', import.meta.url));
+const MAX_BYTES = 8192;
+
+function bearer(req) {
+    const token = /^Bearer ([0-9a-f]{64})$/.exec(req.headers.authorization || '')?.[1];
+    if (!token) throw new HttpError(401, '유효한 링크로 다시 열어 주세요.');
+    return token;
+}
+
+async function readJson(req) {
+    if (!/^application\/json(?:\s*;\s*charset=utf-8)?$/i.test(req.headers['content-type'] || '')) {
+        throw new HttpError(415, 'JSON 형식으로 요청해 주세요.');
+    }
+    const chunks = [];
+    let size = 0;
+    for await (const chunk of req.iterator({ destroyOnReturn: false })) {
+        size += chunk.length;
+        if (size > MAX_BYTES) {
+            req.resume();
+            throw new HttpError(413, '요청이 너무 커요.');
+        }
+        chunks.push(chunk);
+    }
+    try {
+        return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    } catch {
+        throw new HttpError(400, '요청 형식을 확인해 주세요.');
+    }
+}
+
+function json(res, status, value) {
+    res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
+    res.end(JSON.stringify(value));
+}
+
+function routePath(raw) {
+    if (!raw.startsWith('/') || raw.startsWith('//')) throw new HttpError(400, '잘못된 경로예요.');
+    const path = raw.split('?')[0];
+    let decoded;
+    try { decoded = decodeURIComponent(path); } catch { throw new HttpError(400, '잘못된 경로예요.'); }
+    if (/[\\\p{Cc}#?]/u.test(decoded) || /%2f/i.test(path) || decoded.split('/').some(part => part.startsWith('.'))) {
+        throw new HttpError(404, '페이지를 찾을 수 없어요.');
+    }
+    return decoded;
+}
+
+async function api(req, path, store) {
+    if (req.url.includes('?')) throw new HttpError(400, '요청 경로를 확인해 주세요.');
+    if (req.headers['sec-fetch-site'] && !['same-origin', 'none'].includes(req.headers['sec-fetch-site'])) {
+        throw new HttpError(403, '같은 사이트에서 요청해 주세요.');
+    }
+    if (req.method === 'POST' && path === '/api/orders') return store.create(await readJson(req));
+    if (req.method === 'GET' && path === '/api/order') return store.order(bearer(req));
+    if (req.method === 'POST' && path === '/api/mock-payment') return store.pay(bearer(req), await readJson(req));
+    throw new HttpError(404, '요청 경로를 확인해 주세요.');
+}
+
+export async function start({ host = '0.0.0.0', port = 8000, filename = resolve(project, '.postcard-local/orders.sqlite'),
+    roots = [resolve(project, 'dist-dev'), resolve(project, 'dist')], shareOrigin } = {}) {
+    if (filename !== ':memory:') mkdirSync(dirname(filename), { recursive: true, mode: 0o700 });
+    const store = openStore(filename);
+    let policy;
+    const server = createServer({ requestTimeout: 15000, headersTimeout: 10000 }, async (req, res) => {
+        res.setHeader('Cache-Control', 'no-store');
+        res.setHeader('Referrer-Policy', 'no-referrer');
+        res.setHeader('X-Content-Type-Options', 'nosniff');
+        res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
+        try {
+            const context = policy.check(req);
+            const path = routePath(req.url);
+            if (path.startsWith('/api/')) json(res, 200, await api(req, path, store, context));
+            else if (req.method === 'GET' || req.method === 'HEAD') await servePublic(req, res, path, context, roots);
+            else throw new HttpError(405, '지원하지 않는 요청이에요.');
+        } catch (error) {
+            if (res.headersSent || res.destroyed) return res.destroy();
+            if (!(error instanceof HttpError)) console.error('Local mock request failed.');
+            json(res, error instanceof HttpError ? error.status : 500,
+                { error: error instanceof HttpError ? error.message : '요청을 처리하지 못했어요.' });
+        }
+    });
+    try {
+        await new Promise((ready, reject) => {
+            server.once('error', reject);
+            server.listen({ host, port }, ready);
+        });
+        policy = networkPolicy(server.address().port, host, shareOrigin);
+    } catch (error) {
+        server.close();
+        store.close();
+        throw error;
+    }
+    return {
+        port: server.address().port, share: policy.share,
+        async close() {
+            await new Promise(resolve => { server.close(resolve); server.closeAllConnections(); });
+            store.close();
+        },
+    };
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+    process.umask(0o077);
+    try {
+        const app = await start({
+            host: process.env.HOST || '0.0.0.0', port: Number(process.env.PORT || 8000),
+            filename: process.env.POSTCARD_DB || undefined, shareOrigin: process.env.POSTCARD_SHARE_ORIGIN || undefined,
+        });
+        console.log('Local mock server listening on port ' + app.port + (app.share ? ' · LAN ' + app.share : ''));
+        for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => void app.close());
+    } catch (error) {
+        console.error(error.code === 'EADDRINUSE' ? 'Local mock port is already in use.' :
+            'Local mock startup failed. Check the host, port, LAN share origin and database path.');
+        process.exitCode = 1;
+    }
+}

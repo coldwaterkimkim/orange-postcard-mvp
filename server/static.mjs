@@ -1,0 +1,73 @@
+import { open, realpath } from 'node:fs/promises';
+import { extname, join, sep } from 'node:path';
+import { pipeline } from 'node:stream/promises';
+import { randomBytes } from 'node:crypto';
+import { HttpError } from './input.mjs';
+
+const pages = ['/', '/write/', '/pay/', '/complete/', '/address/', '/inbox/'];
+const rootAssets = ['favicon.ico', 'style.css', 'marquee.css', 'main.js', 'marquee.js', 'carousel.js', 'tracking.js'];
+const types = {
+    '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
+    '.css': 'text/css; charset=utf-8', '.ico': 'image/x-icon', '.webp': 'image/webp',
+    '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.svg': 'image/svg+xml',
+    '.woff': 'font/woff', '.woff2': 'font/woff2',
+};
+
+function publicFile(path) {
+    const page = pages.find(page => path === page || path === page + 'index.html');
+    if (page) return page.slice(1) + 'index.html';
+    const file = path.slice(1);
+    if (rootAssets.includes(file)) return file;
+    if (/^build\/[\w/-]+\.(js|css)$/.test(file) ||
+        /^assets\/[\w /.-]+\.(webp|png|jpe?g|svg|woff2?)$/i.test(file)) return file;
+    throw new HttpError(404, '페이지를 찾을 수 없어요.');
+}
+
+async function openPublic(roots, file) {
+    for (const root of roots) {
+        try {
+            const base = await realpath(root);
+            const path = await realpath(join(base, file));
+            if (!path.startsWith(base + sep)) break;
+            const handle = await open(path);
+            if ((await handle.stat()).isFile()) return handle;
+            await handle.close();
+        } catch (error) {
+            if (error.code !== 'ENOENT' && error.code !== 'ENOTDIR') throw error;
+        }
+    }
+    throw new HttpError(404, '페이지를 찾을 수 없어요.');
+}
+
+export async function servePublic(req, res, path, context, roots) {
+    const directory = pages.find(page => page !== '/' && path === page.slice(0, -1));
+    if (directory) {
+        res.writeHead(308, { Location: directory }).end();
+        return;
+    }
+    const file = publicFile(path);
+    const handle = await openPublic(roots, file);
+    try {
+        res.setHeader('Content-Type', types[extname(file)]);
+        if (file.endsWith('.html')) {
+            const nonce = randomBytes(18).toString('base64');
+            const scripts = ["'self'", "'nonce-" + nonce + "'"];
+            const postcodeHosts = 'https://*.daumcdn.net https://*.daum.net https://*.kakao.com https://*.kakaocdn.net';
+            if (file === 'address/index.html' || file === 'complete/index.html') scripts.push('https://t1.daumcdn.net');
+            res.setHeader('Content-Security-Policy', [
+                "default-src 'self'", "base-uri 'none'", "object-src 'none'", "frame-ancestors 'none'",
+                "form-action 'self'", 'script-src ' + scripts.join(' '),
+                "style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://fonts.googleapis.com",
+                "font-src 'self' https://cdn.jsdelivr.net https://fonts.gstatic.com",
+                "img-src 'self' data:", "connect-src 'self'", "frame-src " + postcodeHosts,
+            ].join('; '));
+            const config = '<script nonce="' + nonce + '">window.__POSTCARD_MOCK__=true;window.__POSTCARD_SHARE_ORIGIN__=' +
+                JSON.stringify(context.shareOrigin) + ';</script>';
+            const html = (await handle.readFile('utf8')).replace(/<head\b[^>]*>/i, match => match + config);
+            res.end(req.method === 'HEAD' ? undefined : html);
+        } else if (req.method === 'HEAD') res.end();
+        else await pipeline(handle.createReadStream(), res);
+    } finally {
+        await handle.close();
+    }
+}

@@ -6,7 +6,8 @@
     "build:write": "esbuild write/app.jsx --bundle --minify --platform=browser --target=es2019 --legal-comments=eof --outfile=build/write.js",
     "build": "npm run build:css && npm run build:write && node scripts/prepare-dist.mjs",
     "preview": "python3 -m http.server 8000 --bind 127.0.0.1 --directory dist",
-    "dev": "npm run build && npm run preview"
+    "dev": "npm run build && npm run build:dev --if-present && node server/dev.mjs",
+    "test:server": "node --test server/tests/*.test.mjs"
   },
   "dependencies": {
     "emoji-regex": "10.6.0",
