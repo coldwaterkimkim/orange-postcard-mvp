@@ -56,7 +56,7 @@ export function ShareOptions({ ownerToken, shareToken }) {
     }
 
     return <section className="share-options">
-        <button className="text-button" type="button" aria-expanded={open} aria-controls="address-options" onClick={() => {
+        <button className="postcard-cta action" type="button" aria-expanded={open} aria-controls="address-options" onClick={() => {
             setOpen(!open); setKind(null); setStatus(''); setSelect(0);
         }}>주소를 모르시나요?</button>
         {open && <div id="address-options" className="actions">

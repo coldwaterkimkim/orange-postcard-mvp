@@ -407,13 +407,13 @@ export default function Wizard({ checkout }) {
 
                             <div className="space-y-8">
                                 <div className="flex flex-col">
-                                    <label htmlFor="senderName" className="text-xs font-bold text-gray-400 mb-2 uppercase tracking-wide">보내는 사람 이름 (선택)</label>
+                                    <label htmlFor="senderName" className="text-xs font-bold text-gray-400 mb-2 uppercase tracking-wide">보내는 사람</label>
                                     <input
                                         type="text"
                                         id="senderName" name="senderName"
                                         value={formData.senderName}
                                         onChange={handleNameChange}
-                                        placeholder="김철수 (또는 익명)"
+                                        placeholder="김철수"
                                         className="bg-transparent border-b border-[#E5E5E5] pb-2 outline-none text-xl font-medium focus:border-black transition-colors"
                                     />
                                 </div>
