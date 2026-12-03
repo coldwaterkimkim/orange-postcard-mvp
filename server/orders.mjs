@@ -2,10 +2,9 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { openInbox } from './inbox.mjs';
 import { openAddresses } from './addresses.mjs';
-import { HttpError, fields, orderInput } from './input.mjs';
+import { HttpError, orderInput } from './input.mjs';
 
 const AMOUNT = 3900;
-const DELAY_MS = 2000;
 
 export function openStore(filename, clock = Date.now) {
     const db = new DatabaseSync(filename);
@@ -107,20 +106,13 @@ export function openStore(filename, clock = Date.now) {
                 return addresses.register(token, body);
             });
         },
-        pay(token, body) {
-            fields(body, ['outcome']);
-            const statuses = { approve: 'paid', cancel: 'cancelled', fail: 'failed', delay: 'processing' };
-            if (typeof body.outcome !== 'string' || !Object.hasOwn(statuses, body.outcome)) {
-                throw new HttpError(400, '결제 결과를 확인해 주세요.');
-            }
+        applyPaymentResult(token, { status, dueAt }) {
             const result = transaction(() => {
                 settleDue();
                 const row = byOwner(token);
                 if (row.status === 'paid' || row.status === 'processing') return { status: row.status };
-                const status = statuses[body.outcome];
                 if (status === 'paid') markPaid(row.orderId);
                 else {
-                    const dueAt = status === 'processing' ? clock() + DELAY_MS : null;
                     db.prepare('UPDATE orders SET status=?, dueAt=? WHERE orderId=?').run(status, dueAt, row.orderId);
                 }
                 return { status };

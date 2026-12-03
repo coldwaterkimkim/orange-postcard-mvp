@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { api, orderPath } from './client.js';
+import { api } from './client.js';
 import { orderFields, prepareAttempt, saveAttempt } from './draft.js';
 import { displayPhone } from '../write/phone-field.jsx';
 
@@ -45,7 +45,7 @@ export default function OrderReview({ formData, onClose, onEdit, retry }) {
             const attempt = prepareAttempt(formData);
             const order = await api('orders', { body: { ...orderFields(formData), requestId: attempt.requestId } });
             saveAttempt({ ...attempt, ownerToken: order.ownerToken, orderId: order.orderId });
-            location.assign(orderPath(order.status === 'paid' ? 'complete' : 'pay', order.ownerToken));
+            location.assign(order.checkoutUrl);
         } catch (e) {
             setError(e.message);
             setBusy(false);

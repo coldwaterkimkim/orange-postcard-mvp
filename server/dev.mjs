@@ -4,6 +4,7 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { HttpError } from './input.mjs';
 import { networkPolicy } from './network.mjs';
+import { mockPayment } from './mock-payment.mjs';
 import { openStore } from './orders.mjs';
 import { atPort } from './postcode.mjs';
 import { servePostcode, servePublic } from './static.mjs';
@@ -61,11 +62,14 @@ async function api(req, path, store) {
     }
     if (req.method === 'GET' && path === '/api/inbox') return store.inbox();
     if (req.method === 'POST' && path === '/api/inbox/preview') return store.preview(await readJson(req));
-    if (req.method === 'POST' && path === '/api/orders') return store.create(await readJson(req));
+    if (req.method === 'POST' && path === '/api/orders') {
+        const order = store.create(await readJson(req));
+        return { ...order, checkoutUrl: mockPayment.checkoutUrl(order) };
+    }
     if (req.method === 'GET' && path === '/api/order') return store.order(bearer(req));
     if (req.method === 'GET' && path === '/api/address') return store.address(bearer(req));
     if (req.method === 'POST' && path === '/api/address') return store.registerAddress(bearer(req), await readJson(req));
-    if (req.method === 'POST' && path === '/api/mock-payment') return store.pay(bearer(req), await readJson(req));
+    if (req.method === 'POST' && path === '/api/mock-payment') return store.applyPaymentResult(bearer(req), mockPayment.result(await readJson(req)));
     throw new HttpError(404, '요청 경로를 확인해 주세요.');
 }
 

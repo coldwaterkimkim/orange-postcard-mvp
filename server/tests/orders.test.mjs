@@ -14,8 +14,9 @@ test('concurrent checkout retries share one durable order and the server owns pr
     const results = await Promise.all(Array.from({ length: 6 }, () => app.call('/api/orders', { body })));
     for (const result of results) assert.deepEqual(result, results[0]);
     const order = results[0].body;
-    assert.deepEqual(Object.keys(order).sort(), ['amount', 'orderId', 'ownerToken', 'status']);
+    assert.deepEqual(Object.keys(order).sort(), ['amount', 'checkoutUrl', 'orderId', 'ownerToken', 'status']);
     assert.equal(order.amount, 3900);
+    assert.equal(order.checkoutUrl, '/pay/#' + order.ownerToken);
     assert.equal(order.status, 'pending');
     assert.match(order.ownerToken, /^[0-9a-f]{64}$/);
     await app.stop();
