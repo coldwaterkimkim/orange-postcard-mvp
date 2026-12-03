@@ -21,7 +21,7 @@ export function normalizePhone(value) {
     return text.trim();
 }
 
-function displayPhone(phone) {
+export function displayPhone(phone) {
     if (/^0[17]0\d{1,8}$/.test(phone)) {
         return [phone.slice(0, 3), phone.slice(3, 7), phone.slice(7)].filter(Boolean).join('-');
     }

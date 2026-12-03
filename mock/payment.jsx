@@ -1,0 +1,115 @@
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { api, orderPath, won } from './client.js';
+import { finishPaidDraft, rememberRetry } from './draft.js';
+
+const statuses = {
+    pending: '결제 대기', processing: '결제 확인 중', paid: '결제 완료',
+    failed: '결제 실패', cancelled: '결제 취소',
+};
+
+export function useOrder(token) {
+    const [order, setOrder] = useState(null);
+    const [error, setError] = useState('');
+    const controller = useRef(null);
+    const refresh = useCallback(async () => {
+        controller.current?.abort();
+        if (!token) {
+            setError('링크의 뒷부분이 빠졌어요. 받은 링크 전체를 다시 열어 주세요.');
+            return;
+        }
+        const request = new AbortController();
+        controller.current = request;
+        try {
+            const next = await api('order', { token, signal: request.signal });
+            if (request.signal.aborted) return;
+            setOrder(next);
+            setError('');
+            if (next.status === 'paid') finishPaidDraft(token, next.orderId);
+            return next;
+        } catch (e) {
+            if (!request.signal.aborted) setError(e.message);
+        }
+    }, [token]);
+
+    useEffect(() => {
+        refresh();
+        function visible() { if (!document.hidden) refresh(); }
+        document.addEventListener('visibilitychange', visible);
+        window.addEventListener('pageshow', refresh);
+        return () => {
+            controller.current?.abort();
+            document.removeEventListener('visibilitychange', visible);
+            window.removeEventListener('pageshow', refresh);
+        };
+    }, [refresh]);
+
+    useEffect(() => {
+        if (order?.status !== 'processing' || error) return;
+        const timer = setTimeout(refresh, 1000);
+        return () => clearTimeout(timer);
+    }, [order, refresh, error]);
+
+    return { order, error, refresh };
+}
+
+export function OrderIssue({ error, retry }) {
+    return <><p role={error ? 'alert' : 'status'} className={error ? 'error' : 'intro'}>{error || '주문을 확인하고 있어요…'}</p>
+        {error && <button className="secondary" onClick={retry}>다시 확인하기</button>}</>;
+}
+
+export function Pay({ token }) {
+    const { order, error, refresh } = useOrder(token);
+    const [busy, setBusy] = useState(false);
+    const [actionError, setActionError] = useState('');
+    const working = useRef(false);
+
+    useEffect(() => {
+        if (order?.status === 'paid') location.replace(orderPath('complete', token));
+    }, [order, token]);
+
+    async function submit(outcome) {
+        if (working.current) return;
+        working.current = true;
+        setBusy(true);
+        setActionError('');
+        try {
+            await api('mock-payment', { token, body: { outcome } });
+        } catch (e) { setActionError(e.message); }
+        finally {
+            const confirmed = await refresh();
+            if (['cancelled', 'failed'].includes(confirmed?.status) && rememberRetry(token, confirmed.status)) {
+                location.replace('/write/');
+                return;
+            }
+            setBusy(false);
+            working.current = false;
+        }
+    }
+
+    const locked = busy || ['paid', 'processing'].includes(order?.status);
+    return <><h1>개발용 결제창</h1><p className="intro">모의 결제 결과를 선택해 주세요.</p>
+        {(!order || error) && <OrderIssue error={error} retry={refresh} />}
+        {order && !error && <>
+            <div className="receipt"><p>손글씨 엽서 1장</p><strong>{won(order.amount)}</strong><small>주문번호 {order.orderId}</small></div>
+            <p className="status-line" role="status">{statuses[order.status]}
+                {order.status === 'processing' && ' · 서버의 승인 결과를 기다리고 있어요.'}
+                {['failed', 'cancelled'].includes(order.status) && ' · 작성한 엽서는 그대로예요. 다시 결제할 수 있어요.'}</p>
+            {actionError && <p className="error" role="alert">{actionError}</p>}
+            <div className="actions">
+                <button className="postcard-cta action" disabled={locked} onClick={() => submit('approve')}>모의 승인</button>
+                <button className="secondary" disabled={locked} onClick={() => submit('delay')}>지연 승인</button>
+                <div className="paired"><button className="secondary" disabled={locked} onClick={() => submit('cancel')}>결제 취소</button>
+                    <button className="secondary" disabled={locked} onClick={() => submit('fail')}>결제 실패</button></div>
+            </div>
+            {!locked && <a className="text-link" href="/write/">작성 화면으로 돌아가기</a>}
+        </>}
+    </>;
+}
+
+export function Complete({ token }) {
+    const { order, error, refresh } = useOrder(token);
+    if (!order || error) return <><h1>내 주문</h1><OrderIssue error={error} retry={refresh} /></>;
+    if (order.status !== 'paid') return <><h1>{statuses[order.status]}</h1><a className="secondary" href={orderPath('pay', token)}>결제창 열기</a></>;
+    return <><h1>결제가 완료됐어요</h1><div className="receipt"><p>손글씨 엽서 1장</p>
+        <strong>{won(order.amount)}</strong><small>주문번호 {order.orderId}</small></div><a className="text-link" href="/write/">새 엽서 쓰기</a></>;
+}

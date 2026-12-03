@@ -1,5 +1,4 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { createRoot } from 'react-dom/client';
 import { AnimatePresence, motion } from 'framer-motion';
 import { useMessageInput } from './message-input.js';
 import { PhoneField, isValidPhone, normalizePhone } from './phone-field.jsx';
@@ -62,8 +61,12 @@ function MotionPlaceholder({ starters, fontSize }) {
     );
 }
 
-function Wizard() {
-    const [step, setStep] = useState(1);
+export default function Wizard({ checkout }) {
+    const [step, setStep] = useState(checkout?.draft?.step ?? 1);
+    const [reviewOpen, setReviewOpen] = useState(Boolean(checkout?.retry));
+    const [retry, setRetry] = useState(checkout?.retry);
+    const editTarget = useRef(null);
+    const Review = checkout?.Review;
     const [formData, setFormData] = useState(() => {
         const defaults = {
             message: '',
@@ -74,6 +77,7 @@ function Wizard() {
             senderPhone: '',
             selectedTemplate: 'manual_typing'
         };
+        if (checkout) return { ...defaults, ...checkout.draft?.formData };
         const saved = localStorage.getItem('letterave_formData');
         if (!saved) return defaults;
         try {
@@ -90,7 +94,7 @@ function Wizard() {
     });
 
     // State for Postcard 3D flip (Step 1)
-    const [isFlipped, setIsFlipped] = useState(false);
+    const [isFlipped, setIsFlipped] = useState(Boolean(checkout?.draft?.formData?.message));
     const [recipient, setRecipient] = useState(null);
     const suggestions = recipientSuggestions[recipient] ?? defaultSuggestions;
     const [isPlaceholderVisible, setIsPlaceholderVisible] = useState(true);
@@ -107,10 +111,26 @@ function Wizard() {
         }
     }, [isFlipped]);
 
-    // Auto-save to localStorage whenever formData changes
     useEffect(() => {
-        localStorage.setItem('letterave_formData', JSON.stringify(formData));
-    }, [formData]);
+        if (checkout) checkout.saveDraft({ formData, step });
+        else localStorage.setItem('letterave_formData', JSON.stringify(formData));
+    }, [formData, step, checkout]);
+
+    function focusEditTarget() {
+        const field = editTarget.current && document.querySelector(`[name="${editTarget.current}"]`);
+        if (field && !field.disabled) {
+            field.focus();
+            editTarget.current = null;
+        }
+    }
+
+    function editStep(next, field) {
+        setReviewOpen(false);
+        editTarget.current = field;
+        if (next === 1) setIsFlipped(true);
+        setStep(next);
+        if (next === step) requestAnimationFrame(focusEditTarget);
+    }
 
     const updateField = (name, value) => setFormData(prev => ({ ...prev, [name]: value }));
 
@@ -118,7 +138,7 @@ function Wizard() {
         const { name, value } = e.target;
         updateField(name, value.replace(/[^가-힣ㄱ-ㅎㅏ-ㅣa-zA-Z\s]/g, ''));
     };
-    const receiverReady = Boolean(formData.receiverName) && isValidPhone('receiverPhone', formData.receiverPhone);
+    const receiverReady = Boolean(formData.receiverName.trim()) && isValidPhone('receiverPhone', formData.receiverPhone);
     const paymentReady = receiverReady && isValidPhone('senderPhone', formData.senderPhone);
 
     const nextStep = () => {
@@ -207,6 +227,7 @@ function Wizard() {
                     {step === 1 && (
                         <motion.div
                             key="step1"
+                            onAnimationComplete={focusEditTarget}
                             variants={variants}
                             initial="initial"
                             animate="animate"
@@ -322,6 +343,7 @@ function Wizard() {
                     {step === 2 && (
                         <motion.div
                             key="step2"
+                            onAnimationComplete={focusEditTarget}
                             variants={variants}
                             initial="initial"
                             animate="animate"
@@ -333,10 +355,10 @@ function Wizard() {
 
                             <div className="space-y-8">
                                 <div className="flex flex-col">
-                                    <label className="text-xs font-bold text-gray-400 mb-2 uppercase tracking-wide">받는 사람 이름</label>
+                                    <label htmlFor="receiverName" className="text-xs font-bold text-gray-400 mb-2 uppercase tracking-wide">받는 사람 이름</label>
                                     <input
                                         type="text"
-                                        name="receiverName"
+                                        id="receiverName" name="receiverName"
                                         value={formData.receiverName}
                                         onChange={handleNameChange}
                                         placeholder="홍길동"
@@ -373,6 +395,7 @@ function Wizard() {
                     {step === 3 && (
                         <motion.div
                             key="step3"
+                            onAnimationComplete={focusEditTarget}
                             variants={variants}
                             initial="initial"
                             animate="animate"
@@ -384,10 +407,10 @@ function Wizard() {
 
                             <div className="space-y-8">
                                 <div className="flex flex-col">
-                                    <label className="text-xs font-bold text-gray-400 mb-2 uppercase tracking-wide">보내는 사람 이름 (선택)</label>
+                                    <label htmlFor="senderName" className="text-xs font-bold text-gray-400 mb-2 uppercase tracking-wide">보내는 사람 이름 (선택)</label>
                                     <input
                                         type="text"
-                                        name="senderName"
+                                        id="senderName" name="senderName"
                                         value={formData.senderName}
                                         onChange={handleNameChange}
                                         placeholder="김철수 (또는 익명)"
@@ -401,6 +424,11 @@ function Wizard() {
                             <StepButton
                                 data-gtm="submit"
                                 onClick={() => {
+                                    if (checkout) {
+                                        setRetry('');
+                                        setReviewOpen(true);
+                                        return;
+                                    }
                                     // Tracking Step 4: Final Payment Button Click
                                     try {
                                         window.sendTrackingEvent?.('click_payment');
@@ -416,10 +444,10 @@ function Wizard() {
                         </motion.div>
                     )}
                 </AnimatePresence>
+                {reviewOpen && Review && (
+                    <Review retry={retry} formData={formData} onClose={() => setReviewOpen(false)} onEdit={editStep} />
+                )}
             </div>
         </div>
     );
 }
-
-const root = createRoot(document.getElementById('root'));
-root.render(<Wizard />);
