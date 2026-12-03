@@ -8,13 +8,29 @@ await mkdir(out + '/build', { recursive: true });
 await build({
     entryPoints: {
         'mock-write': 'mock/write.jsx', 'mock-pages': 'mock/pages.jsx',
-        'mock-postcode': 'mock/postcode.js',
+        'mock-postcode': 'mock/postcode.js', 'mock-home': 'mock/home.js',
     },
     outdir: out + '/build', bundle: true, minify: true, platform: 'browser', target: 'es2019',
     define: { 'process.env.NODE_ENV': '"production"' },
 });
 await cp('mock/style.css', out + '/build/mock.css');
 await cp('mock/postcode.html', out + '/build/mock-postcode.html');
+await cp('mock/home.css', out + '/build/mock-home.css');
+
+// Reuse the landing markup. Only its local UI scripts run on the development home.
+const homeScripts = new Set(['marquee.js', 'carousel.js', 'main.js']);
+const home = (await readFile('index.html', 'utf8'))
+    .replace(/<script\b([^>]*)>[\s\S]*?<\/script>/gi, (tag, attrs) => {
+        const src = attrs.match(/\bsrc="([^"?]+)/i)?.[1];
+        return homeScripts.has(src) ? tag : '';
+    })
+    .replace(/<noscript\b[^>]*>[\s\S]*?<\/noscript>/gi, '')
+    .replace(/\s+onclick="[^"]*"/gi, '')
+    .replace(/<button\b([^>]*)>([\s\S]*?)<\/button>/gi, (tag, attrs, label) =>
+        /id="hero-cta-button"|class="postcard-cta"/.test(attrs) ? '<a href="/write/"' + attrs + '>' + label + '</a>' : tag)
+    .replace('</head>', '<meta name="referrer" content="no-referrer"><link rel="stylesheet" href="/build/mock-home.css"><script defer src="/build/mock-home.js"></script></head>')
+    .replace(/<main\b[^>]*>/i, tag => tag + '<nav id="pending-orders" aria-label="내 엽서" hidden></nav>');
+await writeFile(out + '/index.html', home);
 const writer = await readFile('write/index.html', 'utf8');
 const writerStyles = writer.match(/<style>[\s\S]*?<\/style>/)[0];
 const routes = { write: '편지 쓰기', pay: '개발용 결제창', complete: '내 주문', address: '엽서 받을 주소', inbox: '개발 메시지함' };

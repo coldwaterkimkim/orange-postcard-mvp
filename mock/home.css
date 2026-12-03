@@ -1,0 +1,35 @@
+#pending-orders {
+    padding-inline: max(20px, env(safe-area-inset-left)) max(20px, env(safe-area-inset-right));
+    padding-top: env(safe-area-inset-top);
+    color: #5b341b;
+    background: #fbf7ef;
+    border-bottom: 1px solid #e7dcce;
+    font: 600 14px/1.4 "Pretendard", sans-serif;
+    text-align: right;
+}
+
+#pending-orders > a,
+#pending-orders summary,
+#pending-orders li a {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    gap: 8px;
+    cursor: pointer;
+}
+
+#pending-orders > a::after,
+#pending-orders summary::after {
+    content: "";
+    width: 7px;
+    height: 7px;
+    border: solid currentColor;
+    border-width: 0 1.5px 1.5px 0;
+    transform: rotate(-45deg);
+}
+#pending-orders summary::after { transform: rotate(45deg); }
+#pending-orders details[open] summary::after { transform: rotate(225deg); }
+#pending-orders summary::-webkit-details-marker { display: none; }
+#pending-orders ul { padding-bottom: 6px; }
+#pending-orders li a { font-weight: 500; text-decoration: underline; text-underline-offset: 3px; }
+#pending-orders :is(a, summary):focus-visible { outline: 2px solid #7d4319; outline-offset: -2px; }
