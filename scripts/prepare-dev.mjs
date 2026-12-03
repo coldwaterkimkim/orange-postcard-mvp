@@ -6,14 +6,18 @@ const out = 'dist-dev';
 await rm(out, { recursive: true, force: true });
 await mkdir(out + '/build', { recursive: true });
 await build({
-    entryPoints: { 'mock-write': 'mock/write.jsx', 'mock-pages': 'mock/pages.jsx' },
+    entryPoints: {
+        'mock-write': 'mock/write.jsx', 'mock-pages': 'mock/pages.jsx',
+        'mock-postcode': 'mock/postcode.js',
+    },
     outdir: out + '/build', bundle: true, minify: true, platform: 'browser', target: 'es2019',
     define: { 'process.env.NODE_ENV': '"production"' },
 });
 await cp('mock/style.css', out + '/build/mock.css');
+await cp('mock/postcode.html', out + '/build/mock-postcode.html');
 const writer = await readFile('write/index.html', 'utf8');
 const writerStyles = writer.match(/<style>[\s\S]*?<\/style>/)[0];
-const routes = { write: '편지 쓰기', pay: '개발용 결제창', complete: '내 주문' };
+const routes = { write: '편지 쓰기', pay: '개발용 결제창', complete: '내 주문', address: '엽서 받을 주소' };
 for (const [page, title] of Object.entries(routes)) {
     await mkdir(out + '/' + page, { recursive: true });
     const isWrite = page === 'write';

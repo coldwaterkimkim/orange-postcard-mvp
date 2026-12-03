@@ -1,4 +1,5 @@
 import { networkInterfaces } from 'node:os';
+import { atPort } from './postcode.mjs';
 import { HttpError } from './input.mjs';
 
 export function isLoopback(address) {
@@ -9,7 +10,7 @@ function isPrivateV4(address) {
     return /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(address);
 }
 
-export function networkPolicy(port, bindHost, shareOrigin) {
+export function networkPolicy(port, bindHost, shareOrigin, postcodePort) {
     const lans = Object.entries(networkInterfaces())
         .sort(([a], [b]) => Number(!/^en\d+$/.test(a)) - Number(!/^en\d+$/.test(b)) || a.localeCompare(b))
         .flatMap(([, entries]) => entries || [])
@@ -35,6 +36,7 @@ export function networkPolicy(port, bindHost, shareOrigin) {
             const loopbackHost = localHosts.includes(new URL(requestOrigin).hostname);
             return {
                 origin: requestOrigin,
+                postcodeOrigin: postcodePort ? atPort(requestOrigin, postcodePort) : undefined,
                 shareOrigin: loopbackHost && share ? share : requestOrigin,
                 local: loopbackHost && isLoopback(req.socket.remoteAddress) && isLoopback(req.socket.localAddress),
             };

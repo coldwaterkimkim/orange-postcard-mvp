@@ -2,6 +2,7 @@ import { open, realpath } from 'node:fs/promises';
 import { extname, join, sep } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { randomBytes } from 'node:crypto';
+import { postcodeFrame, postcodeScript, postcodeFramePolicy } from './postcode.mjs';
 import { HttpError } from './input.mjs';
 
 const pages = ['/', '/write/', '/pay/', '/complete/', '/address/', '/inbox/'];
@@ -17,6 +18,7 @@ function publicFile(path) {
     const page = pages.find(page => path === page || path === page + 'index.html');
     if (page) return page.slice(1) + 'index.html';
     const file = path.slice(1);
+    if ([postcodeFrame, postcodeScript].includes(path)) throw new HttpError(404, '페이지를 찾을 수 없어요.');
     if (rootAssets.includes(file)) return file;
     if (/^build\/[\w/-]+\.(js|css)$/.test(file) ||
         /^assets\/[\w /.-]+\.(webp|png|jpe?g|svg|woff2?)$/i.test(file)) return file;
@@ -52,20 +54,35 @@ export async function servePublic(req, res, path, context, roots) {
         if (file.endsWith('.html')) {
             const nonce = randomBytes(18).toString('base64');
             const scripts = ["'self'", "'nonce-" + nonce + "'"];
-            const postcodeHosts = 'https://*.daumcdn.net https://*.daum.net https://*.kakao.com https://*.kakaocdn.net';
-            if (file === 'address/index.html' || file === 'complete/index.html') scripts.push('https://t1.daumcdn.net');
+            const addressPage = file === 'address/index.html' || file === 'complete/index.html';
             res.setHeader('Content-Security-Policy', [
                 "default-src 'self'", "base-uri 'none'", "object-src 'none'", "frame-ancestors 'none'",
                 "form-action 'self'", 'script-src ' + scripts.join(' '),
                 "style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://fonts.googleapis.com",
                 "font-src 'self' https://cdn.jsdelivr.net https://fonts.gstatic.com",
-                "img-src 'self' data:", "connect-src 'self'", "frame-src " + postcodeHosts,
+                "img-src 'self' data:", "connect-src 'self'", addressPage ? 'frame-src ' + context.postcodeOrigin + postcodeFrame : "frame-src 'none'",
             ].join('; '));
             const config = '<script nonce="' + nonce + '">window.__POSTCARD_MOCK__=true;window.__POSTCARD_SHARE_ORIGIN__=' +
-                JSON.stringify(context.shareOrigin) + ';</script>';
+                JSON.stringify(context.shareOrigin) + ';window.__POSTCARD_POSTCODE_ORIGIN__=' +
+                JSON.stringify(context.postcodeOrigin) + ';</script>';
             const html = (await handle.readFile('utf8')).replace(/<head\b[^>]*>/i, match => match + config);
             res.end(req.method === 'HEAD' ? undefined : html);
         } else if (req.method === 'HEAD') res.end();
+        else await pipeline(handle.createReadStream(), res);
+    } finally {
+        await handle.close();
+    }
+}
+
+export async function servePostcode(req, res, path, roots, helperOrigin, parentOrigin) {
+    if (path !== postcodeFrame && path !== postcodeScript) throw new HttpError(404, '페이지를 찾을 수 없어요.');
+    if (req.method !== 'GET' && req.method !== 'HEAD') throw new HttpError(405, '지원하지 않는 요청이에요.');
+    const file = path.slice(1);
+    const handle = await openPublic(roots, file);
+    try {
+        res.setHeader('Content-Type', types[extname(file)]);
+        if (path === postcodeFrame) res.setHeader('Content-Security-Policy', postcodeFramePolicy(helperOrigin, parentOrigin));
+        if (req.method === 'HEAD') res.end();
         else await pipeline(handle.createReadStream(), res);
     } finally {
         await handle.close();

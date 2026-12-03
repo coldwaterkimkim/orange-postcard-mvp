@@ -1,9 +1,10 @@
 import React from 'react';
 import { createRoot } from 'react-dom/client';
 import { Pay, Complete } from './payment.jsx';
+import { SharedAddress } from './address.jsx';
 import { tokenFromLink } from './client.js';
 
-const routes = { pay: Pay, complete: Complete };
+const routes = { pay: Pay, complete: Complete, address: SharedAddress };
 function render() {
     const page = location.pathname.split('/')[1];
     const Page = routes[page];

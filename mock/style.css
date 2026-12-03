@@ -29,3 +29,21 @@ body { margin: 0; background: var(--paper); color: var(--ink); font-family: Pret
 .error { color: #982716; margin: 12px 0; }
 .order-page :focus-visible, .order-dialog :focus-visible { outline: 2px solid #aa3513; outline-offset: 3px; }
 .order-dialog h2:focus { outline: none; }
+.address-form { margin: 24px 0 8px; }
+.address-form fieldset { min-width: 0; padding: 0; border: 0; }
+.address-form legend { font-size: 20px; font-weight: 700; margin-bottom: 12px; }
+.search-address { display: flex; width: 100%; align-items: center; gap: 12px; padding: 14px; background: white; border: 1px solid #bcb5ac; border-radius: 4px; text-align: left; font-size: 16px; }
+.lens { display: inline-block; position: relative; width: 15px; height: 15px; border: 1.7px solid currentColor; border-radius: 50%; }
+.lens::after { position: absolute; bottom: -3px; right: -4px; content: ""; height: 1.7px; width: 7px; background: currentColor; transform: rotate(45deg); }
+.postcode-frame { display: block; width: 100%; height: clamp(300px, 60dvh, 470px); margin-top: 8px; border: 1px solid var(--line); background: white; }
+.address-fields, .link-field { display: grid; gap: 6px; }
+.address-fields label, .link-field label { display: block; margin-top: 12px; font-size: 14px; font-weight: 650; }
+.address-fields label span { color: var(--muted); }
+.address-fields input, .link-field input { min-width: 0; width: 100%; border: 0; border-bottom: 1px solid #aaa39b; border-radius: 0; background: transparent; color: var(--ink); padding: 9px 2px; font-size: 16px; }
+.address-fields input:read-only { color: var(--muted); }
+.field-help, .address-result p { color: var(--muted); font-size: 14px; margin: 8px 0; }
+.address-result { border-left: 3px solid var(--orange); margin: 24px 0; padding-left: 16px; }
+.share-options { border-top: 1px solid var(--line); margin: 20px 0 10px; padding-top: 8px; }
+.share-options > button { font-size: 16px; color: var(--ink); font-weight: 600; }
+.share-details { padding: 14px; background: #f0ece6; }
+.link-field .secondary { margin-top: 6px; }

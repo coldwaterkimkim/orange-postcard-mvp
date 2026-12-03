@@ -1,5 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { api, orderPath, won } from './client.js';
+import { AddressSection } from './address.jsx';
+import { ShareOptions } from './share.jsx';
 import { finishPaidDraft, rememberRetry } from './draft.js';
 
 const statuses = {
@@ -27,7 +29,10 @@ export function useOrder(token) {
             if (next.status === 'paid') finishPaidDraft(token, next.orderId);
             return next;
         } catch (e) {
-            if (!request.signal.aborted) setError(e.message);
+            if (!request.signal.aborted) {
+                if ([401, 403, 404].includes(e.status)) setOrder(null);
+                setError(e.message);
+            }
         }
     }, [token]);
 
@@ -108,8 +113,13 @@ export function Pay({ token }) {
 
 export function Complete({ token }) {
     const { order, error, refresh } = useOrder(token);
-    if (!order || error) return <><h1>내 주문</h1><OrderIssue error={error} retry={refresh} /></>;
+    if (!order) return <><h1>내 주문</h1><OrderIssue error={error} retry={refresh} /></>;
     if (order.status !== 'paid') return <><h1>{statuses[order.status]}</h1><a className="secondary" href={orderPath('pay', token)}>결제창 열기</a></>;
     return <><h1>결제가 완료됐어요</h1><div className="receipt"><p>손글씨 엽서 1장</p>
-        <strong>{won(order.amount)}</strong><small>주문번호 {order.orderId}</small></div><a className="text-link" href="/write/">새 엽서 쓰기</a></>;
+        <strong>{won(order.amount)}</strong><small>주문번호 {order.orderId}</small></div>
+        {error && <OrderIssue error={error} retry={refresh} />}
+        <AddressSection token={token} initiallyRegistered={order.addressRegistered}>
+            <ShareOptions ownerToken={token} shareToken={order.shareToken} />
+        </AddressSection>
+        <a className="text-link" href="/write/">새 엽서 쓰기</a></>;
 }

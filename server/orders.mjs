@@ -1,5 +1,6 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
+import { openAddresses } from './addresses.mjs';
 import { HttpError, fields, orderInput } from './input.mjs';
 
 const AMOUNT = 3900;
@@ -18,6 +19,7 @@ export function openStore(filename, clock = Date.now) {
         ) STRICT;
         CREATE INDEX IF NOT EXISTS orders_due ON orders(dueAt) WHERE dueAt IS NOT NULL;
     `);
+    const addresses = openAddresses(db);
     let timer;
 
     function transaction(fn) {
@@ -39,6 +41,7 @@ export function openStore(filename, clock = Date.now) {
     }
     function markPaid(orderId) {
         db.prepare("UPDATE orders SET status='paid', dueAt=NULL WHERE orderId=?").run(orderId);
+        addresses.issue(orderId);
     }
     function settleDue() {
         const rows = db.prepare('SELECT orderId FROM orders WHERE dueAt<=?').all(clock());
@@ -86,7 +89,20 @@ export function openStore(filename, clock = Date.now) {
             return transaction(() => {
                 settleDue();
                 const { orderId, amount, status } = byOwner(token);
-                return { orderId, amount, status, addressRegistered: false };
+                const address = status === 'paid' ? addresses.info(orderId) : { addressRegistered: false };
+                return { orderId, amount, status, ...address };
+            });
+        },
+        address(token) {
+            return transaction(() => {
+                settleDue();
+                return addresses.state(token);
+            });
+        },
+        registerAddress(token, body) {
+            return transaction(() => {
+                settleDue();
+                return addresses.register(token, body);
             });
         },
         pay(token, body) {
