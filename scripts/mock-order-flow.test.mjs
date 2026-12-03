@@ -11,10 +11,10 @@ const draft = {
   senderPhone: '01000000000',
 };
 
-async function fillPostcard(page, origin) {
+async function fillPostcard(page, origin, message = draft.message) {
   await page.goto(origin + '/write/');
   await page.getByRole('button', { name: '터치해서 엽서 작성하기' }).click();
-  await page.getByRole('textbox', { name: '엽서 본문' }).fill(draft.message);
+  await page.getByRole('textbox', { name: '엽서 본문' }).fill(message);
   await page.getByRole('button', { name: /이대로 엽서 보내기/ }).click();
   await page.locator('[name="receiverName"]').fill(draft.receiverName);
   await expect(page.getByRole('button', { name: /다음/ })).toBeDisabled();
@@ -75,15 +75,23 @@ async function withMockShop(engine, exercise) {
 
 test('주문 확인과 결제 재시도는 작성 내용과 주문 한 건을 보존한다', async () => {
   await withMockShop(chromium, async ({ origin, device }) => {
-    const context = await device();
+    const context = await device({ viewport: { width: 395, height: 867 } });
     const page = await context.newPage();
     const orderTokens = [];
     let started = 0;
     page.on('request', request => {
       if (request.method() === 'POST' && new URL(request.url()).pathname === '/api/orders') started++;
     });
-    await fillPostcard(page, origin);
-    await openReview(page);
+    const message = '너에게 전하고 싶은 이야기 '.repeat(10).slice(0, 144) + '\n잘 지내!';
+    await fillPostcard(page, origin, message);
+    const dialog = await openReview(page);
+    const preview = dialog.locator('.message-preview');
+    assert.equal(await preview.innerText(), message);
+    assert.ok(await preview.evaluate(p => p.scrollHeight <= p.clientHeight && p.scrollWidth <= p.clientWidth));
+    await expect(dialog.getByText('엽서 1장', { exact: true })).toBeVisible();
+    for (const line of ['이름: 받는분', '연락처: 02-1234-5678', '이름: 보낸분', '연락처: 010-0000-0000']) {
+      await expect(dialog.getByText(line, { exact: true })).toBeVisible();
+    }
     assert.equal(started, 0);
     await page.keyboard.press('Escape');
     await expect(page.getByRole('dialog')).toHaveCount(0);
@@ -102,7 +110,7 @@ test('주문 확인과 결제 재시도는 작성 내용과 주문 한 건을 �
       orderTokens.push(new URL(page.url()).hash);
       await page.getByRole('button', { name: outcome, exact: true }).click();
       await expect(page.getByRole('dialog')).toBeVisible();
-      await expect(page.getByRole('dialog')).toContainText(draft.message);
+      await expect(page.getByRole('dialog')).toContainText(message);
     }
     await submitReview(page, page.getByRole('dialog'));
     orderTokens.push(new URL(page.url()).hash);
@@ -115,6 +123,7 @@ test('주문 확인과 결제 재시도는 작성 내용과 주문 한 건을 �
 
 async function fillSyntheticAddress(page) {
   await page.getByRole('button', { name: '주소 직접 입력' }).click();
+  await expect(page.getByText('등록한 주소는 다시 보거나 수정할 수 없어요.')).toHaveCount(0);
   await page.getByLabel('우편번호', { exact: true }).fill('01234');
   await page.getByLabel('기본주소', { exact: true }).fill('모의시 테스트로 42');
   const detail = page.getByLabel(/상세주소/);

@@ -101,7 +101,6 @@ function AddressForm({ token, onRegistered }) {
                 <label htmlFor="detailAddress">상세주소 <span>(선택)</span></label>
                 <input ref={detailField} id="detailAddress" name="detailAddress" autoComplete="address-line2" value={detail}
                     maxLength={160} placeholder="동·호수 등" onChange={e => setDetail(e.target.value)} />
-                <p className="field-help">등록한 주소는 다시 보거나 수정할 수 없어요.</p>
                 <button type="submit" className="postcard-cta action">{busy ? '등록 중…' : '주소 등록하기'}</button>
             </div>}
         </fieldset>
