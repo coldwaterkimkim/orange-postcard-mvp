@@ -1,0 +1,249 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { chromium, webkit } from 'playwright';
+import { expect } from 'playwright/test';
+
+const draft = {
+  message: '하늘이 맑아서 네 생각이 났어.',
+  receiverName: '받는분',
+  receiverPhone: '0212345678',
+  senderName: '보낸분',
+  senderPhone: '01000000000',
+};
+
+async function fillPostcard(page, origin) {
+  await page.goto(origin + '/write/');
+  await page.getByRole('button', { name: '터치해서 엽서 작성하기' }).click();
+  await page.getByRole('textbox', { name: '엽서 본문' }).fill(draft.message);
+  await page.getByRole('button', { name: /이대로 엽서 보내기/ }).click();
+  await page.locator('[name="receiverName"]').fill(draft.receiverName);
+  await expect(page.getByRole('button', { name: /다음/ })).toBeDisabled();
+  await page.locator('[name="receiverPhone"]').fill(draft.receiverPhone);
+  await page.getByRole('button', { name: /다음/ }).click();
+  await page.locator('[name="senderName"]').fill(draft.senderName);
+  await page.locator('[name="senderPhone"]').fill(draft.senderPhone);
+}
+
+async function openReview(page) {
+  const launch = page.getByRole('button', { name: /결제하기/ });
+  await launch.click();
+  const review = page.getByRole('dialog');
+  await expect(review).toBeVisible();
+  await expect(review).toContainText('3,900');
+  await expect(review).toContainText(draft.receiverName);
+  return review;
+}
+
+async function submitReview(page, review) {
+  await review.getByRole('button', { name: /3,900원 결제하기/ }).click();
+  await page.waitForURL('**/pay/**');
+}
+
+async function installOfflineTestRoutes(context, origins) {
+  await context.route('**/*', async route => {
+    const url = new URL(route.request().url());
+    if (origins.has(url.origin) || !['http:', 'https:'].includes(url.protocol)) {
+      await route.continue();
+    } else {
+      await route.abort();
+    }
+  });
+}
+
+async function withMockShop(engine, exercise) {
+  const { start } = await import('../server/dev.mjs');
+  const shop = await start({ port: 0, filename: ':memory:' });
+  let browser;
+  try {
+    browser = await engine.launch();
+    const origin = 'http://127.0.0.1:' + shop.port;
+    const shareOrigin = shop.share || origin;
+    const errors = [];
+    async function device(options = {}) {
+      const context = await browser.newContext(options);
+      await installOfflineTestRoutes(context, new Set([origin, shareOrigin]));
+      context.on('page', page => page.on('pageerror', error => errors.push(error.message)));
+      return context;
+    }
+    await exercise({ origin, shareOrigin, device });
+    assert.deepEqual(errors, []);
+  } finally {
+    await browser?.close();
+    await shop.close();
+  }
+}
+
+test('주문 확인과 결제 재시도는 작성 내용과 주문 한 건을 보존한다', async () => {
+  await withMockShop(chromium, async ({ origin, device }) => {
+    const context = await device();
+    const page = await context.newPage();
+    const orderTokens = [];
+    let started = 0;
+    page.on('request', request => {
+      if (request.method() === 'POST' && new URL(request.url()).pathname === '/api/orders') started++;
+    });
+    await fillPostcard(page, origin);
+    await openReview(page);
+    assert.equal(started, 0);
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await expect(page.getByRole('button', { name: /결제하기/ })).toBeFocused();
+    const editable = await openReview(page);
+    await editable.getByRole('button', { name: '받는 분 수정' }).click();
+    const name = page.locator('[name="receiverName"]');
+    await expect(name).toBeFocused();
+    await name.fill(draft.receiverName + '님');
+    await page.getByRole('button', { name: /다음/ }).click();
+    await expect(await openReview(page)).toContainText(draft.receiverName + '님');
+    assert.equal(started, 0);
+    for (const outcome of ['결제 취소', '결제 실패']) {
+      const review = await page.getByRole('dialog').count() ? page.getByRole('dialog') : await openReview(page);
+      await submitReview(page, review);
+      orderTokens.push(new URL(page.url()).hash);
+      await page.getByRole('button', { name: outcome, exact: true }).click();
+      await expect(page.getByRole('dialog')).toBeVisible();
+      await expect(page.getByRole('dialog')).toContainText(draft.message);
+    }
+    await submitReview(page, page.getByRole('dialog'));
+    orderTokens.push(new URL(page.url()).hash);
+    assert.equal(new Set(orderTokens).size, 1);
+    await page.getByRole('button', { name: /지연/ }).click();
+    await page.waitForURL('**/complete/**');
+    await expect(page.getByRole('heading', { name: /결제.*완료/ })).toBeVisible();
+  });
+});
+
+async function fillSyntheticAddress(page) {
+  await page.getByRole('button', { name: '주소 직접 입력' }).click();
+  await page.getByLabel('우편번호', { exact: true }).fill('01234');
+  await page.getByLabel('기본주소', { exact: true }).fill('모의시 테스트로 42');
+  const detail = page.getByLabel(/상세주소/);
+  await detail.fill('엽서동 101호');
+  await expect(detail).toBeFocused();
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true);
+  await page.getByRole('button', { name: '주소 등록하기' }).click();
+  await expect(page.getByRole('heading', { name: /주소가.*등록/ })).toBeVisible();
+  await expect(page.getByText('엽서동 101호')).toHaveCount(0);
+}
+
+test('공유 주소 링크는 독립적인 모바일 브라우저에서 등록되고 재방문해도 저장된 주소를 보이지 않는다', async () => {
+  await withMockShop(webkit, async ({ origin, shareOrigin, device }) => {
+    const sender = await device({ viewport: { width: 900, height: 720 } });
+    await sender.addInitScript(() => {
+      Object.defineProperty(navigator, 'share', { value: undefined });
+      Object.defineProperty(navigator, 'clipboard', { value: undefined });
+    });
+    let ownerPage = await sender.newPage();
+    await fillPostcard(ownerPage, origin);
+    await submitReview(ownerPage, await openReview(ownerPage));
+    await ownerPage.getByRole('button', { name: '모의 승인', exact: true }).click();
+    await ownerPage.waitForURL('**/complete/**');
+    const ownerLink = ownerPage.url();
+    await ownerPage.close();
+    const inbox = await sender.newPage();
+    await inbox.goto(origin + '/inbox/');
+    const paid = inbox.getByRole('listitem').filter({ has: inbox.getByRole('heading', { name: '결제 완료' }) });
+    await expect(paid).toHaveCount(1);
+    await expect(paid).toContainText('010-0000-0000');
+    await paid.getByRole('link', { name: '내 주문 열기' }).click();
+    ownerPage = inbox;
+    await ownerPage.waitForURL('**/complete/**');
+    assert.equal(new URL(ownerPage.url()).hash, new URL(ownerLink).hash);
+    await ownerPage.getByRole('button', { name: '주소를 모르시나요?' }).click();
+    await ownerPage.getByRole('button', { name: '나중에 내가 입력하기' }).click();
+    const retainedLink = await ownerPage.getByLabel('나만 보관할 내 주문 링크').inputValue();
+    assert.equal(new URL(retainedLink).hash, new URL(ownerLink).hash);
+    await ownerPage.getByRole('button', { name: '받는 분께 링크 보내기' }).click();
+    const sharedField = ownerPage.getByLabel('받는 분 전용 링크');
+    await expect(sharedField).toBeFocused();
+    const shareLink = await sharedField.inputValue();
+    assert.equal(new URL(shareLink).origin, shareOrigin);
+    assert.notEqual(new URL(shareLink).hash, new URL(ownerLink).hash);
+    const receiver = await device({ viewport: { width: 320, height: 600 }, isMobile: true, hasTouch: true });
+    const address = await receiver.newPage();
+    await address.goto(shareLink);
+    await expect(address.getByRole('heading', { name: '엽서 받을 주소' })).toBeVisible();
+    await expect(address.locator('body')).not.toContainText(draft.message);
+    await expect(address.locator('body')).not.toContainText(/3,900|010-0000/);
+    await fillSyntheticAddress(address);
+    await address.reload();
+    await expect(address.getByRole('heading', { name: /주소가.*등록/ })).toBeVisible();
+    await expect(address.getByRole('button', { name: '주소 직접 입력' })).toHaveCount(0);
+    await ownerPage.reload();
+    await expect(ownerPage.getByRole('heading', { name: /주소가.*등록/ })).toBeVisible();
+    await expect(ownerPage.locator('body')).not.toContainText('테스트로 42');
+    await ownerPage.goto(origin + '/inbox/');
+    await expect(ownerPage.getByRole('heading', { name: '주소 등록 완료', exact: true })).toHaveCount(1);
+    await expect(ownerPage.getByRole('heading', { name: '결제 완료', exact: true })).toHaveCount(1);
+  });
+});
+
+test('발신인의 주문에서 직접 등록하고 샘플 알림은 로컬 메시지함에 한 번만 남긴다', async () => {
+  await withMockShop(chromium, async ({ origin, device }) => {
+    const context = await device();
+    const owner = await context.newPage();
+    await fillPostcard(owner, origin);
+    await submitReview(owner, await openReview(owner));
+    await owner.getByRole('button', { name: '모의 승인' }).click();
+    await owner.waitForURL('**/complete/**');
+    const inbox = await context.newPage();
+    await inbox.goto(origin + '/inbox/');
+    const sample = inbox.getByRole('button', { name: '샘플 추가' });
+    async function preview(type, heading) {
+      await inbox.getByLabel('알림 종류').selectOption(type);
+      await sample.click();
+      await expect(inbox.getByRole('heading', { name: heading, exact: true })).toHaveCount(1);
+    }
+    await preview('reminder', '주소 입력 안내');
+    await preview('reminder', '주소 입력 안내');
+    await preview('resend', '주문 링크 다시 받기');
+    await fillSyntheticAddress(owner);
+    await inbox.getByRole('button', { name: '새로고침' }).click();
+    await expect(inbox.getByRole('heading', { name: '주소 등록 완료', exact: true })).toHaveCount(1);
+    await preview('shipped', '우편 접수 안내');
+    await inbox.getByLabel('알림 종류').selectOption('reminder');
+    await sample.click();
+    await expect(inbox.getByRole('status')).toContainText(/이미|현재 주문 상태/);
+    await expect(inbox.getByRole('listitem')).toHaveCount(5);
+  });
+});
+
+test('주소 검색창에서 선택한 결과를 입력하고 검색 연결이 끊기면 직접 입력한다', async () => {
+  await withMockShop(chromium, async ({ origin, device }) => {
+    const context = await device();
+    const page = await context.newPage();
+    await fillPostcard(page, origin);
+    await submitReview(page, await openReview(page));
+    await page.getByRole('button', { name: '모의 승인' }).click();
+    await page.waitForURL('**/complete/**');
+    const helper = await page.evaluate(() => window.__POSTCARD_POSTCODE_ORIGIN__);
+    assert.notEqual(helper, origin);
+    // Exercise the real helper and postMessage boundary with an offline replacement for the public SDK.
+    await page.route(helper + '/build/mock-postcode.*', route => route.continue());
+    const sdk = 'https://t1.kakaocdn.net/mapjsapi/bundle/postcode/prod/postcode.v2.js';
+    await page.route(sdk, route => route.fulfill({ contentType: 'text/javascript', body: `
+      window.kakao = { Postcode: class {
+        constructor(options) { this.options = options; }
+        embed(container) {
+          const frame = document.createElement('iframe');
+          container.appendChild(frame);
+          const button = frame.contentDocument.createElement('button');
+          button.textContent = '테스트 주소 선택';
+          button.onclick = () => this.options.oncomplete({zonecode:'04524',address:'서울 중구 세종대로 110'});
+          frame.contentDocument.body.appendChild(button);
+          this.options.onresize();
+        }
+      }};
+    ` }));
+    await page.getByRole('button', { name: '우편번호 · 주소 검색' }).click();
+    const frame = page.frameLocator('iframe[title="카카오 우편번호 검색"]');
+    await frame.frameLocator('iframe').getByRole('button', { name: '테스트 주소 선택' }).click();
+    await expect(page.getByLabel('우편번호', { exact: true })).toHaveValue('04524');
+    await expect(page.getByLabel('기본주소')).toHaveValue('서울 중구 세종대로 110');
+    await expect(page.getByLabel(/상세주소/)).toBeFocused();
+    await page.route(sdk, route => route.abort());
+    await page.getByRole('button', { name: '주소 다시 검색' }).click();
+    await expect(page.getByText('주소 검색을 불러오지 못했어요. 주소를 직접 입력해 주세요.')).toBeVisible();
+    await expect(page.getByLabel('기본주소')).toBeEditable();
+  });
+});
