@@ -1,7 +1,8 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { api, orderPath, won } from './client.js';
-import { AddressSection } from './address.jsx';
-import { ShareOptions } from './share.jsx';
+import { AddressFinish, AddressForm, useAddressStatus } from './address.jsx';
+import { SaveOrderLink, ShareOptions } from './share.jsx';
+import { rememberPendingOrder, forgetPendingOrder } from './pending-orders.js';
 import { finishPaidDraft, rememberRetry } from './draft.js';
 
 const statuses = {
@@ -111,15 +112,49 @@ export function Pay({ token }) {
     </>;
 }
 
+function PaidOrder({ token, order, error, refresh }) {
+    const address = useAddressStatus(token, order.addressRegistered);
+    const [ending, setEnding] = useState(null);
+
+    useEffect(() => {
+        if (address.registered === true) forgetPendingOrder(token);
+        else if (address.registered === false) rememberPendingOrder(token);
+    }, [address.registered, token]);
+
+    useEffect(() => {
+        function restore(event) { if (event.persisted) setEnding(null); }
+        window.addEventListener('pageshow', restore);
+        return () => window.removeEventListener('pageshow', restore);
+    }, []);
+
+    const issue = error || address.error;
+    const retry = error ? refresh : address.refresh;
+    const home = <a className="postcard-cta action finish-home" href="/">홈으로 가기</a>;
+    if (address.registered) return <AddressFinish title="이제 엽서를 보낼 준비가 됐어요" description="손글씨로 옮겨 적어 보내드릴게요.">
+        {home}
+    </AddressFinish>;
+    if (ending) {
+        const later = ending === 'later';
+        return <AddressFinish title={later ? '주소는 나중에 입력해도 돼요' : '받을 주소를 기다리고 있어요'}
+            description={later ? '답을 받으면 내 주문에서 주소를 입력해 주세요.' : '받는 분이 주소를 입력하면 엽서를 준비할게요.'}>
+            {ending === 'copied' && <p className="field-help" role="status">링크를 복사했어요.</p>}
+            {issue && <OrderIssue error={issue} retry={retry} />}
+            <div className="actions"><SaveOrderLink token={token} />{home}</div>
+        </AddressFinish>;
+    }
+    return <><h1>결제가 완료됐어요</h1><div className="receipt"><p>손글씨 엽서 1장</p>
+        <strong>{won(order.amount)}</strong><small>주문번호 {order.orderId}</small></div>
+        {issue && <OrderIssue error={issue} retry={retry} />}
+        {address.registered === false && <>
+            <AddressForm token={token} onRegistered={address.markRegistered} />
+            <ShareOptions shareToken={order.shareToken} onFinish={setEnding} />
+        </>}
+        <a className="text-link" href="/write/">새 엽서 쓰기</a></>;
+}
+
 export function Complete({ token }) {
     const { order, error, refresh } = useOrder(token);
     if (!order) return <><h1>내 주문</h1><OrderIssue error={error} retry={refresh} /></>;
     if (order.status !== 'paid') return <><h1>{statuses[order.status]}</h1><a className="secondary" href={orderPath('pay', token)}>결제창 열기</a></>;
-    return <><h1>결제가 완료됐어요</h1><div className="receipt"><p>손글씨 엽서 1장</p>
-        <strong>{won(order.amount)}</strong><small>주문번호 {order.orderId}</small></div>
-        {error && <OrderIssue error={error} retry={refresh} />}
-        <AddressSection token={token} initiallyRegistered={order.addressRegistered}>
-            <ShareOptions ownerToken={token} shareToken={order.shareToken} />
-        </AddressSection>
-        <a className="text-link" href="/write/">새 엽서 쓰기</a></>;
+    return <PaidOrder token={token} order={order} error={error} refresh={refresh} />;
 }

@@ -41,11 +41,14 @@ body { margin: 0; background: var(--paper); color: var(--ink); font-family: Pret
 .address-fields label span { color: var(--muted); }
 .address-fields input, .link-field input { min-width: 0; width: 100%; border: 0; border-bottom: 1px solid #aaa39b; border-radius: 0; background: transparent; color: var(--ink); padding: 9px 2px; font-size: 16px; }
 .address-fields input:read-only { color: var(--muted); }
-.field-help, .address-result p { color: var(--muted); font-size: 14px; margin: 8px 0; }
-.address-result { border-left: 3px solid var(--orange); margin: 24px 0; padding-left: 16px; }
+.field-help { color: var(--muted); font-size: 14px; margin: 8px 0; }
+.address-finish h1:focus { outline: none; }
+.finish-home { display: block; }
+@media (hover: hover) { .finish-home:hover { background-color: #ff4500; } }
+.finish-home:active { background-color: #ff4500; transition-duration: 0s; }
 .share-options { border-top: 1px solid var(--line); margin: 20px 0 10px; padding-top: 8px; }
 .share-options > .actions { margin-top: 10px; }
-.share-details { padding: 14px; background: #f0ece6; }
+.link-field { padding: 14px; background: #f0ece6; }
 .link-field .secondary { margin-top: 6px; }
 .sample-form { padding: 16px; background: #f0ece6; margin-bottom: 24px; }
 .sample-form fieldset { min-width: 0; }

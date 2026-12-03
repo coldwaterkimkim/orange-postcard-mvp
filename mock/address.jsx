@@ -7,7 +7,7 @@ const helperURL = helperOrigin && new URL('/build/mock-postcode.html', helperOri
 if (helperURL) helperURL.searchParams.set('parentOrigin', location.origin);
 const searchUnavailable = '주소 검색을 불러오지 못했어요. 주소를 직접 입력해 주세요.';
 
-function AddressForm({ token, onRegistered }) {
+export function AddressForm({ token, onRegistered }) {
     const [mode, setMode] = useState('start');
     const [postcode, setPostcode] = useState('');
     const [base, setBase] = useState('');
@@ -62,12 +62,12 @@ function AddressForm({ token, onRegistered }) {
             const result = await api('address', { token, body: {
                 postcode: postcode.trim(), baseAddress: base.trim(), detailAddress: detail.trim(),
             } });
-            if (result.registered) onRegistered(false);
+            if (result.registered) onRegistered();
         } catch (e) {
             // A different browser can finish first, or our success response can get lost.
             try {
                 const result = await api('address', { token });
-                if (result.registered) { onRegistered(true); return; }
+                if (result.registered) { onRegistered(); return; }
             } catch { /* Keep the input and allow a retry after connectivity returns. */ }
             setError(e.message);
         } finally {
@@ -108,12 +108,10 @@ function AddressForm({ token, onRegistered }) {
     </form>;
 }
 
-export function AddressSection({ token, initiallyRegistered, children }) {
-    const [registered, setRegistered] = useState(initiallyRegistered ?? null);
+export function useAddressStatus(token, initiallyRegistered = null) {
+    const [observed, setObserved] = useState(null);
+    const registered = initiallyRegistered === true ? true : observed ?? initiallyRegistered;
     const [error, setError] = useState('');
-    const [already, setAlready] = useState(false);
-    const [justSubmitted, setJustSubmitted] = useState(false);
-    const resultHeading = useRef(null);
     const controller = useRef(null);
     const refresh = useCallback(async () => {
         controller.current?.abort();
@@ -123,7 +121,7 @@ export function AddressSection({ token, initiallyRegistered, children }) {
         try {
             const result = await api('address', { token, signal: request.signal });
             if (!request.signal.aborted) {
-                setRegistered(current => current === true || result.registered);
+                setObserved(current => current === true || result.registered);
                 setError('');
             }
         } catch (e) { if (!request.signal.aborted) setError(e.message); }
@@ -133,7 +131,7 @@ export function AddressSection({ token, initiallyRegistered, children }) {
         if (registered === true) return;
         if (registered === null) refresh();
         function visible() { if (!document.hidden) refresh(); }
-        // A second phone can register while the sender is still looking at this screen.
+        // The recipient can register while the sender is on a waiting screen.
         const timer = setInterval(visible, 5000);
         document.addEventListener('visibilitychange', visible);
         window.addEventListener('pageshow', visible);
@@ -144,25 +142,26 @@ export function AddressSection({ token, initiallyRegistered, children }) {
         };
     }, [registered, refresh]);
 
-    useEffect(() => {
-        if (justSubmitted) resultHeading.current?.focus();
-    }, [justSubmitted]);
+    return { registered, error, refresh, markRegistered: () => setObserved(true) };
+}
 
-    if (registered) return <section className="address-result" aria-live="polite">
-        <h2 ref={resultHeading} tabIndex={-1}>{already ? '주소가 이미 등록됐어요' : '받을 주소가 등록됐어요'}</h2>
-        <p>입력한 주소는 다시 표시되지 않아요.</p>
+export function AddressFinish({ title, description, children }) {
+    const heading = useRef(null);
+    useEffect(() => { heading.current.focus(); }, [title]);
+    return <section className="address-finish">
+        <h1 ref={heading} tabIndex={-1}>{title}</h1>
+        <p className="intro">{description}</p>
+        {children}
     </section>;
-    return <>
-        {registered === false && <AddressForm token={token} onRegistered={previous => {
-            setAlready(previous); setRegistered(true); setJustSubmitted(true);
-        }} />}
-        {registered === null && !error && <p role="status">등록 상태를 확인하고 있어요…</p>}
-        {error && <><p role="alert" className="error">{error}</p>
-            {token && <button className="text-button" onClick={refresh}>등록 상태 다시 확인</button>}</>}
-        {registered === false && children}
-    </>;
 }
 
 export function SharedAddress({ token }) {
-    return <><h1>엽서 받을 주소</h1><AddressSection token={token} /></>;
+    const { registered, error, refresh, markRegistered } = useAddressStatus(token);
+    if (registered) return <AddressFinish title="주소를 잘 받았어요" description="이제 이 창을 닫아도 돼요." />;
+    return <><h1>엽서 받을 주소</h1>
+        {registered === false && <AddressForm token={token} onRegistered={markRegistered} />}
+        {registered === null && !error && <p role="status">등록 상태를 확인하고 있어요…</p>}
+        {error && <><p role="alert" className="error">{error}</p>
+            {token && <button className="text-button" onClick={refresh}>등록 상태 다시 확인</button>}</>}
+    </>;
 }
