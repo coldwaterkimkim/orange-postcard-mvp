@@ -222,7 +222,7 @@ test('공유 주소 링크는 독립적인 모바일 브라우저에서 등록�
     ownerPage = inbox;
     await ownerPage.waitForURL('**/complete/**');
     assert.equal(new URL(ownerPage.url()).hash, new URL(ownerLink).hash);
-    await ownerPage.getByRole('button', { name: '주소를 물어보고 나중에 입력할게요' }).click();
+    await ownerPage.getByRole('button', { name: '직접 물어보고 나중에 입력할게요', exact: true }).click();
     await expect(ownerPage.getByRole('heading', { name: '주소는 나중에 입력해도 돼요' })).toBeVisible();
     await ownerPage.getByRole('button', { name: '내 주문 링크 보관하기' }).click();
     const retainedLink = await ownerPage.getByRole('textbox', { name: /내 주문 링크/ }).inputValue();
@@ -295,7 +295,7 @@ test('발신인의 주문에서 직접 등록하고 샘플 알림은 로컬 메�
     await orderNumber.press('Enter');
     await expect(fullNumber).toBeHidden();
     const orderUrl = owner.url();
-    await owner.getByRole('button', { name: '주소를 물어보고 나중에 입력할게요' }).click();
+    await owner.getByRole('button', { name: '직접 물어보고 나중에 입력할게요', exact: true }).click();
     await expect(owner.getByRole('heading', { name: '주소는 나중에 입력해도 돼요' })).toBeVisible();
     await owner.getByRole('button', { name: '지금 주소 입력하기' }).click();
     await expect(owner.getByRole('button', { name: '우편번호 · 주소 검색하기', exact: true })).toBeFocused();
@@ -338,12 +338,25 @@ test('공유 취소 후 다시 시도할 수 있고 공유하거나 복사한 �
     await page.getByRole('button', { name: '모의 승인' }).click();
     await page.waitForURL('**/complete/**');
     const orderUrl = page.url();
-    const share = page.getByRole('button', { name: '받는 분께 주소 입력 링크 보내기' });
+    const share = page.getByRole('button', { name: '받는 분께 주소 입력 링크 보내기', exact: true });
+    const shareHelp = '(받는 분이 링크를 통해 직접 적을 수 있어요.)';
+    await expect(share).toHaveAccessibleDescription(shareHelp);
+    await expect(page.getByText('주소가 등록되면 바로 보내드릴게요.', { exact: true })).toBeVisible();
+    const title = page.getByRole('heading', { name: '받을 주소만 알려주세요', exact: true });
+    for (const width of [320, 375, 432]) {
+      await page.setViewportSize({ width, height: 867 });
+      const fits = await title.evaluate(heading => {
+        const range = document.createRange();
+        range.selectNodeContents(heading);
+        return range.getClientRects().length === 1 && heading.scrollWidth <= heading.clientWidth;
+      });
+      assert.ok(fits, width + 'px에서 제목 전체가 한 줄에 들어가야 한다');
+    }
     const waiting = page.getByRole('heading', { name: '받을 주소를 기다리고 있어요' });
     await page.evaluate(() => Object.defineProperty(navigator, 'share', {
       configurable: true, value: async () => { throw new DOMException('cancelled', 'AbortError'); },
     }));
-    await share.click();
+    await share.getByText(shareHelp, { exact: true }).click();
     await expect(share).toBeVisible();
     await expect(share).toBeFocused();
     await expect(waiting).toHaveCount(0);

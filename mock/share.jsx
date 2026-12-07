@@ -80,11 +80,14 @@ export function ShareOptions({ shareToken, onFinish }) {
 
     return <section className="paid-share" aria-labelledby="paid-share-title">
         <h2 id="paid-share-title">주소를 지금 모르신다면</h2>
-        <button ref={shareTrigger} className="secondary paid-outline" type="button" aria-describedby="paid-share-help"
-            disabled={!friendURL || busy} onClick={shareWithFriend}>받는 분께 주소 입력 링크 보내기</button>
-        <p className="paid-share-help" id="paid-share-help">받는 분이 본인 휴대폰에서 주소를 직접 적을 수 있어요.</p>
+        <button ref={shareTrigger} className="secondary paid-outline" type="button"
+            aria-labelledby="paid-share-label" aria-describedby="paid-share-help"
+            disabled={!friendURL || busy} onClick={shareWithFriend}>
+            <span id="paid-share-label">받는 분께 주소 입력 링크 보내기</span>
+            <span className="paid-share-help" id="paid-share-help">(받는 분이 링크를 통해 직접 적을 수 있어요.)</span>
+        </button>
         {manual && <ManualLink label="받는 분 전용 링크" url={friendURL} onCopied={() => onFinish('copied')} />}
         <button className="text-button paid-text-action" type="button" disabled={busy}
-            onClick={() => onFinish('later')}>주소를 물어보고 나중에 입력할게요</button>
+            onClick={() => onFinish('later')}>직접 물어보고 나중에 입력할게요</button>
     </section>;
 }

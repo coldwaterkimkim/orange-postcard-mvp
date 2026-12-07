@@ -62,11 +62,12 @@ body { margin: 0; background: var(--paper); color: var(--ink); font-family: Pret
 .paid-number summary { cursor: pointer; font-size: 13px; }
 .paid-number summary::-webkit-details-marker { display: none; }
 .paid-number small { display: block; font-size: 12px; margin: 0 0 8px; }
-.paid-receipt { align-items: baseline; margin: 0; border-block: 1px solid var(--line); padding: 12px 0; font-size: 14px; font-weight: 650; }
-.paid-receipt strong { white-space: nowrap; font-size: 16px; font-weight: 750; }
-.paid-intro { padding: 28px 0 30px; }
+.paid-receipt { align-items: baseline; margin: 0; border-block: 1px solid var(--line); padding: 12px 0; font-size: 14px; font-weight: 400; }
+.paid-receipt strong { white-space: nowrap; font: inherit; }
+.paid-intro { container-type: inline-size; padding: 28px 0 30px; }
 .paid-step { margin: 0 0 9px; color: var(--orange); font-size: 13px; font-weight: 700; }
 .paid-intro h1 { margin: 0; font-size: clamp(28px, 8vw, 32px); line-height: 1.16; letter-spacing: -.055em; font-weight: 800; }
+.paid-intro .paid-entry-title { font-size: clamp(1rem, 9.4cqi, 2rem); }
 .paid-intro h1:focus { outline: none; }
 .paid-description { margin: 14px 0 0; color: var(--muted); font-size: 15px; line-height: 1.55; }
 .paid-address, .paid-share { border-top: 1px solid var(--line); padding: 18px 0 16px; }
@@ -78,8 +79,8 @@ body { margin: 0; background: var(--paper); color: var(--ink); font-family: Pret
 .paid-order .action { min-height: 54px; font-size: 17px; font-weight: 700; }
 .paid-order .paid-outline { min-height: 50px; border-color: #b6b0a9; font-size: 16px; font-weight: 650; }
 .paid-address fieldset > .text-button, .paid-text-action { display: flex; width: fit-content; min-height: 44px; margin-top: 5px; font-size: 14px; text-underline-offset: 4px; }
-.paid-share .paid-outline { margin-top: 12px; }
-.paid-share-help { margin-top: 10px; font-size: 13px; line-height: 1.5; color: var(--muted); }
+.paid-share .paid-outline { flex-direction: column; gap: 4px; margin-top: 12px; }
+.paid-share-help { font-size: 12px; font-weight: 400; line-height: 1.45; color: var(--muted); }
 .paid-share .paid-text-action { margin-top: 15px; }
 .paid-result { border-top: 1px solid var(--line); padding-top: 18px; }
 .paid-result .paid-text-action { margin: 4px auto; }

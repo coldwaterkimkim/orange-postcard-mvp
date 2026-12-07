@@ -138,14 +138,14 @@ function PaidOrder({ token, order, error, refresh }) {
     const issue = error || address.error;
     const retry = error ? refresh : address.refresh;
     const titles = {
-        entry: <>받을 주소만 <br />알려주세요</>,
+        entry: '받을 주소만 알려주세요',
         registered: '엽서를 보낼 준비가 됐어요',
         shared: '받을 주소를 기다리고 있어요',
         copied: '받을 주소를 기다리고 있어요',
         later: '주소는 나중에 입력해도 돼요',
     };
     const descriptions = {
-        entry: '주소가 등록되면 손글씨로 옮겨 적어 보내드릴게요.',
+        entry: '주소가 등록되면 바로 보내드릴게요.',
         registered: '손글씨로 옮겨 적어 보내드릴게요.',
         shared: '받는 분이 주소를 입력하면 엽서를 준비할게요.',
         copied: <><span>링크를 복사했어요.</span><br /><span>받는 분께 붙여넣어 보내주세요.</span></>,
@@ -164,7 +164,8 @@ function PaidOrder({ token, order, error, refresh }) {
         </header>
         <div className="paid-intro">
             <p className="paid-step">{view === 'registered' ? '주소 등록 완료' : '남은 단계 · 받을 주소'}</p>
-            <h1 ref={view === 'entry' ? undefined : focusTarget} tabIndex={-1}>{titles[view]}</h1>
+            <h1 className={view === 'entry' ? 'paid-entry-title' : undefined}
+                ref={view === 'entry' ? undefined : focusTarget} tabIndex={-1}>{titles[view]}</h1>
             {descriptions[view] && <p className="paid-description">{descriptions[view]}</p>}
         </div>
         {!address.registered && issue && <OrderIssue error={issue} retry={retry} />}
