@@ -290,7 +290,7 @@ test('발신인의 주문에서 직접 등록하고 샘플 알림은 로컬 메�
     await expect(owner.getByText('결제는 끝! 주소 입력만 남았어요.', { exact: true })).toBeVisible();
     await expect(owner.getByRole('heading', { name: '주소를 아시나요? 바로 입력해주세요!' })).toBeVisible();
     await expect(owner.getByRole('heading', { name: '주소를 모르시나요? 괜찮아요!' })).toBeInViewport();
-    const orderNumber = owner.getByText('주문번호 끝 ' + numberOnPayment.slice(-8), { exact: true });
+    const orderNumber = owner.getByText(/^\d{1,2}월 \d{1,2}일 1번째 엽서$/);
     const fullNumber = owner.getByText(numberOnPayment, { exact: true });
     await expect(fullNumber).toBeHidden();
     await orderNumber.press('Enter');
@@ -298,6 +298,17 @@ test('발신인의 주문에서 직접 등록하고 샘플 알림은 로컬 메�
     await orderNumber.press('Enter');
     await expect(fullNumber).toBeHidden();
     const orderUrl = owner.url();
+    const legacy = await context.newPage();
+    await legacy.route('**/api/order', async route => {
+      const response = await route.fetch();
+      const order = await response.json();
+      delete order.postcardNumber;
+      await route.fulfill({ response, json: order });
+    });
+    await legacy.goto(orderUrl);
+    await legacy.getByText('주문번호 끝 ' + numberOnPayment.slice(-8), { exact: true }).click();
+    await expect(legacy.getByText(numberOnPayment, { exact: true })).toBeVisible();
+    await legacy.close();
     await owner.getByRole('button', { name: '직접 물어보고 나중에 입력할게요', exact: true }).click();
     await expect(owner.getByRole('heading', { name: '주소는 나중에 입력해도 돼요' })).toBeVisible();
     await owner.getByRole('button', { name: '지금 주소 입력하기' }).click();

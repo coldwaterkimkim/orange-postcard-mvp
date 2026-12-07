@@ -1,6 +1,7 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { openInbox } from './inbox.mjs';
+import { openPostcardNumbers } from './postcard-numbers.mjs';
 import { openAddresses } from './addresses.mjs';
 import { HttpError, orderInput } from './input.mjs';
 
@@ -19,8 +20,11 @@ export function openStore(filename, clock = Date.now) {
         ) STRICT;
         CREATE INDEX IF NOT EXISTS orders_due ON orders(dueAt) WHERE dueAt IS NOT NULL;
     `);
-    const addresses = transaction(() => openAddresses(db));
-    const inbox = transaction(() => openInbox(db));
+    const { numbers, addresses, inbox } = transaction(() => ({
+        numbers: openPostcardNumbers(db, clock),
+        addresses: openAddresses(db),
+        inbox: openInbox(db),
+    }));
     let timer;
 
     function transaction(fn) {
@@ -41,11 +45,13 @@ export function openStore(filename, clock = Date.now) {
         return row;
     }
     function markPaid(orderId) {
+        const approvedAt = clock();
         db.prepare("UPDATE orders SET status='paid', dueAt=NULL WHERE orderId=?").run(orderId);
+        numbers.issue(orderId, approvedAt);
         addresses.issue(orderId);
     }
     function settleDue() {
-        const rows = db.prepare('SELECT orderId FROM orders WHERE dueAt<=?').all(clock());
+        const rows = db.prepare('SELECT orderId FROM orders WHERE dueAt<=? ORDER BY dueAt,rowid').all(clock());
         for (const row of rows) markPaid(row.orderId);
     }
     // One timer for the nearest durable deadline. Recovery also runs before serving any requests.
@@ -90,8 +96,11 @@ export function openStore(filename, clock = Date.now) {
             return transaction(() => {
                 settleDue();
                 const { orderId, amount, status } = byOwner(token);
-                const address = status === 'paid' ? addresses.info(orderId) : { addressRegistered: false };
-                return { orderId, amount, status, ...address };
+                if (status !== 'paid') return { orderId, amount, status, addressRegistered: false };
+                const order = { orderId, amount, status, ...addresses.info(orderId) };
+                const number = numbers.get(orderId);
+                if (number) order.postcardNumber = { ...number };
+                return order;
             });
         },
         address(token) {

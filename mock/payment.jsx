@@ -112,6 +112,14 @@ export function Pay({ token }) {
     </>;
 }
 
+function orderNumberLabel({ orderId, postcardNumber }) {
+    if (postcardNumber) {
+        const [, month, day] = postcardNumber.day.split('-');
+        return `${Number(month)}월 ${Number(day)}일 ${postcardNumber.sequence}번째 엽서`;
+    }
+    return `주문번호 끝 ${orderId.slice(-8)}`;
+}
+
 function PaidOrder({ token, order, error, refresh }) {
     const address = useAddressStatus(token, order.addressRegistered);
     const [choice, setChoice] = useState('entry');
@@ -156,7 +164,7 @@ function PaidOrder({ token, order, error, refresh }) {
             <div className="paid-topline">
                 <a className="paid-back" href="/"><span>홈으로</span></a>
                 <details className="paid-number">
-                    <summary title="전체 주문번호">주문번호 끝 {order.orderId.slice(-8)}</summary>
+                    <summary title="전체 주문번호">{orderNumberLabel(order)}</summary>
                     <small>주문번호 {order.orderId}</small>
                 </details>
             </div>
