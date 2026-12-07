@@ -160,6 +160,21 @@ test('주문 확인과 결제 재시도는 작성 내용과 주문 한 건을 �
   });
 });
 
+async function expectAddressProgress(page, registered) {
+  const progress = page.getByRole('list', { name: '엽서 진행 상황' });
+  const items = progress.getByRole('listitem');
+  await expect(items).toHaveCount(5);
+  const labels = ['작성 완료', '결제 완료', registered ? '주소 등록 완료' : '주소 등록 현재', '제작 예정', '발송 예정'];
+  for (const [index, label] of labels.entries()) await expect(items.nth(index)).toHaveAccessibleName(label);
+  const current = progress.locator('[aria-current="step"]');
+  if (registered) {
+    await expect(current).toHaveCount(0);
+    await expect(page.getByText('주소 등록 완료 · 제작 대기', { exact: true })).toBeVisible();
+  } else {
+    await expect(current).toContainText('주소 등록');
+  }
+}
+
 async function fillSyntheticAddress(page) {
   await page.getByRole('button', { name: '주소 직접 입력' }).click();
   await expect(page.getByText('등록한 주소는 다시 보거나 수정할 수 없어요.')).toHaveCount(0);
@@ -240,6 +255,7 @@ test('공유 주소 링크는 독립적인 모바일 브라우저에서 등록�
     await sharedField.press('ControlOrMeta+c');
     await expect(ownerPage.getByRole('heading', { name: '받을 주소를 기다리고 있어요' })).toBeVisible();
     await expect(ownerPage.getByText(/^링크를 복사했어요\./)).toBeVisible();
+    await expectAddressProgress(ownerPage, false);
     const senderHome = await sender.newPage();
     await senderHome.goto(new URL(ownerPage.url()).origin);
     const resume = senderHome.getByRole('link', { name: /내 엽서 이어서 보기/ });
@@ -264,6 +280,7 @@ test('공유 주소 링크는 독립적인 모바일 브라우저에서 등록�
     await expect(resume).toBeHidden({ timeout: 20000 });
     await ownerPage.bringToFront();
     await expect(ownerPage.getByRole('heading', { name: '엽서를 보낼 준비가 됐어요' })).toBeVisible({ timeout: 12000 });
+    await expectAddressProgress(ownerPage, true);
     await expect(ownerPage.locator('body')).not.toContainText('테스트로 42');
     await ownerPage.goto(origin + '/inbox/');
     await expect(ownerPage.getByRole('heading', { name: '주소 등록 완료', exact: true })).toHaveCount(1);
@@ -288,6 +305,7 @@ test('발신인의 주문에서 직접 등록하고 샘플 알림은 로컬 메�
     await expect(owner.getByText('3,900원', { exact: true })).toBeVisible();
     await expect(owner.getByRole('heading', { name: /엽서를 받을 주소만\s*입력해주세요/ })).toBeVisible();
     await expect(owner.getByText('결제는 끝! 주소 입력만 남았어요.', { exact: true })).toBeVisible();
+    await expectAddressProgress(owner, false);
     await expect(owner.getByRole('heading', { name: '주소를 아시나요? 바로 입력해주세요!' })).toBeVisible();
     await expect(owner.getByRole('heading', { name: '주소를 모르시나요? 괜찮아요!' })).toBeInViewport();
     const orderNumber = owner.getByText(/^\d{1,2}월 \d{1,2}일 1번째 엽서$/);
@@ -311,6 +329,7 @@ test('발신인의 주문에서 직접 등록하고 샘플 알림은 로컬 메�
     await legacy.close();
     await owner.getByRole('button', { name: '직접 물어보고 나중에 입력할게요', exact: true }).click();
     await expect(owner.getByRole('heading', { name: '주소는 나중에 입력해도 돼요' })).toBeVisible();
+    await expectAddressProgress(owner, false);
     await owner.getByRole('button', { name: '지금 주소 입력하기' }).click();
     await expect(owner.getByRole('button', { name: '우편번호 · 주소 검색하기', exact: true })).toBeFocused();
     const inbox = await context.newPage();
@@ -330,6 +349,7 @@ test('발신인의 주문에서 직접 등록하고 샘플 알림은 로컬 메�
     await fillSyntheticAddress(owner);
     await expect(owner.getByRole('heading', { name: '엽서를 보낼 준비가 됐어요' })).toBeVisible();
     await expect(owner).toHaveURL(orderUrl);
+    await expectAddressProgress(owner, true);
     assert.equal(await originalHome.evaluate(node => node.isConnected), true);
     await expect(receipt).toBeVisible();
     await expect(owner.locator('body')).not.toContainText('모의시 테스트로');
