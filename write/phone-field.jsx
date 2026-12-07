@@ -28,11 +28,30 @@ export function displayPhone(phone) {
     return phone.replace(landline, '$1-$2-$3');
 }
 
-export function PhoneField({ name, value, onChange, description }) {
+export function contactReady(role, name, phone) {
+    const trimmed = name.trim();
+    return (role === 'sender' || Boolean(trimmed)) && trimmed.length <= 80 &&
+        /^[가-힣ㄱ-ㅎㅏ-ㅣa-zA-Z ]*$/.test(trimmed) && isValidPhone(role + 'Phone', phone);
+}
+
+export function NameField({ role, id = role + 'Name', value, onChange }) {
+    const sender = role === 'sender';
+    return <div className="flex flex-col">
+        <label htmlFor={id} className="text-xs font-bold text-gray-400 mb-2 uppercase tracking-wide">
+            {sender ? '보내는 사람' : '받는 사람 이름'}
+        </label>
+        <input id={id} name={role + 'Name'} type="text" value={value} maxLength={80} required={!sender}
+            onChange={event => onChange(role + 'Name', event.target.value.replace(/[^가-힣ㄱ-ㅎㅏ-ㅣa-zA-Z ]/g, ''))}
+            placeholder={sender ? '김철수' : '홍길동'}
+            className="bg-transparent border-b border-[#E5E5E5] pb-2 outline-none text-xl font-medium focus:border-black transition-colors" />
+    </div>;
+}
+
+export function PhoneField({ name, id = name, value, onChange, description }) {
     const [editingText, setEditingText] = useState(null);
     const invalid = editingText === null && Boolean(value) && !isValidPhone(name, value);
     const error = invalid ? '휴대전화 번호를 확인해 주세요.' : '';
-    const descriptionIds = [description && name + '-help', error && name + '-error'].filter(Boolean).join(' ');
+    const descriptionIds = [description && id + '-help', error && id + '-error'].filter(Boolean).join(' ');
 
     function handleChange(event) {
         const field = event.target;
@@ -50,9 +69,9 @@ export function PhoneField({ name, value, onChange, description }) {
 
     return (
         <div className="flex flex-col">
-            <label htmlFor={name} className="text-xs font-bold text-gray-400 mb-2 uppercase tracking-wide">휴대전화 번호</label>
+            <label htmlFor={id} className="text-xs font-bold text-gray-400 mb-2 uppercase tracking-wide">휴대전화 번호</label>
             <input
-                id={name} name={name} type="tel" inputMode="tel" required
+                id={id} name={name} type="tel" inputMode="tel" required
                 autoComplete={`section-${name.toLowerCase()} tel`}
                 value={editingText ?? displayPhone(value)}
                 onChange={handleChange}
@@ -63,8 +82,8 @@ export function PhoneField({ name, value, onChange, description }) {
                 placeholder="010-0000-0000"
                 className="bg-transparent border-b border-[#E5E5E5] pb-2 outline-none text-xl font-medium focus:border-black transition-colors"
             />
-            {description && <p id={name + '-help'} className="text-xs text-gray-400 mt-2">{description}</p>}
-            <p id={name + '-error'} aria-live="polite" className="text-sm text-[#875012] empty:hidden mt-2">{error}</p>
+            {description && <p id={id + '-help'} className="text-xs text-gray-400 mt-2">{description}</p>}
+            <p id={id + '-error'} aria-live="polite" className="text-sm text-[#875012] empty:hidden mt-2">{error}</p>
         </div>
     );
 }

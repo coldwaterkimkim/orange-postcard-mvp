@@ -44,11 +44,12 @@ export function readDraft() {
     return null;
 }
 
-export function saveDraft({ formData, step }) {
+export function saveDraft({ formData, step, review = null }) {
     // Do not create an empty recovery record merely by opening the writing page.
     if (!active && !['message','receiverName','receiverPhone','senderName','senderPhone'].some(k => formData[k])) return;
     const stored = active && read(localStorage, draftPrefix + active.id);
-    if (active && stored && step === active.step && JSON.stringify(formData) === JSON.stringify(active.formData)) {
+    if (active && stored && step === active.step && JSON.stringify(review) === JSON.stringify(active.review ?? null) &&
+        JSON.stringify(formData) === JSON.stringify(active.formData)) {
         sessionStorage.setItem(draftTab, JSON.stringify(active));
         return;
     }
@@ -56,7 +57,7 @@ export function saveDraft({ formData, step }) {
     const fork = !active || (active.revision && active.revision !== stored?.revision);
     const draft = {
         id: fork ? uniqueId() : active.id, revision: uniqueId(), updated: Date.now(),
-        formData, step, ...(active?.legacy && { legacy: active.legacy }),
+        formData, step, review, ...(active?.legacy && { legacy: active.legacy }),
     };
     try {
         sessionStorage.setItem(draftTab, JSON.stringify(draft));
@@ -107,18 +108,30 @@ export function takeRetry() {
         : status === 'cancelled' ? '결제를 취소했어요. 주문 내용은 그대로예요.' : '';
 }
 
+function matchesPaidDraft(draft, fingerprint) {
+    if (!draft || JSON.stringify(orderFields(draft.formData)) !== fingerprint) return false;
+    const { review, formData } = draft;
+    // Another tab can still be editing the completed order's original draft.
+    if (review?.mode === 'message') return review.message === formData.message;
+    if (review?.mode === 'receiver' || review?.mode === 'sender') {
+        const name = review.mode + 'Name', phone = review.mode + 'Phone';
+        return review[name] === formData[name] && review[phone] === formData[phone];
+    }
+    return true;
+}
+
 export function finishPaidDraft(token, orderId) {
     const attempt = readAttempt();
     const refKey = prefix + 'order.' + orderId;
     const paid = read(localStorage, refKey) || (attempt?.ownerToken === token && attempt);
     if (paid?.draftId) {
         const current = read(localStorage, draftPrefix + paid.draftId);
-        if (current && JSON.stringify(orderFields(current.formData)) === paid.fingerprint) {
+        if (matchesPaidDraft(current, paid.fingerprint)) {
             localStorage.removeItem(draftPrefix + current.id);
             if (current.legacy && JSON.stringify(read(localStorage, legacyKey)) === current.legacy) localStorage.removeItem(legacyKey);
         }
         const tab = read(sessionStorage, draftTab);
-        if (tab?.id === paid.draftId && JSON.stringify(orderFields(tab.formData)) === paid.fingerprint) {
+        if (tab?.id === paid.draftId && matchesPaidDraft(tab, paid.fingerprint)) {
             sessionStorage.removeItem(draftTab);
             sessionStorage.setItem(freshKey, '1');
         }

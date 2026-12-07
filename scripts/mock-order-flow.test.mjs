@@ -78,9 +78,11 @@ test('주문 확인과 결제 재시도는 작성 내용과 주문 한 건을 �
     const context = await device({ viewport: { width: 395, height: 867 } });
     const page = await context.newPage();
     const orderTokens = [];
-    let started = 0;
+    const orderRequests = [];
     page.on('request', request => {
-      if (request.method() === 'POST' && new URL(request.url()).pathname === '/api/orders') started++;
+      if (request.method() === 'POST' && new URL(request.url()).pathname === '/api/orders') {
+        orderRequests.push(request.postDataJSON());
+      }
     });
     const message = '너에게 전하고 싶은 이야기 '.repeat(10).slice(0, 144) + '\n잘 지내!';
     await fillPostcard(page, origin, message);
@@ -92,29 +94,66 @@ test('주문 확인과 결제 재시도는 작성 내용과 주문 한 건을 �
     for (const line of ['이름: 받는분', '연락처: 02-1234-5678', '이름: 보낸분', '연락처: 010-0000-0000']) {
       await expect(dialog.getByText(line, { exact: true })).toBeVisible();
     }
-    assert.equal(started, 0);
+    assert.equal(orderRequests.length, 0);
     await page.keyboard.press('Escape');
     await expect(page.getByRole('dialog')).toHaveCount(0);
     await expect(page.getByRole('button', { name: /결제하기/ })).toBeFocused();
     const editable = await openReview(page);
     await editable.getByRole('button', { name: '받는 분 수정' }).click();
-    const name = page.locator('[name="receiverName"]');
+    const name = editable.locator('[name="receiverName"]');
     await expect(name).toBeFocused();
     await name.fill(draft.receiverName + '님');
-    await page.getByRole('button', { name: /다음/ }).click();
-    await expect(await openReview(page)).toContainText(draft.receiverName + '님');
-    assert.equal(started, 0);
+    const receiverPhone = editable.locator('[name="receiverPhone"]');
+    await receiverPhone.fill('010');
+    await page.reload();
+    await expect(name).toHaveValue(draft.receiverName + '님');
+    await expect(receiverPhone).toHaveValue('010');
+    const save = editable.getByRole('button', { name: /저장|수정 완료/ });
+    await expect(save).toBeDisabled();
+    await expect(editable.getByRole('button', { name: /3,900원 결제하기/ })).toBeDisabled();
+    await receiverPhone.fill('07012345678');
+    await save.click();
+    await expect(editable).toContainText('이름: 받는분님');
+    await expect(editable).toContainText('연락처: 070-1234-5678');
+    await editable.getByRole('button', { name: '보내는 분 수정' }).click();
+    await editable.locator('[name="senderName"]').fill('임시');
+    await editable.getByRole('button', { name: /취소/ }).click();
+    await expect(editable).toContainText('이름: 보낸분');
+    await editable.getByRole('button', { name: '보내는 분 수정' }).click();
+    await editable.locator('[name="senderName"]').fill('');
+    await editable.locator('[name="senderPhone"]').fill('01011112222');
+    await save.click();
+    await expect(editable).toContainText('이름: 익명');
+    await editable.getByRole('button', { name: '본문 수정' }).click();
+    await expect(editable).toHaveCount(0);
+    const editor = page.getByRole('textbox', { name: '엽서 본문' });
+    await editor.fill('취소할 수정');
+    await page.getByRole('button', { name: '수정 취소' }).click();
+    await expect(editable.locator('.message-preview')).toHaveText(message);
+    await editable.getByRole('button', { name: '본문 수정' }).click();
+    const editedMessage = '소식 들려줘서 고마워. 다음에 만나!';
+    await editor.fill(editedMessage);
+    await page.reload();
+    await expect(editor).toHaveValue(editedMessage);
+    await page.getByRole('button', { name: '수정 완료', exact: true }).click();
+    await expect(editable).toBeVisible();
+    await expect(editable.locator('.message-preview')).toHaveText(editedMessage);
+    assert.equal(orderRequests.length, 0);
     for (const outcome of ['결제 취소', '결제 실패']) {
       const review = await page.getByRole('dialog').count() ? page.getByRole('dialog') : await openReview(page);
       await submitReview(page, review);
       orderTokens.push(new URL(page.url()).hash);
       await page.getByRole('button', { name: outcome, exact: true }).click();
       await expect(page.getByRole('dialog')).toBeVisible();
-      await expect(page.getByRole('dialog')).toContainText(message);
+      await expect(page.getByRole('dialog')).toContainText(editedMessage);
     }
     await submitReview(page, page.getByRole('dialog'));
     orderTokens.push(new URL(page.url()).hash);
     assert.equal(new Set(orderTokens).size, 1);
+    for (const body of orderRequests) {
+      assert.deepEqual(body, { requestId: orderRequests[0].requestId, message: editedMessage,
+        receiverName: '받는분님', receiverPhone: '07012345678', senderName: '', senderPhone: '01011112222' });
+    }
     await page.getByRole('button', { name: /지연/ }).click();
     await page.waitForURL('**/complete/**');
     await expect(page.getByRole('heading', { name: /결제.*완료/ })).toBeVisible();

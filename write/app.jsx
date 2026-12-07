@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { useMessageInput } from './message-input.js';
-import { PhoneField, isValidPhone, normalizePhone } from './phone-field.jsx';
+import { NameField, PhoneField, contactReady, normalizePhone } from './phone-field.jsx';
 import { defaultSuggestions, recipientSuggestions } from './suggestions.js';
 
 function StepButton({ className, children, ...props }) {
@@ -62,10 +62,13 @@ function MotionPlaceholder({ starters, fontSize }) {
 }
 
 export default function Wizard({ checkout }) {
-    const [step, setStep] = useState(checkout?.draft?.step ?? 1);
-    const [reviewOpen, setReviewOpen] = useState(Boolean(checkout?.retry));
+    const [wizardStep, setStep] = useState(checkout?.draft?.step ?? 1);
+    const [review, setReview] = useState(() => checkout?.retry ? { mode: 'summary' } : checkout?.draft?.review ?? null);
+    const editingMessage = review?.mode === 'message';
+    const step = editingMessage ? 1 : wizardStep;
     const [retry, setRetry] = useState(checkout?.retry);
-    const editTarget = useRef(null);
+    const editTarget = useRef(editingMessage ? 'message' : null);
+    const returnToMessageButton = useRef(editingMessage);
     const Review = checkout?.Review;
     const [formData, setFormData] = useState(() => {
         const defaults = {
@@ -94,7 +97,7 @@ export default function Wizard({ checkout }) {
     });
 
     // State for Postcard 3D flip (Step 1)
-    const [isFlipped, setIsFlipped] = useState(Boolean(checkout?.draft?.formData?.message));
+    const [isFlipped, setIsFlipped] = useState(editingMessage || Boolean(checkout?.draft?.formData?.message));
     const [recipient, setRecipient] = useState(null);
     const suggestions = recipientSuggestions[recipient] ?? defaultSuggestions;
     const [isPlaceholderVisible, setIsPlaceholderVisible] = useState(true);
@@ -112,34 +115,58 @@ export default function Wizard({ checkout }) {
     }, [isFlipped]);
 
     useEffect(() => {
-        if (checkout) checkout.saveDraft({ formData, step });
+        if (checkout) checkout.saveDraft({ formData, step: wizardStep, review });
         else localStorage.setItem('letterave_formData', JSON.stringify(formData));
-    }, [formData, step, checkout]);
+    }, [formData, wizardStep, review, checkout]);
 
     function focusEditTarget() {
-        const field = editTarget.current && document.querySelector(`[name="${editTarget.current}"]`);
+        const field = editTarget.current === 'message' ? textareaRef.current :
+            editTarget.current === 'checkout' ? document.querySelector('[data-gtm="submit"]') : null;
         if (field && !field.disabled) {
             field.focus();
             editTarget.current = null;
         }
     }
 
-    function editStep(next, field) {
-        setReviewOpen(false);
-        editTarget.current = field;
-        if (next === 1) setIsFlipped(true);
-        setStep(next);
-        if (next === step) requestAnimationFrame(focusEditTarget);
+    function editMessage() {
+        editTarget.current = 'message';
+        returnToMessageButton.current = true;
+        setIsFlipped(true);
+        setReview({ mode: 'message', message: formData.message, selectedTemplate: formData.selectedTemplate });
     }
 
-    const updateField = (name, value) => setFormData(prev => ({ ...prev, [name]: value }));
+    function finishMessage(save) {
+        if (save) setFormData(previous => ({ ...previous, message: review.message, selectedTemplate: review.selectedTemplate }));
+        resetInputState();
+        setReview({ mode: 'summary' });
+        if (history.state?.postcardMessageEdit) history.back();
+    }
 
-    const handleNameChange = (e) => {
-        const { name, value } = e.target;
-        updateField(name, value.replace(/[^가-힣ㄱ-ㅎㅏ-ㅣa-zA-Z\s]/g, ''));
+    // Give the postcard editor a Back destination, including a draft reopened in a fresh tab.
+    useEffect(() => {
+        if (!editingMessage) return;
+        if (!history.state?.postcardMessageEdit) {
+            history.pushState({ ...history.state, postcardMessageEdit: true }, '');
+        }
+        function cancelOnBack() {
+            if (!history.state?.postcardMessageEdit) {
+                resetInputState();
+                setReview({ mode: 'summary' });
+            }
+        }
+        window.addEventListener('popstate', cancelOnBack);
+        return () => window.removeEventListener('popstate', cancelOnBack);
+    }, [editingMessage]);
+
+    const updateField = (name, value) => setFormData(prev => ({ ...prev, [name]: value }));
+    const receiverReady = contactReady('receiver', formData.receiverName, formData.receiverPhone);
+    const paymentReady = receiverReady && contactReady('sender', formData.senderName, formData.senderPhone);
+    const message = editingMessage ? review.message : formData.message;
+    const updatePostcard = fields => {
+        const update = previous => ({ ...previous, ...fields });
+        if (editingMessage) setReview(update);
+        else setFormData(update);
     };
-    const receiverReady = Boolean(formData.receiverName.trim()) && isValidPhone('receiverPhone', formData.receiverPhone);
-    const paymentReady = receiverReady && isValidPhone('senderPhone', formData.senderPhone);
 
     const nextStep = () => {
         if (step === 1 && !canContinueMessage) return;
@@ -154,8 +181,8 @@ export default function Wizard({ checkout }) {
     // Dynamic Font Scaling Logic
     const [dynamicFontSize, setDynamicFontSize] = useState(18); // Default text-lg is 18px
     const { fieldProps, warning, resetInputState, canContinue: canContinueMessage } = useMessageInput(
-        formData.message,
-        message => setFormData(prev => ({ ...prev, message })),
+        message,
+        message => updatePostcard({ message }),
         dynamicFontSize <= 12,
     );
 
@@ -177,7 +204,7 @@ export default function Wizard({ checkout }) {
             // If even at 12px it overflows, we can't type more.
             // This creates a physical boundary stop.
         }
-    }, [formData.message, step]);
+    }, [message, step]);
 
     function toggleRecipient(id) {
         setRecipient(current => current === id ? null : id);
@@ -186,11 +213,10 @@ export default function Wizard({ checkout }) {
 
     const handleTapToAdopt = (selectedText, index) => {
         resetInputState();
-        setFormData(prev => ({
-            ...prev,
+        updatePostcard({
             message: selectedText,
             selectedTemplate: recipient ? `${recipient}_${index + 1}` : `template_${index + 1}`,
-        }));
+        });
         setIsPlaceholderVisible(false);
         const field = textareaRef.current;
         field.focus({ preventScroll: true });
@@ -208,21 +234,22 @@ export default function Wizard({ checkout }) {
         <div className="min-h-screen max-w-[375px] mx-auto bg-[#F9F8F6] relative md:overflow-x-hidden flex flex-col justify-between md:shadow-sm">
             {/* Header */}
             <header className="p-5 flex items-center justify-between z-10">
-                {step > 1 ? (
-                    <button onClick={prevStep} className="text-sm font-semibold tracking-tight border border-[#E5E5E5] px-3 py-1 rounded-full hover:bg-black hover:text-white transition-colors">
-                        ← 뒤로
+                {editingMessage || step > 1 ? (
+                    <button onClick={editingMessage ? () => finishMessage(false) : prevStep} className="text-sm font-semibold tracking-tight border border-[#E5E5E5] px-3 py-1 rounded-full hover:bg-black hover:text-white transition-colors">
+                        {editingMessage ? '수정 취소' : '← 뒤로'}
                     </button>
                 ) : (
                     <a href="/" className="text-sm font-semibold tracking-tight border border-[#E5E5E5] px-3 py-1 rounded-full hover:bg-black hover:text-white transition-colors">
                         홈으로
                     </a>
                 )}
-                <span className="text-xs font-medium text-gray-400">Step {step} of 3</span>
+                <span className="text-xs font-medium text-gray-400">{editingMessage ? '본문 수정' : `Step ${step} of 3`}</span>
             </header>
 
             {/* Content Area */}
             <div className="flex-1 px-6 pb-24 relative flex flex-col justify-center">
-                <AnimatePresence mode="wait">
+                {/* Review editing can reopen before the previous wizard panel finishes exiting. */}
+                <AnimatePresence key={editingMessage ? 'review-editor' : 'wizard'} mode="wait">
                     {/* STEP 1: Postcard */}
                     {step === 1 && (
                         <motion.div
@@ -282,7 +309,7 @@ export default function Wizard({ checkout }) {
                                             style={{ fontSize: dynamicFontSize }}
                                             className={`w-full h-full bg-transparent resize-none outline-none text-[#1A1A1A] p-8 pt-10 overflow-hidden leading-loose text-base md:text-lg z-10 relative`}
                                         />
-                                        {isFlipped && isPlaceholderVisible && !formData.message && (
+                                        {isFlipped && isPlaceholderVisible && !message && (
                                             <MotionPlaceholder key={recipient ?? 'default'} starters={suggestions.starters} fontSize={dynamicFontSize} />
                                         )}
                                     </div>
@@ -313,7 +340,7 @@ export default function Wizard({ checkout }) {
                             <div className="flex flex-col items-center w-full mt-4 opacity-0 animate-[fadeIn_0.5s_ease-out_forwards]" style={{ animationDelay: '0.4s' }}>
                                 <div className="flex justify-center w-full">
                                     <p className="text-center text-sm font-medium text-gray-400">
-                                        <span className={formData.message.length >= 150 ? 'text-red-500 font-bold' : ''}>{formData.message.length}</span> <span className="text-gray-300">/ 150</span>
+                                        <span className={message.length >= 150 ? 'text-red-500 font-bold' : ''}>{message.length}</span> <span className="text-gray-300">/ 150</span>
                                     </p>
                                 </div>
 
@@ -323,11 +350,11 @@ export default function Wizard({ checkout }) {
 
                                 {/* Dynamic CTA Button */}
                                 <StepButton
-                                    onClick={nextStep}
+                                    onClick={editingMessage ? () => finishMessage(true) : nextStep}
                                     disabled={!canContinueMessage}
                                     className="mt-6"
                                 >
-                                    {formData.message.length > 0 ? '이대로 엽서 보내기 ➔' : '마음을 먼저 적어주세요'}
+                                    {editingMessage ? '수정 완료' : message.length > 0 ? '이대로 엽서 보내기 ➔' : '마음을 먼저 적어주세요'}
                                 </StepButton>
                             </div>
                             <style>{`
@@ -354,17 +381,7 @@ export default function Wizard({ checkout }) {
                             <h2 className="text-3xl font-extrabold mb-10 tracking-tight leading-tight">누구에게<br />보낼까요?</h2>
 
                             <div className="space-y-8">
-                                <div className="flex flex-col">
-                                    <label htmlFor="receiverName" className="text-xs font-bold text-gray-400 mb-2 uppercase tracking-wide">받는 사람 이름</label>
-                                    <input
-                                        type="text"
-                                        id="receiverName" name="receiverName"
-                                        value={formData.receiverName}
-                                        onChange={handleNameChange}
-                                        placeholder="홍길동"
-                                        className="bg-transparent border-b border-[#E5E5E5] pb-2 outline-none text-xl font-medium focus:border-black transition-colors"
-                                    />
-                                </div>
+                                <NameField role="receiver" value={formData.receiverName} onChange={updateField} />
                                 <PhoneField name="receiverPhone" value={formData.receiverPhone} onChange={updateField} />
 
                                 <div className="notice-box" style={{ backgroundColor: '#F8F9FA', padding: '12px', borderRadius: '8px', marginTop: '16px', fontSize: '14px', color: '#495057' }}>
@@ -406,17 +423,7 @@ export default function Wizard({ checkout }) {
                             <h2 className="text-3xl font-extrabold mb-10 tracking-tight leading-tight">누가<br />보내는 건가요?</h2>
 
                             <div className="space-y-8">
-                                <div className="flex flex-col">
-                                    <label htmlFor="senderName" className="text-xs font-bold text-gray-400 mb-2 uppercase tracking-wide">보내는 사람</label>
-                                    <input
-                                        type="text"
-                                        id="senderName" name="senderName"
-                                        value={formData.senderName}
-                                        onChange={handleNameChange}
-                                        placeholder="김철수"
-                                        className="bg-transparent border-b border-[#E5E5E5] pb-2 outline-none text-xl font-medium focus:border-black transition-colors"
-                                    />
-                                </div>
+                                <NameField role="sender" value={formData.senderName} onChange={updateField} />
                                 <PhoneField name="senderPhone" value={formData.senderPhone} onChange={updateField}
                                     description="결제 내역 및 발송 현황 안내를 위해 필요합니다." />
                             </div>
@@ -426,7 +433,7 @@ export default function Wizard({ checkout }) {
                                 onClick={() => {
                                     if (checkout) {
                                         setRetry('');
-                                        setReviewOpen(true);
+                                        setReview({ mode: 'summary' });
                                         return;
                                     }
                                     // Tracking Step 4: Final Payment Button Click
@@ -444,8 +451,17 @@ export default function Wizard({ checkout }) {
                         </motion.div>
                     )}
                 </AnimatePresence>
-                {reviewOpen && Review && (
-                    <Review retry={retry} formData={formData} onClose={() => setReviewOpen(false)} onEdit={editStep} />
+                {review && !editingMessage && Review && (
+                    <Review retry={retry} formData={formData} review={review} setReview={setReview}
+                        canPay={paymentReady && canContinueMessage} onEditMessage={editMessage}
+                        focusMessageEdit={returnToMessageButton.current}
+                        onSaveContact={fields => setFormData(prev => ({ ...prev, ...fields }))}
+                        onClose={() => {
+                            returnToMessageButton.current = false;
+                            setReview(null);
+                            editTarget.current = 'checkout';
+                            requestAnimationFrame(focusEditTarget);
+                        }} />
                 )}
             </div>
         </div>
