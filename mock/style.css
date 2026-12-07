@@ -51,36 +51,40 @@ body { margin: 0; background: var(--paper); color: var(--ink); font-family: Pret
 .link-field { padding: 14px; background: #f0ece6; }
 .link-field .secondary { margin-top: 6px; }
 
-.order-page:has(> .paid-order) { padding: max(18px, env(safe-area-inset-top)) 18px max(28px, env(safe-area-inset-bottom)); }
-.paid-order { color: #111; letter-spacing: -.025em; }
-.paid-header { border-bottom: 1px solid #aaa; padding-bottom: 15px; }
-.paid-header h1 { font-size: clamp(34px, 10.2vw, 40px); font-weight: 800; line-height: 1.1; }
-.paid-summary { margin-top: 4px; }
-.paid-summary summary { display: flex; align-items: center; gap: 8px; width: fit-content; min-height: 32px; cursor: pointer; font-size: 17px; font-weight: 550; }
-.paid-summary summary::-webkit-details-marker { display: none; }
-.paid-summary summary::after { content: ""; width: 6px; height: 6px; border: solid #777; border-width: 0 1px 1px 0; transform: translateY(-2px) rotate(45deg); }
-.paid-summary[open] summary::after { transform: translateY(1px) rotate(225deg); }
-.paid-summary small { display: block; margin-top: 4px; color: var(--muted); font-size: 13px; }
-.paid-address { padding-top: 14px; }
-.paid-address h2 { font-size: 23px; font-weight: 750; }
-.paid-address .address-form { margin: 14px 0 0; }
-.paid-address .address-form fieldset > .text-button,
-.paid-text-action { display: flex; width: fit-content; margin-inline: auto; justify-content: center; min-height: 44px; color: inherit; font-size: 16px; }
-.paid-address .search-address,
-.paid-reopen { justify-content: center; min-height: 48px; border: 1.5px solid #191919; border-radius: 3px; background: transparent; padding: 10px 14px; font-size: 18px; font-weight: 650; }
-.paid-address .action { display: flex; justify-content: center; align-items: center; min-height: 48px; padding: 11px 14px; border-radius: 3px; font-size: 19px; font-weight: 700; letter-spacing: -.025em; }
-.paid-share { margin-top: 6px; }
-.paid-address .address-fields { margin-bottom: 18px; }
+.order-page:has(> .paid-order) { padding: max(16px, env(safe-area-inset-top)) clamp(18px, 6.67vw, 25px) max(28px, env(safe-area-inset-bottom)); }
+.paid-order { color: var(--ink); letter-spacing: -.025em; }
+.paid-topline, .paid-receipt { display: flex; justify-content: space-between; gap: 12px; }
+.paid-topline { align-items: flex-start; padding-bottom: 8px; }
+.paid-back, .paid-number summary { display: inline-flex; align-items: center; min-height: 44px; }
+.paid-back { flex: none; text-decoration: none; }
+.paid-back span { border: 1px solid var(--line); border-radius: 999px; padding: 4px 12px; font-size: 14px; line-height: 1.4; font-weight: 650; }
+.paid-number { min-width: 0; text-align: right; color: #686d76; }
+.paid-number summary { cursor: pointer; font-size: 13px; }
+.paid-number summary::-webkit-details-marker { display: none; }
+.paid-number small { display: block; font-size: 12px; margin: 0 0 8px; }
+.paid-receipt { align-items: baseline; margin: 0; border-block: 1px solid var(--line); padding: 12px 0; font-size: 14px; font-weight: 650; }
+.paid-receipt strong { white-space: nowrap; font-size: 16px; font-weight: 750; }
+.paid-intro { padding: 28px 0 30px; }
+.paid-step { margin: 0 0 9px; color: var(--orange); font-size: 13px; font-weight: 700; }
+.paid-intro h1 { margin: 0; font-size: clamp(28px, 8vw, 32px); line-height: 1.16; letter-spacing: -.055em; font-weight: 800; }
+.paid-intro h1:focus { outline: none; }
+.paid-description { margin: 14px 0 0; color: var(--muted); font-size: 15px; line-height: 1.55; }
+.paid-address, .paid-share { border-top: 1px solid var(--line); padding: 18px 0 16px; }
+.paid-address h2, .paid-share h2 { margin: 0; color: #716b64; font-size: 13px; font-weight: 650; }
+.paid-address .address-form { margin: 18px 0 0; }
+.paid-address .address-fields { margin-top: 8px; }
 .paid-address .address-fields .action { margin-top: 10px; }
-.paid-result { margin-top: 14px; }
-.paid-result h3 { font-size: clamp(22px, 6.5vw, 25px); font-weight: 800; letter-spacing: -.045em; line-height: 1.35; }
-.paid-result h3:focus { outline: none; }
-.paid-result > p { margin-top: 8px; }
-.paid-result > .field-help { color: var(--muted); font-size: 14px; text-align: center; }
-.paid-result .paid-reopen { margin-top: 14px; }
-.paid-result .paid-text-action { margin-block: 4px; }
-.paid-home { margin-top: 8px; }
-.paid-result > p + .paid-home { margin-top: 40px; }
+.paid-order .action, .paid-order .paid-outline { display: flex; align-items: center; justify-content: center; width: 100%; padding: 12px; border-radius: 0; letter-spacing: -.025em; text-align: center; }
+.paid-order .action { min-height: 54px; font-size: 17px; font-weight: 700; }
+.paid-order .paid-outline { min-height: 50px; border-color: #b6b0a9; font-size: 16px; font-weight: 650; }
+.paid-address fieldset > .text-button, .paid-text-action { display: flex; width: fit-content; min-height: 44px; margin-top: 5px; font-size: 14px; text-underline-offset: 4px; }
+.paid-share .paid-outline { margin-top: 12px; }
+.paid-share-help { margin-top: 10px; font-size: 13px; line-height: 1.5; color: var(--muted); }
+.paid-share .paid-text-action { margin-top: 15px; }
+.paid-result { border-top: 1px solid var(--line); padding-top: 18px; }
+.paid-result .paid-text-action { margin: 4px auto; }
+.paid-result > .field-help { text-align: center; }
+.paid-result .paid-home:not(:first-child) { margin-top: 8px; }
 @media (hover: hover) { .paid-home:hover { background-color: #ff4500; } }
 .paid-home:active { background-color: #ff4500; transition-duration: 0s; }
 

@@ -156,7 +156,7 @@ test('주문 확인과 결제 재시도는 작성 내용과 주문 한 건을 �
     }
     await page.getByRole('button', { name: /지연/ }).click();
     await page.waitForURL('**/complete/**');
-    await expect(page.getByRole('heading', { name: '내 주문', exact: true })).toBeVisible();
+    await expect(page.getByRole('heading', { name: /받을 주소만\s*알려주세요/ })).toBeVisible();
   });
 });
 
@@ -222,7 +222,7 @@ test('공유 주소 링크는 독립적인 모바일 브라우저에서 등록�
     ownerPage = inbox;
     await ownerPage.waitForURL('**/complete/**');
     assert.equal(new URL(ownerPage.url()).hash, new URL(ownerLink).hash);
-    await ownerPage.getByRole('button', { name: '나중에 내가 입력하기' }).click();
+    await ownerPage.getByRole('button', { name: '주소를 물어보고 나중에 입력할게요' }).click();
     await expect(ownerPage.getByRole('heading', { name: '주소는 나중에 입력해도 돼요' })).toBeVisible();
     await ownerPage.getByRole('button', { name: '내 주문 링크 보관하기' }).click();
     const retainedLink = await ownerPage.getByRole('textbox', { name: /내 주문 링크/ }).inputValue();
@@ -230,7 +230,7 @@ test('공유 주소 링크는 독립적인 모바일 브라우저에서 등록�
     await ownerPage.getByRole('link', { name: '홈으로 가기' }).click();
     await ownerPage.getByRole('link', { name: /내 엽서 이어서 보기/ }).click();
     await expect(ownerPage.getByRole('button', { name: '주소 직접 입력' })).toBeVisible();
-    await ownerPage.getByRole('button', { name: '받는 분께 링크 보내기' }).click();
+    await ownerPage.getByRole('button', { name: '받는 분께 주소 입력 링크 보내기' }).click();
     const sharedField = ownerPage.getByLabel('받는 분 전용 링크');
     await expect(sharedField).toBeFocused();
     const shareLink = await sharedField.inputValue();
@@ -272,20 +272,33 @@ test('공유 주소 링크는 독립적인 모바일 브라우저에서 등록�
 
 test('발신인의 주문에서 직접 등록하고 샘플 알림은 로컬 메시지함에 한 번만 남긴다', async () => {
   await withMockShop(chromium, async ({ origin, device }) => {
-    const context = await device();
+    const context = await device({ viewport: { width: 375, height: 812 } });
     const owner = await context.newPage();
     await fillPostcard(owner, origin);
     await submitReview(owner, await openReview(owner));
+    const numberOnPayment = await owner.getByText(/^주문번호 [\da-f-]{36}$/).innerText();
     await owner.getByRole('button', { name: '모의 승인' }).click();
     await owner.waitForURL('**/complete/**');
-    const orderHeader = owner.getByRole('heading', { name: '내 주문', exact: true });
-    await expect(orderHeader).toBeVisible();
-    const originalHeader = await orderHeader.elementHandle();
+    const home = owner.getByRole('link', { name: '홈으로', exact: true });
+    await expect(home).toHaveAttribute('href', '/');
+    const originalHome = await home.elementHandle();
+    const receipt = owner.getByText('결제 완료 · 엽서 1장', { exact: true });
+    await expect(receipt).toBeVisible();
+    await expect(owner.getByText('3,900원', { exact: true })).toBeVisible();
+    await expect(owner.getByRole('heading', { name: /받을 주소만\s*알려주세요/ })).toBeVisible();
+    await expect(owner.getByText('주소를 지금 모르신다면', { exact: true })).toBeInViewport();
+    const orderNumber = owner.getByText('주문번호 끝 ' + numberOnPayment.slice(-8), { exact: true });
+    const fullNumber = owner.getByText(numberOnPayment, { exact: true });
+    await expect(fullNumber).toBeHidden();
+    await orderNumber.press('Enter');
+    await expect(fullNumber).toBeVisible();
+    await orderNumber.press('Enter');
+    await expect(fullNumber).toBeHidden();
     const orderUrl = owner.url();
-    await owner.getByRole('button', { name: '나중에 내가 입력하기' }).click();
+    await owner.getByRole('button', { name: '주소를 물어보고 나중에 입력할게요' }).click();
     await expect(owner.getByRole('heading', { name: '주소는 나중에 입력해도 돼요' })).toBeVisible();
     await owner.getByRole('button', { name: '지금 주소 입력하기' }).click();
-    await expect(owner.getByRole('button', { name: '우편번호 · 주소 검색' })).toBeVisible();
+    await expect(owner.getByRole('button', { name: '우편번호 · 주소 검색하기', exact: true })).toBeFocused();
     const inbox = await context.newPage();
     await inbox.goto(origin + '/inbox/');
     const sample = inbox.getByRole('button', { name: '샘플 추가' });
@@ -300,7 +313,8 @@ test('발신인의 주문에서 직접 등록하고 샘플 알림은 로컬 메�
     await fillSyntheticAddress(owner);
     await expect(owner.getByRole('heading', { name: '엽서를 보낼 준비가 됐어요' })).toBeVisible();
     await expect(owner).toHaveURL(orderUrl);
-    assert.equal(await originalHeader.evaluate(node => node.isConnected), true);
+    assert.equal(await originalHome.evaluate(node => node.isConnected), true);
+    await expect(receipt).toBeVisible();
     await expect(owner.locator('body')).not.toContainText('모의시 테스트로');
     await expect(owner.getByText('손글씨로 옮겨 적어 보내드릴게요.')).toBeVisible();
     await owner.getByRole('link', { name: '홈으로 가기' }).click();
@@ -324,7 +338,7 @@ test('공유 취소 후 다시 시도할 수 있고 공유하거나 복사한 �
     await page.getByRole('button', { name: '모의 승인' }).click();
     await page.waitForURL('**/complete/**');
     const orderUrl = page.url();
-    const share = page.getByRole('button', { name: '받는 분께 링크 보내기' });
+    const share = page.getByRole('button', { name: '받는 분께 주소 입력 링크 보내기' });
     const waiting = page.getByRole('heading', { name: '받을 주소를 기다리고 있어요' });
     await page.evaluate(() => Object.defineProperty(navigator, 'share', {
       configurable: true, value: async () => { throw new DOMException('cancelled', 'AbortError'); },
@@ -385,7 +399,7 @@ test('주소 검색창에서 선택한 결과를 입력하고 검색 연결이 �
         }
       }};
     ` }));
-    await page.getByRole('button', { name: '우편번호 · 주소 검색' }).click();
+    await page.getByRole('button', { name: '우편번호 · 주소 검색하기', exact: true }).click();
     const frame = page.frameLocator('iframe[title="카카오 우편번호 검색"]');
     await frame.frameLocator('iframe').getByRole('button', { name: '테스트 주소 선택' }).click();
     await expect(page.getByLabel('우편번호', { exact: true })).toHaveValue('04524');

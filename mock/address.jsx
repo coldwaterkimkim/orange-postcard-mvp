@@ -7,8 +7,9 @@ const helperURL = helperOrigin && new URL('/build/mock-postcode.html', helperOri
 if (helperURL) helperURL.searchParams.set('parentOrigin', location.origin);
 const searchUnavailable = '주소 검색을 불러오지 못했어요. 주소를 직접 입력해 주세요.';
 
-export function AddressForm({ token, onRegistered, labelledBy, searchButtonRef }) {
+export function AddressForm({ token, onRegistered, senderLabelId, searchButtonRef }) {
     const [mode, setMode] = useState('start');
+    const fields = mode === 'manual' || mode === 'selected';
     const [postcode, setPostcode] = useState('');
     const [base, setBase] = useState('');
     const [detail, setDetail] = useState('');
@@ -20,6 +21,7 @@ export function AddressForm({ token, onRegistered, labelledBy, searchButtonRef }
     const detailField = useRef(null);
     const submitLock = useRef(false);
     const nextFocus = useRef('');
+    const beforeSearch = useRef('start');
 
     function manual(message = '') {
         setNotice(message);
@@ -53,7 +55,7 @@ export function AddressForm({ token, onRegistered, labelledBy, searchButtonRef }
 
     async function register(event) {
         event.preventDefault();
-        if (submitLock.current) return;
+        if (submitLock.current || !fields) return;
         if (!base.trim()) { document.getElementById('baseAddress')?.focus(); setError('기본주소를 입력해 주세요.'); return; }
         submitLock.current = true;
         setBusy(true);
@@ -76,32 +78,48 @@ export function AddressForm({ token, onRegistered, labelledBy, searchButtonRef }
         }
     }
 
-    const fields = mode === 'manual' || mode === 'selected';
+    let searchClass = 'search-address';
+    let searchLabel = base ? '주소 다시 검색' : '우편번호 · 주소 검색';
+    if (senderLabelId) {
+        searchClass = mode === 'start' ? 'postcard-cta action' : 'text-button';
+        if (!base) searchLabel = '우편번호 · 주소 검색하기';
+    }
+    function toggleSearch() {
+        setError('');
+        setNotice('');
+        if (!helperURL) { manual(searchUnavailable); return; }
+        if (mode === 'search') {
+            setMode(senderLabelId ? beforeSearch.current : (base ? 'selected' : 'start'));
+        } else {
+            beforeSearch.current = mode;
+            setMode('search');
+        }
+    }
     return <form className="address-form" onSubmit={register} autoComplete="off">
-        <fieldset disabled={busy} aria-labelledby={labelledBy}>
-            {!labelledBy && <legend>받을 주소</legend>}
-            <button ref={searchButtonRef} className="search-address" type="button" aria-expanded={mode === 'search'} onClick={() => {
-                setError('');
-                if (!helperURL) { manual(searchUnavailable); return; }
-                setNotice('');
-                setMode(mode === 'search' ? (base ? 'selected' : 'start') : 'search');
-            }}><span aria-hidden="true" className="lens"></span>{mode === 'search' ? '주소 검색 닫기' : base ? '주소 다시 검색' : '우편번호 · 주소 검색'}</button>
+        <fieldset disabled={busy} aria-labelledby={senderLabelId}>
+            {!senderLabelId && <legend>받을 주소</legend>}
+            <button ref={searchButtonRef} className={searchClass} type="button" aria-expanded={mode === 'search'} onClick={toggleSearch}>
+                {!senderLabelId && <span aria-hidden="true" className="lens" />}
+                {mode === 'search' ? '주소 검색 닫기' : searchLabel}
+            </button>
             {mode === 'search' && <iframe title="카카오 우편번호 검색" className="postcode-frame" ref={frame}
                 referrerPolicy="no-referrer" sandbox="allow-same-origin allow-scripts allow-forms" src={helperURL.href} />}
             {mode !== 'manual' && <button type="button" className="text-button" onClick={() => manual()}>주소 직접 입력</button>}
             {notice && <p role="status" className="field-help">{notice}</p>}
-            {fields && <div className="address-fields">
-                <label htmlFor="postcode">우편번호</label>
-                <input ref={first} id="postcode" name="postcode" autoComplete="postal-code" value={postcode}
-                    readOnly={mode === 'selected'} required inputMode="numeric" maxLength={5} pattern="[0-9]{5}"
-                    title="우편번호 숫자 5자리" onChange={e => setPostcode(e.target.value)} />
-                <label htmlFor="baseAddress">기본주소</label>
-                <input id="baseAddress" name="baseAddress" autoComplete="address-line1" value={base} required maxLength={200}
-                    readOnly={mode === 'selected'} onChange={e => setBase(e.target.value)} />
-                <label htmlFor="detailAddress">상세주소 <span>(선택)</span></label>
-                <input ref={detailField} id="detailAddress" name="detailAddress" autoComplete="address-line2" value={detail}
-                    maxLength={160} placeholder="동·호수 등" onChange={e => setDetail(e.target.value)} />
-                <button type="submit" className="postcard-cta action">{busy ? '등록 중…' : '주소 등록하기'}</button>
+            {(fields || (senderLabelId && mode === 'search')) && <div className="address-fields">
+                {fields && <>
+                    <label htmlFor="postcode">우편번호</label>
+                    <input ref={first} id="postcode" name="postcode" autoComplete="postal-code" value={postcode}
+                        readOnly={mode === 'selected'} required inputMode="numeric" maxLength={5} pattern="[0-9]{5}"
+                        title="우편번호 숫자 5자리" onChange={e => setPostcode(e.target.value)} />
+                    <label htmlFor="baseAddress">기본주소</label>
+                    <input id="baseAddress" name="baseAddress" autoComplete="address-line1" value={base} required maxLength={200}
+                        readOnly={mode === 'selected'} onChange={e => setBase(e.target.value)} />
+                    <label htmlFor="detailAddress">상세주소 <span>(선택)</span></label>
+                    <input ref={detailField} id="detailAddress" name="detailAddress" autoComplete="address-line2" value={detail}
+                        maxLength={160} placeholder="동·호수 등" onChange={e => setDetail(e.target.value)} />
+                </>}
+                <button type="submit" disabled={!fields} className="postcard-cta action">{busy ? '등록 중…' : '주소 등록하기'}</button>
             </div>}
         </fieldset>
         {error && <p role="alert" className="error">{error}</p>}
