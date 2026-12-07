@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { api } from './client.js';
 import { pairedOrigin } from './postcode-origin.js';
 
@@ -7,21 +7,72 @@ const helperURL = helperOrigin && new URL('/build/mock-postcode.html', helperOri
 if (helperURL) helperURL.searchParams.set('parentOrigin', location.origin);
 const searchUnavailable = '주소 검색을 불러오지 못했어요. 주소를 직접 입력해 주세요.';
 
-export function AddressForm({ token, onRegistered, senderLabelId, searchButtonRef }) {
-    const [mode, setMode] = useState('start');
+export function SenderAddress({ token, onRegistered, draft, triggerRef }) {
+    const [open, setOpen] = useState(false);
+    return <>
+        <button ref={triggerRef} type="button" className="postcard-cta action" aria-haspopup="dialog"
+            onClick={() => setOpen(true)}>우편번호 · 주소 검색하기</button>
+        {open && <AddressForm token={token} onRegistered={onRegistered} draft={draft}
+            onClose={() => setOpen(false)} triggerRef={triggerRef} />}
+    </>;
+}
+
+function AddressDialog({ onClose, busy, triggerRef, children }) {
+    const dialog = useRef(null);
+    const title = useRef(null);
+
+    useLayoutEffect(() => {
+        const el = dialog.current;
+        const trigger = triggerRef.current;
+        const viewport = window.visualViewport;
+        function fitKeyboard() {
+            el.style.setProperty('--address-height', viewport.height + 'px');
+            el.style.setProperty('--address-middle', (viewport.offsetTop + viewport.height / 2) + 'px');
+        }
+        if (viewport) {
+            fitKeyboard();
+            viewport.addEventListener('resize', fitKeyboard);
+            viewport.addEventListener('scroll', fitKeyboard);
+        }
+        el.showModal();
+        title.current.focus({ preventScroll: true });
+        return () => {
+            viewport?.removeEventListener('resize', fitKeyboard);
+            viewport?.removeEventListener('scroll', fitKeyboard);
+            el.close();
+            if (trigger?.isConnected) trigger.focus({ preventScroll: true });
+        };
+    }, [triggerRef]);
+
+    return <dialog className="order-dialog address-dialog" ref={dialog} aria-labelledby="address-dialog-title"
+        onCancel={event => { event.preventDefault(); onClose(); }}>
+        <header className="panel-heading">
+            <h2 id="address-dialog-title" ref={title} tabIndex={-1}>엽서 받을 주소</h2>
+            <button className="text-button" type="button" disabled={busy} onClick={onClose}>닫기</button>
+        </header>
+        {children}
+    </dialog>;
+}
+
+function AddressForm({ token, onRegistered, draft, onClose, triggerRef }) {
+    const sender = Boolean(draft);
+    const initial = draft?.current;
+    const initialMode = initial?.mode ?? (sender ? 'search' : 'start');
+    const unavailable = initialMode === 'search' && (!helperURL || !navigator.onLine);
+    const [mode, setMode] = useState(unavailable ? 'manual' : initialMode);
     const fields = mode === 'manual' || mode === 'selected';
-    const [postcode, setPostcode] = useState('');
-    const [base, setBase] = useState('');
-    const [detail, setDetail] = useState('');
-    const [notice, setNotice] = useState('');
+    const [postcode, setPostcode] = useState(initial?.postcode ?? '');
+    const [base, setBase] = useState(initial?.base ?? '');
+    const [detail, setDetail] = useState(initial?.detail ?? '');
+    const [notice, setNotice] = useState(unavailable ? searchUnavailable : '');
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState('');
+    const ready = fields && /^\d{5}$/.test(postcode) && Boolean(base.trim());
     const frame = useRef(null);
     const first = useRef(null);
     const detailField = useRef(null);
     const submitLock = useRef(false);
     const nextFocus = useRef('');
-    const beforeSearch = useRef('start');
 
     function manual(message = '') {
         setNotice(message);
@@ -49,66 +100,78 @@ export function AddressForm({ token, onRegistered, senderLabelId, searchButtonRe
                 setNotice('주소를 선택했어요.');
             }
         }
+        function offline() { manual(searchUnavailable); }
         window.addEventListener('message', receive);
-        return () => { clearTimeout(timer); window.removeEventListener('message', receive); };
-    }, [mode]);
+        if (sender) window.addEventListener('offline', offline);
+        return () => {
+            clearTimeout(timer);
+            window.removeEventListener('message', receive);
+            if (sender) window.removeEventListener('offline', offline);
+        };
+    }, [mode, sender]);
 
     async function register(event) {
         event.preventDefault();
-        if (submitLock.current || !fields) return;
+        if (submitLock.current || !fields || (sender && !ready)) return;
         if (!base.trim()) { document.getElementById('baseAddress')?.focus(); setError('기본주소를 입력해 주세요.'); return; }
         submitLock.current = true;
         setBusy(true);
         setError('');
+        // A stalled request must eventually release the modal's close and retry controls.
+        const controller = sender ? new AbortController() : null;
+        const timeout = controller && setTimeout(() => controller.abort(), 15000);
+        const signal = controller?.signal;
         try {
-            const result = await api('address', { token, body: {
+            const result = await api('address', { token, signal, body: {
                 postcode: postcode.trim(), baseAddress: base.trim(), detailAddress: detail.trim(),
             } });
             if (result.registered) onRegistered();
         } catch (e) {
             // A different browser can finish first, or our success response can get lost.
             try {
-                const result = await api('address', { token });
+                const result = await api('address', { token, signal });
                 if (result.registered) { onRegistered(); return; }
             } catch { /* Keep the input and allow a retry after connectivity returns. */ }
-            setError(e.message);
+            setError(signal?.aborted ? '주소 등록을 확인하지 못했어요. 다시 시도해 주세요.' : e.message);
         } finally {
+            clearTimeout(timeout);
             submitLock.current = false;
             setBusy(false);
         }
     }
 
-    let searchClass = 'search-address';
-    let searchLabel = base ? '주소 다시 검색' : '우편번호 · 주소 검색';
-    if (senderLabelId) {
-        searchClass = mode === 'start' ? 'postcard-cta action' : 'text-button';
-        if (!base) searchLabel = '우편번호 · 주소 검색하기';
-    }
     function toggleSearch() {
         setError('');
         setNotice('');
-        if (!helperURL) { manual(searchUnavailable); return; }
-        if (mode === 'search') {
-            setMode(senderLabelId ? beforeSearch.current : (base ? 'selected' : 'start'));
-        } else {
-            beforeSearch.current = mode;
-            setMode('search');
-        }
+        if (!helperURL || (sender && !navigator.onLine)) { manual(searchUnavailable); return; }
+        setMode(mode === 'search' ? (base ? 'selected' : 'start') : 'search');
     }
-    return <form className="address-form" onSubmit={register} autoComplete="off">
-        <fieldset disabled={busy} aria-labelledby={senderLabelId}>
-            {!senderLabelId && <legend>받을 주소</legend>}
-            <button ref={searchButtonRef} className={searchClass} type="button" aria-expanded={mode === 'search'} onClick={toggleSearch}>
-                {!senderLabelId && <span aria-hidden="true" className="lens" />}
-                {mode === 'search' ? '주소 검색 닫기' : searchLabel}
-            </button>
-            {mode === 'search' && <iframe title="카카오 우편번호 검색" className="postcode-frame" ref={frame}
-                referrerPolicy="no-referrer" sandbox="allow-same-origin allow-scripts allow-forms" src={helperURL.href} />}
-            {mode !== 'manual' && (!senderLabelId || mode !== 'start') &&
-                <button type="button" className="text-button" onClick={() => manual()}>주소 직접 입력</button>}
-            {notice && <p role="status" className="field-help">{notice}</p>}
-            {(fields || (senderLabelId && mode === 'search')) && <div className="address-fields">
-                {fields && <>
+    function close() {
+        if (submitLock.current) return;
+        draft.current = { mode, postcode, base, detail };
+        onClose();
+    }
+
+    const manualButton = mode !== 'manual' && <button type="button" className="text-button"
+        onClick={() => manual()}>주소 직접 입력</button>;
+    const submit = <button type="submit" disabled={busy || (sender && !ready)} className="postcard-cta action">
+        {busy ? '등록 중…' : '주소 등록하기'}
+    </button>;
+    const form = <form className="address-form" onSubmit={register} autoComplete="off">
+        <div className={sender ? 'address-dialog-body' : undefined}>
+            <fieldset disabled={busy} aria-labelledby={sender ? 'address-dialog-title' : undefined}>
+                {!sender && <legend>받을 주소</legend>}
+                {(!sender || mode !== 'search') && <button className={sender ? 'text-button' : 'search-address'}
+                    type="button" aria-expanded={mode === 'search'} onClick={toggleSearch}>
+                    {!sender && <span aria-hidden="true" className="lens" />}
+                    {mode === 'search' ? '주소 검색 닫기' : base ? '주소 다시 검색' : '우편번호 · 주소 검색'}
+                </button>}
+                {sender && manualButton}
+                {mode === 'search' && <iframe title="카카오 우편번호 검색" className="postcode-frame" ref={frame}
+                    referrerPolicy="no-referrer" sandbox="allow-same-origin allow-scripts allow-forms" src={helperURL.href} />}
+                {!sender && manualButton}
+                {notice && <p role="status" className="field-help">{notice}</p>}
+                {fields && <div className="address-fields">
                     <label htmlFor="postcode">우편번호</label>
                     <input ref={first} id="postcode" name="postcode" autoComplete="postal-code" value={postcode}
                         readOnly={mode === 'selected'} required inputMode="numeric" maxLength={5} pattern="[0-9]{5}"
@@ -119,12 +182,14 @@ export function AddressForm({ token, onRegistered, senderLabelId, searchButtonRe
                     <label htmlFor="detailAddress">상세주소 <span>(선택)</span></label>
                     <input ref={detailField} id="detailAddress" name="detailAddress" autoComplete="address-line2" value={detail}
                         maxLength={160} placeholder="동·호수 등" onChange={e => setDetail(e.target.value)} />
-                </>}
-                <button type="submit" disabled={!fields} className="postcard-cta action">{busy ? '등록 중…' : '주소 등록하기'}</button>
-            </div>}
-        </fieldset>
-        {error && <p role="alert" className="error">{error}</p>}
+                    {!sender && submit}
+                </div>}
+            </fieldset>
+            {error && <p role="alert" className="error">{error}</p>}
+        </div>
+        {sender && <footer>{submit}</footer>}
     </form>;
+    return sender ? <AddressDialog onClose={close} busy={busy} triggerRef={triggerRef}>{form}</AddressDialog> : form;
 }
 
 export function useAddressStatus(token, initiallyRegistered = null) {

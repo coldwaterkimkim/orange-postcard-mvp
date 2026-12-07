@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { api, orderPath, won } from './client.js';
-import { AddressForm, useAddressStatus } from './address.jsx';
+import { SenderAddress, useAddressStatus } from './address.jsx';
 import { SaveOrderLink, ShareOptions } from './share.jsx';
 import { rememberPendingOrder, forgetPendingOrder } from './pending-orders.js';
 import { finishPaidDraft, rememberRetry } from './draft.js';
@@ -146,6 +146,7 @@ function PaidOrder({ token, order, error, refresh }) {
     const view = address.registered ? 'registered' : choice;
     const focusTarget = useRef(null);
     const previousView = useRef(view);
+    const addressDraft = useRef(null);
 
     useEffect(() => {
         if (previousView.current !== view) focusTarget.current?.focus();
@@ -153,8 +154,10 @@ function PaidOrder({ token, order, error, refresh }) {
     }, [view]);
 
     useEffect(() => {
-        if (address.registered === true) forgetPendingOrder(token);
-        else if (address.registered === false) rememberPendingOrder(token);
+        if (address.registered === true) {
+            addressDraft.current = null;
+            forgetPendingOrder(token);
+        } else if (address.registered === false) rememberPendingOrder(token);
     }, [address.registered, token]);
 
     useEffect(() => {
@@ -202,8 +205,8 @@ function PaidOrder({ token, order, error, refresh }) {
         {view === 'entry' ? address.registered === false && <>
             <section className="paid-address" aria-labelledby="paid-address-title">
                 <h2 id="paid-address-title">주소를 아시나요? 바로 입력해주세요!</h2>
-                <AddressForm token={token} onRegistered={address.markRegistered}
-                    senderLabelId="paid-address-title" searchButtonRef={focusTarget} />
+                <SenderAddress token={token} onRegistered={address.markRegistered}
+                    draft={addressDraft} triggerRef={focusTarget} />
             </section>
             <ShareOptions shareToken={order.shareToken} onFinish={setChoice} />
         </> : <div className="paid-result">

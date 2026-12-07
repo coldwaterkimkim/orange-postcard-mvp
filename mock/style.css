@@ -81,13 +81,11 @@ body { margin: 0; background: var(--paper); color: var(--ink); font-family: Pret
 .paid-progress [aria-current="step"] .progress-marker::after { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
 .paid-address, .paid-share { border-top: 1px solid var(--line); padding: 18px 0 16px; }
 .paid-address h2, .paid-share h2 { margin: 0; color: #716b64; font-size: 13px; font-weight: 650; }
-.paid-address .address-form { margin: 18px 0 0; }
-.paid-address .address-fields { margin-top: 8px; }
-.paid-address .address-fields .action { margin-top: 10px; }
+.paid-address > .action { margin-top: 18px; }
 .paid-order .action, .paid-order .paid-outline { display: flex; align-items: center; justify-content: center; width: 100%; padding: 12px; border-radius: 0; letter-spacing: -.025em; text-align: center; }
 .paid-order .action { min-height: 54px; font-size: 17px; font-weight: 700; }
 .paid-order .paid-outline { min-height: 50px; border-color: #b6b0a9; font-size: 16px; font-weight: 650; }
-.paid-address fieldset > .text-button, .paid-text-action { display: flex; width: fit-content; min-height: 44px; margin-top: 5px; font-size: 14px; text-underline-offset: 4px; }
+.paid-text-action { display: flex; width: fit-content; min-height: 44px; margin-top: 5px; font-size: 14px; text-underline-offset: 4px; }
 .paid-share .paid-outline { flex-direction: column; gap: 4px; margin-top: 12px; background-color: white; }
 .paid-share-help { font-size: 12px; font-weight: 400; line-height: 1.45; color: var(--muted); }
 .paid-share .paid-text-action { margin-top: 15px; }
@@ -109,3 +107,31 @@ body { margin: 0; background: var(--paper); color: var(--ink); font-family: Pret
 .inbox-message { padding: 16px 0; border-top: 1px solid var(--line); }
 .inbox-message time, .message-order, .message-to { font-size: 13px; color: var(--muted); }
 .message-body { margin: 12px 0; white-space: pre-line; }
+
+html:has(.address-dialog[open]), body:has(.address-dialog[open]) { overflow: hidden; }
+.address-dialog {
+    --address-gutter: clamp(12px, 4vw, 20px);
+    position: fixed;
+    inset: var(--address-middle, 50dvh) 0 auto;
+    transform: translateY(-50%);
+    width: min(408px, calc(100% - 12px));
+    max-width: none;
+    max-height: calc(var(--address-height, 100dvh) - 16px);
+    margin: 0 auto;
+    padding: 0;
+    overflow: hidden;
+}
+.address-dialog[open], .address-dialog .address-form { display: flex; flex-direction: column; }
+.address-dialog .panel-heading, .address-dialog footer { flex: none; padding: 8px var(--address-gutter); }
+.address-dialog .panel-heading { border-bottom: 1px solid var(--line); }
+.address-dialog .panel-heading h2 { font-size: 22px; font-weight: 750; color: var(--ink); }
+.address-dialog .address-form { min-height: 0; margin: 0; }
+.address-dialog-body { min-height: 0; padding: 0 var(--address-gutter) 12px; overflow-y: auto; overscroll-behavior: contain; }
+.address-dialog-body .postcode-frame {
+    width: calc(100% + 2 * var(--address-gutter));
+    height: clamp(280px, 52dvh, 420px);
+    margin: 0 calc(-1 * var(--address-gutter));
+    border: 0;
+}
+.address-dialog-body .text-button { margin-right: 12px; }
+.address-dialog footer { border-top: 1px solid var(--line); padding-bottom: max(8px, env(safe-area-inset-bottom)); }
