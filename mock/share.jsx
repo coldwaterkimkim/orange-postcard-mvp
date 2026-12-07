@@ -79,7 +79,7 @@ export function ShareOptions({ shareToken, onFinish }) {
     }
 
     return <section className="paid-share" aria-labelledby="paid-share-title">
-        <h2 id="paid-share-title">주소를 지금 모르신다면</h2>
+        <h2 id="paid-share-title">주소를 모르시나요? 괜찮아요!</h2>
         <button ref={shareTrigger} className="secondary paid-outline" type="button"
             aria-labelledby="paid-share-label" aria-describedby="paid-share-help"
             disabled={!friendURL || busy} onClick={shareWithFriend}>

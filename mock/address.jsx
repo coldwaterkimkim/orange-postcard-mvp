@@ -104,7 +104,8 @@ export function AddressForm({ token, onRegistered, senderLabelId, searchButtonRe
             </button>
             {mode === 'search' && <iframe title="카카오 우편번호 검색" className="postcode-frame" ref={frame}
                 referrerPolicy="no-referrer" sandbox="allow-same-origin allow-scripts allow-forms" src={helperURL.href} />}
-            {mode !== 'manual' && <button type="button" className="text-button" onClick={() => manual()}>주소 직접 입력</button>}
+            {mode !== 'manual' && (!senderLabelId || mode !== 'start') &&
+                <button type="button" className="text-button" onClick={() => manual()}>주소 직접 입력</button>}
             {notice && <p role="status" className="field-help">{notice}</p>}
             {(fields || (senderLabelId && mode === 'search')) && <div className="address-fields">
                 {fields && <>

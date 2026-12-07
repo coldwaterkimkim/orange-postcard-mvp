@@ -156,7 +156,7 @@ test('주문 확인과 결제 재시도는 작성 내용과 주문 한 건을 �
     }
     await page.getByRole('button', { name: /지연/ }).click();
     await page.waitForURL('**/complete/**');
-    await expect(page.getByRole('heading', { name: /받을 주소만\s*알려주세요/ })).toBeVisible();
+    await expect(page.getByRole('heading', { name: /엽서를 받을 주소만\s*입력해주세요/ })).toBeVisible();
   });
 });
 
@@ -229,7 +229,8 @@ test('공유 주소 링크는 독립적인 모바일 브라우저에서 등록�
     assert.equal(new URL(retainedLink).hash, new URL(ownerLink).hash);
     await ownerPage.getByRole('link', { name: '홈으로 가기' }).click();
     await ownerPage.getByRole('link', { name: /내 엽서 이어서 보기/ }).click();
-    await expect(ownerPage.getByRole('button', { name: '주소 직접 입력' })).toBeVisible();
+    await expect(ownerPage.getByRole('button', { name: '우편번호 · 주소 검색하기' })).toBeVisible();
+    await expect(ownerPage.getByRole('button', { name: '주소 직접 입력' })).toHaveCount(0);
     await ownerPage.getByRole('button', { name: '받는 분께 주소 입력 링크 보내기' }).click();
     const sharedField = ownerPage.getByLabel('받는 분 전용 링크');
     await expect(sharedField).toBeFocused();
@@ -285,8 +286,10 @@ test('발신인의 주문에서 직접 등록하고 샘플 알림은 로컬 메�
     const receipt = owner.getByText('결제 완료 · 엽서 1장', { exact: true });
     await expect(receipt).toBeVisible();
     await expect(owner.getByText('3,900원', { exact: true })).toBeVisible();
-    await expect(owner.getByRole('heading', { name: /받을 주소만\s*알려주세요/ })).toBeVisible();
-    await expect(owner.getByText('주소를 지금 모르신다면', { exact: true })).toBeInViewport();
+    await expect(owner.getByRole('heading', { name: /엽서를 받을 주소만\s*입력해주세요/ })).toBeVisible();
+    await expect(owner.getByText('결제는 끝! 주소 입력만 남았어요.', { exact: true })).toBeVisible();
+    await expect(owner.getByRole('heading', { name: '주소를 아시나요? 바로 입력해주세요!' })).toBeVisible();
+    await expect(owner.getByRole('heading', { name: '주소를 모르시나요? 괜찮아요!' })).toBeInViewport();
     const orderNumber = owner.getByText('주문번호 끝 ' + numberOnPayment.slice(-8), { exact: true });
     const fullNumber = owner.getByText(numberOnPayment, { exact: true });
     await expect(fullNumber).toBeHidden();
@@ -310,6 +313,9 @@ test('발신인의 주문에서 직접 등록하고 샘플 알림은 로컬 메�
     await preview('reminder', '주소 입력 안내');
     await preview('reminder', '주소 입력 안내');
     await preview('resend', '주문 링크 다시 받기');
+    await expect(owner.getByRole('button', { name: '주소 직접 입력' })).toHaveCount(0);
+    await owner.route('**/build/mock-postcode.html*', route => route.fulfill({ contentType: 'text/html', body: '<title>주소 검색</title>' }));
+    await owner.getByRole('button', { name: '우편번호 · 주소 검색하기' }).click();
     await fillSyntheticAddress(owner);
     await expect(owner.getByRole('heading', { name: '엽서를 보낼 준비가 됐어요' })).toBeVisible();
     await expect(owner).toHaveURL(orderUrl);
@@ -342,15 +348,18 @@ test('공유 취소 후 다시 시도할 수 있고 공유하거나 복사한 �
     const shareHelp = '(받는 분이 링크를 통해 직접 적을 수 있어요.)';
     await expect(share).toHaveAccessibleDescription(shareHelp);
     await expect(page.getByText('주소가 등록되면 바로 보내드릴게요.', { exact: true })).toBeVisible();
-    const title = page.getByRole('heading', { name: '받을 주소만 알려주세요', exact: true });
+    await expect(share).toHaveCSS('background-color', 'rgb(255, 255, 255)');
+    const title = page.getByRole('heading', { name: /엽서를 받을 주소만\s*입력해주세요/ });
     for (const width of [320, 375, 432]) {
       await page.setViewportSize({ width, height: 867 });
+      const lines = (await title.innerText()).trim().split(/\s*\n\s*/);
+      assert.deepEqual(lines, ['엽서를 받을 주소만', '입력해주세요']);
       const fits = await title.evaluate(heading => {
-        const range = document.createRange();
-        range.selectNodeContents(heading);
-        return range.getClientRects().length === 1 && heading.scrollWidth <= heading.clientWidth;
+        const lineHeight = parseFloat(getComputedStyle(heading).lineHeight);
+        return Math.round(heading.getBoundingClientRect().height / lineHeight) === 2
+          && heading.scrollWidth <= heading.clientWidth;
       });
-      assert.ok(fits, width + 'px에서 제목 전체가 한 줄에 들어가야 한다');
+      assert.ok(fits, width + 'px에서 제목이 지정한 두 줄 안에 들어가야 한다');
     }
     const waiting = page.getByRole('heading', { name: '받을 주소를 기다리고 있어요' });
     await page.evaluate(() => Object.defineProperty(navigator, 'share', {

@@ -138,7 +138,7 @@ function PaidOrder({ token, order, error, refresh }) {
     const issue = error || address.error;
     const retry = error ? refresh : address.refresh;
     const titles = {
-        entry: '받을 주소만 알려주세요',
+        entry: <>엽서를 받을 주소만 <br />입력해주세요</>,
         registered: '엽서를 보낼 준비가 됐어요',
         shared: '받을 주소를 기다리고 있어요',
         copied: '받을 주소를 기다리고 있어요',
@@ -163,7 +163,8 @@ function PaidOrder({ token, order, error, refresh }) {
             <p className="paid-receipt"><span>결제 완료 · 엽서 1장</span><strong>{won(order.amount)}</strong></p>
         </header>
         <div className="paid-intro">
-            <p className="paid-step">{view === 'registered' ? '주소 등록 완료' : '남은 단계 · 받을 주소'}</p>
+            <p className="paid-step">{view === 'entry' ? '결제는 끝! 주소 입력만 남았어요.'
+                : view === 'registered' ? '주소 등록 완료' : '남은 단계 · 받을 주소'}</p>
             <h1 className={view === 'entry' ? 'paid-entry-title' : undefined}
                 ref={view === 'entry' ? undefined : focusTarget} tabIndex={-1}>{titles[view]}</h1>
             {descriptions[view] && <p className="paid-description">{descriptions[view]}</p>}
@@ -171,7 +172,7 @@ function PaidOrder({ token, order, error, refresh }) {
         {!address.registered && issue && <OrderIssue error={issue} retry={retry} />}
         {view === 'entry' ? address.registered === false && <>
             <section className="paid-address" aria-labelledby="paid-address-title">
-                <h2 id="paid-address-title">받을 주소</h2>
+                <h2 id="paid-address-title">주소를 아시나요? 바로 입력해주세요!</h2>
                 <AddressForm token={token} onRegistered={address.markRegistered}
                     senderLabelId="paid-address-title" searchButtonRef={focusTarget} />
             </section>
