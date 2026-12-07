@@ -43,7 +43,7 @@ export function SaveOrderLink({ token }) {
     const url = absoluteOrderLink('complete', token);
     const [result, setResult] = useState(null);
 
-    return <><button type="button" className="secondary" onClick={async () => {
+    return <><button type="button" className="text-button paid-text-action" onClick={async () => {
         setResult(await copyLink(url) ? 'copied' : 'manual');
     }}>내 주문 링크 보관하기</button>
         {result === 'manual' && <ManualLink label="나만 보관할 내 주문 링크" url={url} onCopied={() => setResult('copied')} />}
@@ -52,13 +52,13 @@ export function SaveOrderLink({ token }) {
 }
 
 export function ShareOptions({ shareToken, onFinish }) {
-    const [open, setOpen] = useState(false);
     const [manual, setManual] = useState(false);
     const [busy, setBusy] = useState(false);
     const shareTrigger = useRef(null);
     const friendURL = shareToken && absoluteOrderLink('address', shareToken);
 
     async function shareWithFriend() {
+        setManual(false);
         setBusy(true);
         try {
             if (navigator.share) {
@@ -78,13 +78,11 @@ export function ShareOptions({ shareToken, onFinish }) {
         } finally { setBusy(false); }
     }
 
-    return <section className="share-options">
-        <button className="postcard-cta action" type="button" disabled={busy} aria-expanded={open} aria-controls="address-options"
-            onClick={() => { setOpen(!open); setManual(false); }}>주소를 모르시나요?</button>
-        {open && <div id="address-options" className="actions">
-            <button ref={shareTrigger} className="secondary" type="button" disabled={!friendURL || busy} onClick={shareWithFriend}>받는 분께 링크 보내기</button>
-            <button className="secondary" type="button" disabled={busy} onClick={() => onFinish('later')}>나중에 내가 입력하기</button>
-            {manual && <ManualLink label="받는 분 전용 링크" url={friendURL} onCopied={() => onFinish('copied')} />}
-        </div>}
-    </section>;
+    return <div className="paid-share">
+        <button ref={shareTrigger} className="postcard-cta action" type="button"
+            disabled={!friendURL || busy} onClick={shareWithFriend}>받는 분께 링크 보내기</button>
+        {manual && <ManualLink label="받는 분 전용 링크" url={friendURL} onCopied={() => onFinish('copied')} />}
+        <button className="text-button paid-text-action" type="button" disabled={busy}
+            onClick={() => onFinish('later')}>나중에 내가 입력하기</button>
+    </div>;
 }

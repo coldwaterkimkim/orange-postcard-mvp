@@ -7,7 +7,7 @@ const helperURL = helperOrigin && new URL('/build/mock-postcode.html', helperOri
 if (helperURL) helperURL.searchParams.set('parentOrigin', location.origin);
 const searchUnavailable = '주소 검색을 불러오지 못했어요. 주소를 직접 입력해 주세요.';
 
-export function AddressForm({ token, onRegistered }) {
+export function AddressForm({ token, onRegistered, labelledBy, searchButtonRef }) {
     const [mode, setMode] = useState('start');
     const [postcode, setPostcode] = useState('');
     const [base, setBase] = useState('');
@@ -78,9 +78,9 @@ export function AddressForm({ token, onRegistered }) {
 
     const fields = mode === 'manual' || mode === 'selected';
     return <form className="address-form" onSubmit={register} autoComplete="off">
-        <fieldset disabled={busy}>
-            <legend>받을 주소</legend>
-            <button className="search-address" type="button" aria-expanded={mode === 'search'} onClick={() => {
+        <fieldset disabled={busy} aria-labelledby={labelledBy}>
+            {!labelledBy && <legend>받을 주소</legend>}
+            <button ref={searchButtonRef} className="search-address" type="button" aria-expanded={mode === 'search'} onClick={() => {
                 setError('');
                 if (!helperURL) { manual(searchUnavailable); return; }
                 setNotice('');
