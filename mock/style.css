@@ -12,7 +12,9 @@ body { margin: 0; background: var(--paper); color: var(--ink); font-family: Pret
 .review-row { border-top: 1px solid var(--line); padding: 12px 0 15px; }
 .review-row h3, .order-total { font-weight: 700; }
 .review-row p { margin: 2px 0; }
-.review-contact-form { display: grid; gap: 16px; padding-top: 12px; }
+.review-contact-form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; padding-top: 12px; }
+.review-contact-form > *, .review-contact-form input { min-inline-size: 0; }
+.review-contact-form input { box-sizing: border-box; inline-size: 100%; }
 .review-edit-actions { display: flex; justify-content: flex-end; gap: 20px; }
 .review-edit-actions button[type=submit] { font-weight: 700; color: var(--ink); }
 .message-preview { white-space: pre-wrap; }

@@ -172,6 +172,33 @@ async function fillSyntheticAddress(page) {
   await page.getByRole('button', { name: '주소 등록하기' }).click();
 }
 
+test('좁은 모바일 주문 확인에서 연락처 입력과 저장 버튼이 모달 너비 안에 보인다', async () => {
+  await withMockShop(webkit, async ({ origin, device }) => {
+    const context = await device({ viewport: { width: 320, height: 600 }, isMobile: true, hasTouch: true });
+    const page = await context.newPage();
+    await fillPostcard(page, origin);
+    const dialog = await openReview(page);
+    for (const width of [320, 375]) {
+      await page.setViewportSize({ width, height: 700 });
+      for (const role of ['받는 분', '보내는 분']) {
+        await dialog.getByRole('button', { name: role + ' 수정' }).click();
+        const form = dialog.locator('form');
+        await expect(form.getByRole('button', { name: '저장' })).toBeVisible();
+        const clipped = await form.evaluate(editor => {
+          const dialog = editor.closest('dialog');
+          const box = dialog.getBoundingClientRect();
+          return [...editor.querySelectorAll('input, button')].filter(control => {
+            const rect = control.getBoundingClientRect();
+            return rect.left < box.left || rect.right > box.right;
+          }).map(control => control.name || control.textContent);
+        });
+        assert.deepEqual(clipped, [], width + 'px ' + role);
+        await form.getByRole('button', { name: '취소' }).click();
+      }
+    }
+  });
+});
+
 test('공유 주소 링크는 독립적인 모바일 브라우저에서 등록되고 재방문해도 저장된 주소를 보이지 않는다', async () => {
   await withMockShop(webkit, async ({ origin, shareOrigin, device }) => {
     const sender = await device({ viewport: { width: 900, height: 720 } });
