@@ -134,7 +134,7 @@ function OrderProgress({ addressRegistered }) {
                 aria-current={status === '현재' ? 'step' : undefined}
                 className={status === '완료' ? 'is-complete' : undefined}>
                 <span className="progress-marker" aria-hidden="true">{status === '완료' && '✓'}</span>
-                {label}
+                <span className="progress-label">{label}</span>
             </li>
         ))}
     </ol>;
@@ -176,7 +176,6 @@ function PaidOrder({ token, order, error, refresh }) {
         later: '주소는 나중에 입력해도 돼요',
     };
     const descriptions = {
-        entry: '주소가 등록되면 바로 보내드릴게요.',
         registered: '손글씨로 옮겨 적어 보내드릴게요.',
         shared: '받는 분이 주소를 입력하면 엽서를 준비할게요.',
         copied: <><span>링크를 복사했어요.</span><br /><span>받는 분께 붙여넣어 보내주세요.</span></>,
@@ -200,6 +199,7 @@ function PaidOrder({ token, order, error, refresh }) {
                 ref={view === 'entry' ? undefined : focusTarget} tabIndex={-1}>{titles[view]}</h1>
             {descriptions[view] && <p className="paid-description">{descriptions[view]}</p>}
             <OrderProgress addressRegistered={address.registered} />
+            {view === 'entry' && <p className="paid-description paid-entry-note">주소가 등록되면 바로 보내드릴게요.</p>}
         </div>
         {!address.registered && issue && <OrderIssue error={issue} retry={retry} />}
         {view === 'entry' ? address.registered === false && <>
