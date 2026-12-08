@@ -1,6 +1,7 @@
 import React, { useLayoutEffect, useRef, useState } from 'react';
 import { RecipientPreview } from './address.jsx';
-import { orderPath } from './client.js';
+import { api, orderPath } from './client.js';
+import { GiftMessageFields, validGiftMessage } from './gift-message.jsx';
 import { recipientLinks } from './recipient-links.mjs';
 
 export function absoluteOrderLink(page, token) {
@@ -31,7 +32,35 @@ function copySelection(dialog, url) {
     }
 }
 
-function ShareDialog({ shareToken, triggerRef, onClose }) {
+async function copyRecipientLink(el, url, save, isCurrent) {
+    let deferredCopy;
+    // Safari needs the clipboard request during the tap. Supply the text only after
+    // the server confirms the wording, so a failed save never writes a stale link.
+    if (save && window.isSecureContext && window.ClipboardItem && navigator.clipboard?.write) {
+        const content = save.then(() => {
+            if (!isCurrent()) throw new Error('Dialog closed');
+            return new Blob([url], { type: 'text/plain' });
+        });
+        content.catch(() => {}); // The browser can decline before reading the item.
+        try {
+            const item = new ClipboardItem({ 'text/plain': content });
+            deferredCopy = navigator.clipboard.write([item]).then(() => true, () => false);
+        } catch { /* Older browsers may accept only a resolved clipboard item. */ }
+    }
+    if (save) await save;
+    if (!isCurrent()) return false;
+    if (deferredCopy && await deferredCopy) return true;
+    if (!isCurrent()) return false;
+    try {
+        if (window.isSecureContext && navigator.clipboard?.writeText) {
+            await navigator.clipboard.writeText(url);
+            return true;
+        }
+    } catch { /* Try a selection when the clipboard API is unavailable or denied. */ }
+    return isCurrent() && copySelection(el, url);
+}
+
+function ShareDialog({ shareToken, giftMessage, saving, onSave, triggerRef, onClose }) {
     const dialog = useRef(null);
     const title = useRef(null);
     const manualField = useRef(null);
@@ -39,6 +68,14 @@ function ShareDialog({ shareToken, triggerRef, onClose }) {
     const activeCopy = useRef(null);
     const [busy, setBusy] = useState(false);
     const [screen, setScreen] = useState('choices');
+    const [giftDraft, setGiftDraft] = useState(null);
+    const [editing, setEditing] = useState(false);
+    const beforeEdit = useRef(null);
+    const [saveError, setSaveError] = useState('');
+    const gift = page === 'gift-address';
+    const message = giftDraft ?? giftMessage ?? recipientLinks['gift-address'];
+    const valid = !gift || validGiftMessage(message);
+    const locked = busy || saving;
 
     useLayoutEffect(() => {
         const el = dialog.current;
@@ -67,26 +104,23 @@ function ShareDialog({ shareToken, triggerRef, onClose }) {
 
     async function copy() {
         const el = dialog.current;
-        if (!el?.open || activeCopy.current) return;
+        if (!el?.open || activeCopy.current || saving || !valid) return;
         const attempt = Symbol();
         activeCopy.current = attempt;
         setBusy(true);
+        setSaveError('');
         const url = absoluteOrderLink(page, shareToken);
-        let copied = false;
+        const isCurrent = () => activeCopy.current === attempt && el.open;
         try {
-            if (window.isSecureContext && navigator.clipboard?.writeText) {
-                await navigator.clipboard.writeText(url);
-                copied = true;
-            } else {
-                copied = copySelection(el, url);
-            }
+            // Another tab may have changed the wording since this preview opened.
+            const save = gift ? onSave({ title: message.title.trim(), description: message.description.trim() }) : null;
+            const copied = await copyRecipientLink(el, url, save, isCurrent);
+            if (isCurrent()) setScreen(copied ? 'copied' : 'manual');
         } catch {
-            if (activeCopy.current === attempt && el.open) copied = copySelection(el, url);
+            if (isCurrent()) setSaveError('깜짝 문구를 저장하지 못했어요. 다시 시도해 주세요.');
+        } finally {
+            if (isCurrent()) { activeCopy.current = null; setBusy(false); }
         }
-        if (activeCopy.current !== attempt || !el.open) return;
-        activeCopy.current = null;
-        setBusy(false);
-        setScreen(copied ? 'copied' : 'manual');
     }
 
     function onManualCopy(event) {
@@ -119,7 +153,14 @@ function ShareDialog({ shareToken, triggerRef, onClose }) {
             {Object.entries(recipientLinks).map(([page, mode]) => (
                 <button key={page} value={page} type="button" className="share-choice"
                     aria-labelledby={page + '-choice'} aria-describedby={page + '-explanation'}
-                    onClick={() => { setPage(page); setScreen('preview'); }}>
+                    onClick={() => {
+                        if (page === 'gift-address' && !validGiftMessage(message)) {
+                            beforeEdit.current = null;
+                            setEditing(true);
+                        }
+                        setPage(page);
+                        setScreen('preview');
+                    }}>
                     <img src={mode.image} alt="" />
                     <span><strong id={page + '-choice'}>{mode.choice}</strong>
                         <span id={page + '-explanation'}>{mode.explanation}</span></span>
@@ -127,8 +168,22 @@ function ShareDialog({ shareToken, triggerRef, onClose }) {
             ))}
         </div>}
         {screen === 'preview' && <>
-            <RecipientPreview page={page} />
-            <button type="button" className="postcard-cta action" disabled={busy} onClick={copy}>이 링크 복사하기</button>
+            {gift && <div className="gift-edit">
+                <button className="text-button" type="button" aria-expanded={editing} disabled={locked} onClick={() => {
+                    if (editing) setGiftDraft(beforeEdit.current);
+                    else beforeEdit.current = giftDraft;
+                    setSaveError('');
+                    setEditing(!editing);
+                }}>{editing ? '수정 취소' : '문구 바꾸기'}</button>
+                {editing && <GiftMessageFields value={message} disabled={locked} onChange={next => {
+                    setGiftDraft(next);
+                    setSaveError('');
+                }} />}
+            </div>}
+            <RecipientPreview page={page} message={gift ? message : undefined} />
+            {saveError && <p className="error" role="alert">{saveError}</p>}
+            <button type="button" className="postcard-cta action" disabled={!valid || locked}
+                onClick={copy}>이 링크 복사하기</button>
         </>}
         {screen === 'manual' && <div className="link-field"><label>받는 분 전용 링크
             <input ref={manualField} type="text" value={absoluteOrderLink(page, shareToken)} readOnly spellCheck={false}
@@ -136,15 +191,29 @@ function ShareDialog({ shareToken, triggerRef, onClose }) {
             <p className="field-help" id="manual-copy-help">링크를 길게 누르거나 복사 명령을 사용해 주세요.</p>
         </div>}
         {(screen === 'preview' || screen === 'manual') &&
-            <button type="button" className="secondary share-choose-again" disabled={busy}
-                onClick={() => setScreen('choices')}>다른 방식 고르기</button>}
+            <button type="button" className="secondary share-choose-again" disabled={locked}
+                onClick={() => { setEditing(false); setSaveError(''); setScreen('choices'); }}>다른 방식 고르기</button>}
         {screen === 'copied' && <p className="share-instruction">카카오톡이나 문자에 붙여넣어 보내주세요.</p>}
     </dialog>;
 }
 
-export function ShareOptions({ shareToken }) {
+export function ShareOptions({ ownerToken, shareToken, giftMessage, onSaved }) {
     const [open, setOpen] = useState(false);
+    const [saving, setSaving] = useState(false);
     const shareTrigger = useRef(null);
+    async function saveGiftMessage(body) {
+        setSaving(true);
+        const controller = new AbortController();
+        const timeout = setTimeout(() => controller.abort(), 15000);
+        try {
+            const { giftMessage: saved } = await api('order/gift-message', { token: ownerToken, body, signal: controller.signal });
+            if (saved?.title !== body.title || saved.description !== body.description) throw new Error('Unconfirmed gift message');
+            onSaved(saved);
+        } finally {
+            clearTimeout(timeout);
+            setSaving(false);
+        }
+    }
     return <section className="paid-share" aria-labelledby="paid-share-title">
         <h2 id="paid-share-title">주소를 모르시나요? 괜찮아요!</h2>
         <button ref={shareTrigger} className="secondary paid-outline" type="button"
@@ -153,7 +222,7 @@ export function ShareOptions({ shareToken }) {
             <span id="paid-share-label">받는 분께 주소 입력 링크 보내기</span>
             <span className="paid-share-help" id="paid-share-help">(받는 분이 링크를 통해 직접 적을 수 있어요.)</span>
         </button>
-        {open && <ShareDialog shareToken={shareToken} triggerRef={shareTrigger}
+        {open && <ShareDialog shareToken={shareToken} giftMessage={giftMessage} saving={saving} onSave={saveGiftMessage} triggerRef={shareTrigger}
             onClose={() => setOpen(false)} />}
         <p className="paid-later-note">주소는 나중에 입력해도 괜찮아요.<br />
             문자 또는 홈의 <strong>내 엽서 확인하기</strong>에서 이어서 입력할 수 있어요.</p>

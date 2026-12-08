@@ -112,6 +112,14 @@ export function openStore(filename, clock = Date.now, smsFrom = null) {
                 return order;
             });
         },
+        giftAddress: addresses.giftAddress,
+        saveGiftMessage(token, body) {
+            return transaction(() => {
+                const { orderId, status } = byOwner(token);
+                if (status !== 'paid') throw new HttpError(409, '결제 완료 후 깜짝 문구를 바꿀 수 있어요.');
+                return addresses.saveGiftMessage(orderId, body);
+            });
+        },
         saveLink(token, body) {
             fields(body, []);
             return transaction(() => {

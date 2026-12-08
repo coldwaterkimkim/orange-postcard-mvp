@@ -224,8 +224,9 @@ function AddressForm({ token, onRegistered, draft, onClose, triggerRef }) {
     return sender ? <AddressDialog onClose={close} busy={busy} triggerRef={triggerRef}>{form}</AddressDialog> : form;
 }
 
-export function useAddressStatus(token, initiallyRegistered = null) {
+export function useAddressStatus(token, initiallyRegistered = null, endpoint = 'address') {
     const [observed, setObserved] = useState(null);
+    const [giftMessage, setGiftMessage] = useState(null);
     const registered = initiallyRegistered === true ? true : observed ?? initiallyRegistered;
     const [error, setError] = useState('');
     const controller = useRef(null);
@@ -235,30 +236,35 @@ export function useAddressStatus(token, initiallyRegistered = null) {
         const request = new AbortController();
         controller.current = request;
         try {
-            const result = await api('address', { token, signal: request.signal });
+            const result = await api(endpoint, { token, signal: request.signal });
             if (!request.signal.aborted) {
+                if (endpoint === 'gift-address') {
+                    const next = result.giftMessage ?? null;
+                    setGiftMessage(current => current?.title === next?.title && current?.description === next?.description ? current : next);
+                }
                 setObserved(current => current === true || result.registered);
                 setError('');
             }
         } catch (e) { if (!request.signal.aborted) setError(e.message); }
-    }, [token]);
+    }, [token, endpoint]);
 
     useEffect(() => {
         if (registered === true) return;
         if (registered === null) refresh();
         function visible() { if (!document.hidden) refresh(); }
+        function restored(event) { if (event.persisted) visible(); }
         // The recipient can register while the sender is on a waiting screen.
         const timer = setInterval(visible, 5000);
         document.addEventListener('visibilitychange', visible);
-        window.addEventListener('pageshow', visible);
+        window.addEventListener('pageshow', restored);
         return () => {
             clearInterval(timer); controller.current?.abort();
             document.removeEventListener('visibilitychange', visible);
-            window.removeEventListener('pageshow', visible);
+            window.removeEventListener('pageshow', restored);
         };
     }, [registered, refresh]);
 
-    return { registered, error, refresh, markRegistered: () => setObserved(true) };
+    return { registered, giftMessage, error, refresh, markRegistered: () => setObserved(true) };
 }
 
 export function AddressFinish({ title, description, children }) {
@@ -271,11 +277,11 @@ export function AddressFinish({ title, description, children }) {
     </section>;
 }
 
-function RecipientScreen({ page, showForm, token, onRegistered }) {
-    const { title, description, image } = recipientLinks[page];
+function RecipientScreen({ page, message, showForm, token, onRegistered }) {
+    const { title, description } = message;
     return <div className="recipient-screen">
         <header className="recipient-intro">
-            <img src={image} alt="" />
+            <img src={recipientLinks[page].image} alt="" />
             <h1>{title}</h1>
             <p className="intro">{description}</p>
         </header>
@@ -283,21 +289,22 @@ function RecipientScreen({ page, showForm, token, onRegistered }) {
     </div>;
 }
 
-export function RecipientPreview({ page }) {
-    const { title, description } = recipientLinks[page];
+export function RecipientPreview({ page, message = recipientLinks[page] }) {
     return <figure className="recipient-preview">
         <figcaption>받는 분이 링크를 열면</figcaption>
-        <div className="recipient-preview-frame" role="img" aria-label={title + ' ' + description}>
-            <div inert="" aria-hidden="true"><RecipientScreen page={page} showForm /></div>
+        <div className="recipient-preview-frame" role="img" aria-label={message.title + ' ' + message.description}>
+            <div inert="" aria-hidden="true"><RecipientScreen page={page} message={message} showForm /></div>
         </div>
     </figure>;
 }
 
 export function SharedAddress({ token, page = 'address' }) {
-    const { registered, error, refresh, markRegistered } = useAddressStatus(token);
+    const gift = page === 'gift-address';
+    const { registered, giftMessage, error, refresh, markRegistered } = useAddressStatus(token, null, gift ? 'gift-address' : 'address');
     if (registered) return <AddressFinish title="주소를 잘 받았어요" description="이제 이 창을 닫아도 돼요." />;
     return <>
-        <RecipientScreen page={page} showForm={registered === false} token={token} onRegistered={markRegistered} />
+        {(!gift || registered === false) && <RecipientScreen page={page} message={(gift && giftMessage) || recipientLinks[page]}
+            showForm={registered === false} token={token} onRegistered={markRegistered} />}
         {registered === null && !error && <p role="status">등록 상태를 확인하고 있어요…</p>}
         {error && <><p role="alert" className="error">{error}</p>
             {token && <button className="text-button" onClick={refresh}>등록 상태 다시 확인</button>}</>}

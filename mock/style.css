@@ -109,6 +109,15 @@ body { margin: 0; background: var(--paper); color: var(--ink); font-family: Pret
 .share-choice strong + span { display: block; margin-top: 3px; color: var(--muted); font-size: 13px; }
 .share-dialog .link-field { margin-top: 12px; }
 .share-dialog .link-field input { box-sizing: border-box; }
+.gift-edit > .text-button { margin-inline-start: auto; display: flex; }
+.gift-edit + .recipient-preview { margin-top: 8px; }
+.gift-message-fields { display: grid; gap: 12px; min-width: 0; margin: 0; padding: 12px; border: 1px solid var(--line); }
+.gift-message-fields > div { min-width: 0; }
+.gift-message-fields label { display: block; font-size: 14px; font-weight: 650; }
+.gift-message-fields input { box-sizing: border-box; width: 100%; min-width: 0; padding: 9px 2px; border: 0; border-bottom: 1px solid #aaa39b; border-radius: 0; background: transparent; color: var(--ink); font: inherit; font-size: 16px; }
+.gift-message-fields .field-help, .gift-message-fields .error { margin: 4px 0 0; font-size: 13px; }
+.gift-message-fields .field-help span { white-space: nowrap; }
+.gift-message-fields .text-button { justify-self: start; }
 .share-choose-again { margin-top: 8px; }
 .share-instruction { margin: 8px 0 0; color: var(--muted); }
 .clipboard-selection { position: absolute; inset: 0 auto auto 0; width: 1px; height: 1px; padding: 0; border: 0; opacity: 0; pointer-events: none; font-size: 16px; }

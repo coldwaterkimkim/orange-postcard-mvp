@@ -56,7 +56,12 @@ export function useOrder(token) {
         return () => clearTimeout(timer);
     }, [order, refresh, error]);
 
-    return { order, error, refresh };
+    function rememberGiftMessage(giftMessage) {
+        // A GET started before the confirmed edit must not restore the older wording.
+        controller.current?.abort();
+        setOrder(current => current && { ...current, giftMessage });
+    }
+    return { order, error, refresh, rememberGiftMessage };
 }
 
 export function OrderIssue({ error, retry }) {
@@ -133,7 +138,7 @@ function OrderProgress({ addressRegistered }) {
     </ol>;
 }
 
-function PaidOrder({ token, order, error, refresh, backLink }) {
+function PaidOrder({ token, order, error, refresh, backLink, rememberGiftMessage }) {
     const address = useAddressStatus(token, order.addressRegistered);
     const focusTarget = useRef(null);
     const wasRegistered = useRef(address.registered);
@@ -180,7 +185,8 @@ function PaidOrder({ token, order, error, refresh, backLink }) {
                 <SenderAddress token={token} onRegistered={address.markRegistered}
                     draft={addressDraft} triggerRef={focusTarget} />
             </section>
-            <ShareOptions shareToken={order.shareToken} />
+            <ShareOptions ownerToken={token} shareToken={order.shareToken} giftMessage={order.giftMessage}
+                onSaved={rememberGiftMessage} />
         </>}
         {address.registered && <div className="paid-result">
             <a className="postcard-cta action paid-home" href="/">홈으로 가기</a>
@@ -189,12 +195,13 @@ function PaidOrder({ token, order, error, refresh, backLink }) {
 }
 
 export function Complete({ token }) {
-    const { order, error, refresh } = useOrder(token);
+    const { order, error, refresh, rememberGiftMessage } = useOrder(token);
     const fromList = new URLSearchParams(location.search).get('from') === 'my-postcards';
     const backLink = <a className="paid-back" href={fromList ? '/my-postcards/' : '/'}>
         <span>{fromList ? '목록으로 돌아가기' : '홈으로'}</span>
     </a>;
     if (!order) return <>{fromList && backLink}<h1>내 주문</h1><OrderIssue error={error} retry={refresh} /></>;
     if (order.status !== 'paid') return <>{fromList && backLink}<h1>{statuses[order.status]}</h1><a className="secondary" href={orderPath('pay', token)}>결제창 열기</a></>;
-    return <PaidOrder token={token} order={order} error={error} refresh={refresh} backLink={backLink} />;
+    return <PaidOrder token={token} order={order} error={error} refresh={refresh} backLink={backLink}
+        rememberGiftMessage={rememberGiftMessage} />;
 }

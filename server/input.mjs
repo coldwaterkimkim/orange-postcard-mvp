@@ -41,6 +41,19 @@ export function lookupInput(body) {
     return senderContact(body, true);
 }
 
+function giftLine(value, limit) {
+    const text = typeof value === 'string' ? value.trim() : '';
+    if (!text || text.length > limit || !text.isWellFormed() || /[\p{Cc}\p{Zl}\p{Zp}]/u.test(value)) {
+        throw new HttpError(400, '깜짝 문구의 내용과 글자 수를 확인해 주세요.');
+    }
+    return text;
+}
+
+export function giftMessageInput(body) {
+    fields(body, ['title', 'description']);
+    return { title: giftLine(body.title, 40), description: giftLine(body.description, 120) };
+}
+
 export function orderInput(body) {
     fields(body, ['requestId', 'message', 'receiverName', 'receiverPhone', 'senderName', 'senderPhone']);
     if (typeof body.requestId !== 'string' || !/^[a-zA-Z0-9_-]{16,128}$/.test(body.requestId)) {

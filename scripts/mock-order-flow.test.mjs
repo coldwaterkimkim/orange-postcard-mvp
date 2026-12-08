@@ -793,6 +793,193 @@ test('두 수신인 화면을 미리 본 뒤 고른 링크만 복사하고 HTTP�
   });
 });
 
+test('깜짝 문구는 복사 확정 때 해당 주문에만 저장되고 받는 분 화면에 반영된다', async () => {
+  await withMockShop(chromium, async ({ origin, shareOrigin, device }) => {
+    const sender = await device({ viewport: { width: 320, height: 700 }, isMobile: true, hasTouch: true });
+    const receiver = await device({ viewport: { width: 375, height: 812 }, isMobile: true, hasTouch: true });
+    async function read(path, token) {
+      const response = await sender.request.get(origin + '/api/' + path, { headers: { Authorization: 'Bearer ' + token } });
+      assert.equal(response.status(), 200, path);
+      return response.json();
+    }
+    async function paidOrder(receiverName) {
+      const created = await sender.request.post(origin + '/api/orders', {
+        headers: { Origin: origin }, data: { ...draft, requestId: randomUUID(), receiverName },
+      });
+      assert.equal(created.status(), 200);
+      const { ownerToken } = await created.json();
+      const approved = await sender.request.post(origin + '/api/mock-payment', {
+        headers: { Origin: origin, Authorization: 'Bearer ' + ownerToken }, data: { outcome: 'approve' },
+      });
+      assert.equal(approved.status(), 200);
+      return { ownerToken, ...await read('order', ownerToken) };
+    }
+    const first = await paidOrder('첫번째');
+    const second = await paidOrder('두번째');
+    const edit = { title: '오늘 너를 위한 작은 선물이 있어.', description: '받고 싶은 곳을 알려주면 준비할게.' };
+    const giftPage = await receiver.newPage();
+    const giftUrl = shareOrigin + '/gift-address/#' + first.shareToken;
+    await giftPage.goto(giftUrl);
+    const classicPage = await receiver.newPage();
+    await classicPage.goto(shareOrigin + '/address/#' + first.shareToken);
+    async function metadata(page) {
+      return page.locator('meta[property^="og:"]').evaluateAll(tags => tags.map(tag => [tag.getAttribute('property'), tag.content]));
+    }
+    const giftMetadata = await metadata(giftPage);
+    const classicMetadata = await metadata(classicPage);
+    const page = await sender.newPage();
+    await page.goto(origin + '/complete/#' + first.ownerToken);
+    await page.evaluate(() => {
+      window.writtenLinks = [];
+      Object.defineProperty(navigator, 'clipboard', { configurable: true, value: {
+        writeText: async url => { window.writtenLinks.push(url); },
+        write: async ([item]) => { window.writtenLinks.push(await (await item.getType('text/plain')).text()); },
+      } });
+    });
+    const writes = [];
+    page.on('request', request => {
+      if (request.method() === 'POST' && new URL(request.url()).pathname === '/api/order/gift-message') {
+        writes.push(request.postDataJSON());
+      }
+    });
+    const share = page.getByRole('button', { name: '받는 분께 주소 입력 링크 보내기' });
+    const dialog = page.getByRole('dialog');
+    const gift = dialog.getByRole('button', { name: '깜짝 선물로 보내기' });
+    const confirm = dialog.getByRole('button', { name: '이 링크 복사하기' });
+    const title = dialog.getByRole('textbox', { name: /제목/ });
+    const description = dialog.getByRole('textbox', { name: /설명/ });
+    const preview = dialog.getByRole('figure');
+    const editButton = dialog.getByRole('button', { name: '문구 바꾸기' });
+    await share.click();
+    await dialog.getByRole('button', { name: '엽서라고 알려주기' }).click();
+    await expect(title).toHaveCount(0);
+    await dialog.getByRole('button', { name: '다른 방식 고르기' }).click();
+    await gift.click();
+    await editButton.click();
+    await title.fill('');
+    await expect(confirm).toBeDisabled();
+    await description.fill('미리 바꾼 설명');
+    await dialog.getByRole('button', { name: '기본 문구로 되돌리기' }).click();
+    await expect(title).toHaveValue('보내고 싶은 선물이 있어요.');
+    await expect(description).toHaveValue('깜짝 선물을 받을 주소를 입력해 주세요.');
+    await title.fill('수정 취소 확인');
+    await dialog.getByRole('button', { name: '수정 취소' }).click();
+    await expect(preview.getByText('보내고 싶은 선물이 있어요.', { exact: true })).toBeVisible();
+    await editButton.click();
+    await title.fill(edit.title);
+    await description.fill(edit.description);
+    await expect(preview.getByText(edit.title, { exact: true })).toBeVisible();
+    await expect(preview.getByText(edit.description, { exact: true })).toBeVisible();
+    assert.ok(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth));
+    assert.deepEqual(writes, []);
+    assert.deepEqual(await page.evaluate(() => window.writtenLinks), []);
+    await dialog.getByRole('button', { name: '닫기', exact: true }).click();
+    await giftPage.reload();
+    await expect(giftPage.getByRole('heading', { name: '보내고 싶은 선물이 있어요.' })).toBeVisible();
+    assert.equal((await read('order', first.ownerToken)).giftMessage, undefined);
+    await share.click();
+    await gift.click();
+    await editButton.click();
+    await title.fill(edit.title);
+    await description.fill(edit.description);
+    await page.route('**/api/order/gift-message', route => route.fulfill({ status: 503, json: {} }), { times: 1 });
+    await confirm.click();
+    await expect(dialog.getByRole('alert')).toBeVisible();
+    await expect(title).toHaveValue(edit.title);
+    await expect(description).toHaveValue(edit.description);
+    assert.deepEqual(await page.evaluate(() => window.writtenLinks), []);
+    assert.equal((await read('gift-address', first.shareToken)).giftMessage, undefined);
+    await confirm.click();
+    await expect(dialog.getByText('깜짝 선물 링크를 복사했어요', { exact: true })).toBeVisible();
+    assert.deepEqual(writes, [edit, edit]);
+    assert.deepEqual(await page.evaluate(() => window.writtenLinks), [giftUrl]);
+    assert.deepEqual((await read('order', first.ownerToken)).giftMessage, edit);
+    await giftPage.reload();
+    await expect(giftPage.getByRole('heading', { name: edit.title, exact: true })).toBeVisible();
+    await expect(giftPage.getByText(edit.description, { exact: true })).toBeVisible();
+    await classicPage.reload();
+    await expect(classicPage.getByRole('heading', { name: '보내고 싶은 엽서가 있어요.' })).toBeVisible();
+    await expect(classicPage.getByText(edit.title)).toHaveCount(0);
+    assert.deepEqual(await metadata(giftPage), giftMetadata);
+    assert.deepEqual(await metadata(classicPage), classicMetadata);
+    assert.deepEqual(await read('address', first.shareToken), { registered: false });
+    assert.equal((await read('order', second.ownerToken)).giftMessage, undefined);
+    assert.equal((await read('gift-address', second.shareToken)).giftMessage, undefined);
+    const otherGift = await receiver.newPage();
+    await otherGift.goto(shareOrigin + '/gift-address/#' + second.shareToken);
+    await expect(otherGift.getByRole('heading', { name: '보내고 싶은 선물이 있어요.' })).toBeVisible();
+    await expect(otherGift.getByText(edit.description)).toHaveCount(0);
+    await otherGift.close();
+    const forbiddenChange = await receiver.request.post(shareOrigin + '/api/order/gift-message', {
+      headers: { Origin: shareOrigin, Authorization: 'Bearer ' + first.shareToken },
+      data: { title: '다른 문구', description: '수신 화면에서는 수정할 수 없어야 해.' },
+    });
+    assert.ok([401, 403, 404].includes(forbiddenChange.status()));
+    assert.deepEqual((await read('order', first.ownerToken)).giftMessage, edit);
+
+    await page.reload();
+    await share.click();
+    await gift.click();
+    await editButton.click();
+    await expect(title).toHaveValue(edit.title);
+    await expect(description).toHaveValue(edit.description);
+    const revised = { title: '어제 준비한 선물이야.', description: '지금 받고 싶은 주소를 적어 줘.' };
+    await title.fill(revised.title);
+    await description.fill(revised.description);
+    await page.evaluate(() => {
+      Object.defineProperty(navigator, 'clipboard', { configurable: true, value: undefined });
+      document.execCommand = () => false;
+    });
+    await confirm.click();
+    await expect(dialog.getByRole('textbox', { name: '받는 분 전용 링크' })).toHaveValue(giftUrl);
+    await expect(dialog.getByText('깜짝 선물 링크를 복사했어요', { exact: true })).toHaveCount(0);
+    await giftPage.reload();
+    await expect(giftPage.getByRole('heading', { name: revised.title, exact: true })).toBeVisible();
+    await expect(giftPage.getByText(revised.description, { exact: true })).toBeVisible();
+    await fillSyntheticAddress(giftPage);
+    await expect(giftPage.getByRole('heading', { name: '주소를 잘 받았어요' })).toBeVisible();
+    await classicPage.reload();
+    await expect(classicPage.getByRole('heading', { name: '주소를 잘 받았어요' })).toBeVisible();
+    assert.deepEqual(await read('gift-address', first.shareToken), { registered: true });
+
+    // While A is viewing the default preview, B confirms different wording for the same order.
+    await page.goto(origin + '/complete/#' + second.ownerToken);
+    await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', { configurable: true, value: {
+      writeText: async url => { window.lastLink = url; },
+    } }));
+    const aWrites = writes.length;
+    await share.click();
+    await gift.click();
+    const shownTitle = await preview.locator('h1').innerText();
+    const shownDescription = await preview.locator('.recipient-intro p').innerText();
+    assert.equal(shownTitle, '보내고 싶은 선물이 있어요.');
+    const otherSender = await device();
+    const fromB = await otherSender.request.post(origin + '/api/order/gift-message', {
+      headers: { Origin: origin, Authorization: 'Bearer ' + second.ownerToken }, data: edit,
+    });
+    assert.equal(fromB.status(), 200);
+    assert.deepEqual((await read('gift-address', second.shareToken)).giftMessage, edit);
+    await expect(preview.getByText(shownTitle, { exact: true })).toBeVisible();
+    await expect(preview.getByText(shownDescription, { exact: true })).toBeVisible();
+    assert.equal(writes.length, aWrites);
+    assert.equal(await page.evaluate(() => window.lastLink), undefined);
+    await confirm.click();
+    await expect(dialog.getByText('깜짝 선물 링크를 복사했어요', { exact: true })).toBeVisible();
+    const copiedUrl = await page.evaluate(() => window.lastLink);
+    assert.equal(copiedUrl, shareOrigin + '/gift-address/#' + second.shareToken);
+    await giftPage.goto(copiedUrl);
+    await expect(giftPage.getByRole('heading', { name: shownTitle, exact: true })).toBeVisible();
+    await expect(giftPage.getByText(shownDescription, { exact: true })).toBeVisible();
+    assert.deepEqual(await read('gift-address', second.shareToken), { registered: false });
+    assert.equal((await read('order', second.ownerToken)).giftMessage, undefined);
+    await classicPage.goto(shareOrigin + '/address/#' + second.shareToken);
+    await expect(classicPage.getByRole('heading', { name: '보내고 싶은 엽서가 있어요.' })).toBeVisible();
+    assert.deepEqual(await metadata(classicPage), classicMetadata);
+    assert.deepEqual(await metadata(giftPage), giftMetadata);
+    await otherSender.close();
+  });
+});
+
 test('발신인은 주소 폼에서 검색을 시작하고 검색을 취소해도 입력한 값을 보존한다', async () => {
   await withMockShop(chromium, async ({ origin, device }) => {
     const context = await device();

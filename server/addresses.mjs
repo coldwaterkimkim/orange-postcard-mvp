@@ -1,4 +1,9 @@
-import { HttpError, fields, singleLine } from './input.mjs';
+import { recipientLinks } from '../mock/recipient-links.mjs';
+import { HttpError, fields, giftMessageInput, singleLine } from './input.mjs';
+
+function customMessage({ title, description }) {
+    return title === null ? {} : { giftMessage: { title, description } };
+}
 
 export function openAddresses(db) {
     db.exec(`
@@ -9,12 +14,25 @@ export function openAddresses(db) {
             orderId TEXT PRIMARY KEY REFERENCES address_links(orderId),
             postcode TEXT NOT NULL, baseAddress TEXT NOT NULL, detailAddress TEXT NOT NULL
         ) STRICT;
+        CREATE TABLE IF NOT EXISTS gift_messages (
+            orderId TEXT PRIMARY KEY REFERENCES address_links(orderId),
+            title TEXT NOT NULL, description TEXT NOT NULL
+        ) STRICT;
         -- A stage-one database may already contain paid orders.
         INSERT INTO address_links (orderId,shareToken)
             SELECT orderId,lower(hex(randomblob(32))) FROM orders
             WHERE status='paid' AND orderId NOT IN (SELECT orderId FROM address_links);
     `);
-    const link = db.prepare('SELECT shareToken FROM address_links WHERE orderId=?');
+    const link = db.prepare(`SELECT l.shareToken,g.title,g.description FROM address_links l
+        LEFT JOIN gift_messages g ON g.orderId=l.orderId WHERE l.orderId=?`);
+    const giftState = db.prepare(`SELECT a.orderId IS NOT NULL AS registered,g.title,g.description
+        FROM address_links l JOIN orders o ON o.orderId=l.orderId AND o.status='paid'
+        LEFT JOIN addresses a ON a.orderId=l.orderId
+        LEFT JOIN gift_messages g ON g.orderId=l.orderId AND a.orderId IS NULL WHERE l.shareToken=?`);
+    const saveMessage = db.prepare(`INSERT INTO gift_messages(orderId,title,description) VALUES (?,?,?)
+        ON CONFLICT(orderId) DO UPDATE SET title=excluded.title,description=excluded.description
+        WHERE title<>excluded.title OR description<>excluded.description`);
+    const clearMessage = db.prepare('DELETE FROM gift_messages WHERE orderId=?');
     const registered = db.prepare('SELECT 1 FROM addresses WHERE orderId=?');
     const owner = db.prepare('SELECT orderId,status FROM orders WHERE ownerToken=?');
     const shared = db.prepare(`SELECT o.orderId,o.status FROM address_links l
@@ -34,7 +52,24 @@ export function openAddresses(db) {
             db.prepare('INSERT INTO address_links (orderId,shareToken) VALUES (?,lower(hex(randomblob(32))))').run(orderId);
         },
         info(orderId) {
-            return { shareToken: link.get(orderId).shareToken, addressRegistered: isRegistered(orderId) };
+            const row = link.get(orderId);
+            return { shareToken: row.shareToken, addressRegistered: isRegistered(orderId), ...customMessage(row) };
+        },
+        giftAddress(token) {
+            const row = giftState.get(token);
+            if (!row) throw new HttpError(404, '주소 입력 링크를 찾을 수 없어요.');
+            return { registered: !!row.registered, ...customMessage(row) };
+        },
+        saveGiftMessage(orderId, body) {
+            if (isRegistered(orderId)) throw new HttpError(409, '주소 등록 후에는 깜짝 문구를 바꿀 수 없어요.');
+            const giftMessage = giftMessageInput(body);
+            const defaults = recipientLinks['gift-address'];
+            if (giftMessage.title === defaults.title && giftMessage.description === defaults.description) {
+                clearMessage.run(orderId);
+            } else {
+                saveMessage.run(orderId, giftMessage.title, giftMessage.description);
+            }
+            return { giftMessage };
         },
         state(token) {
             return { registered: isRegistered(authorizedOrder(token)) };
