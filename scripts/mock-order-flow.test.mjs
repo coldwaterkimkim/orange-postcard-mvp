@@ -244,6 +244,18 @@ test('공유 주소 링크는 독립적인 모바일 브라우저에서 등록�
     assert.equal(new URL(ownerPage.url()).hash, new URL(ownerLink).hash);
     await ownerPage.getByRole('button', { name: '직접 물어보고 나중에 입력할게요', exact: true }).click();
     await expect(ownerPage.getByRole('heading', { name: '주소는 나중에 입력해도 돼요' })).toBeVisible();
+    await expect(ownerPage.getByText('내 주문 링크를 개발용 메시지함에 보관했어요.')).toBeVisible();
+    const freshBrowser = await device();
+    const recovery = await freshBrowser.newPage();
+    await recovery.goto(origin + '/inbox/');
+    const saved = recovery.getByRole('listitem').filter({ has: recovery.getByRole('heading', { name: '나중에 주소 입력하기' }) });
+    await expect(saved).toHaveCount(1);
+    await expect(saved).toContainText('010-0000-0000');
+    const savedLink = new URL(await saved.getByRole('link', { name: '내 주문 열기' }).getAttribute('href'));
+    assert.equal(savedLink.hash, new URL(ownerLink).hash);
+    await saved.getByRole('link', { name: '내 주문 열기' }).click();
+    await expect(recovery.getByRole('button', { name: '우편번호 · 주소 검색하기' })).toBeVisible();
+    await freshBrowser.close();
     await ownerPage.getByRole('button', { name: '내 주문 링크 보관하기' }).click();
     const retainedLink = await ownerPage.getByRole('textbox', { name: /내 주문 링크/ }).inputValue();
     assert.equal(new URL(retainedLink).hash, new URL(ownerLink).hash);
@@ -358,7 +370,12 @@ test('발신인의 주문에서 직접 등록하고 샘플 알림은 로컬 메�
     await legacy.getByText('주문번호 끝 ' + numberOnPayment.slice(-8), { exact: true }).click();
     await expect(legacy.getByText(numberOnPayment, { exact: true })).toBeVisible();
     await legacy.close();
-    await owner.getByRole('button', { name: '직접 물어보고 나중에 입력할게요', exact: true }).click();
+    const saveForLater = owner.getByRole('button', { name: '직접 물어보고 나중에 입력할게요', exact: true });
+    await owner.route('**/api/order/save-link', route => route.fulfill({ status: 503, json: {} }), { times: 1 });
+    await saveForLater.click();
+    await expect(owner.getByRole('alert')).toBeVisible();
+    await expect(owner.getByText('내 주문 링크를 개발용 메시지함에 보관했어요.')).toHaveCount(0);
+    await owner.getByRole('button', { name: '링크 보관 다시 시도' }).click();
     await expect(owner.getByRole('heading', { name: '주소는 나중에 입력해도 돼요' })).toBeVisible();
     await expectAddressProgress(owner, false);
     await owner.getByRole('button', { name: '지금 주소 입력하기' }).click();
@@ -396,7 +413,7 @@ test('발신인의 주문에서 직접 등록하고 샘플 알림은 로컬 메�
     await inbox.getByLabel('알림 종류').selectOption('reminder');
     await sample.click();
     await expect(inbox.getByRole('status')).toContainText(/이미|현재 주문 상태/);
-    await expect(inbox.getByRole('listitem')).toHaveCount(5);
+    await expect(inbox.getByRole('listitem')).toHaveCount(6);
   });
 });
 

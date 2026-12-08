@@ -123,20 +123,22 @@ function ShareDialog({ shareToken, triggerRef, onClose, onFinish }) {
     </dialog>;
 }
 
-export function ShareOptions({ shareToken, onFinish }) {
+export function ShareOptions({ shareToken, onFinish, onLater, saving, saveError }) {
     const [open, setOpen] = useState(false);
     const shareTrigger = useRef(null);
     return <section className="paid-share" aria-labelledby="paid-share-title">
         <h2 id="paid-share-title">주소를 모르시나요? 괜찮아요!</h2>
         <button ref={shareTrigger} className="secondary paid-outline" type="button"
             aria-labelledby="paid-share-label" aria-describedby="paid-share-help"
-            aria-haspopup="dialog" disabled={!shareToken} onClick={() => setOpen(true)}>
+            aria-haspopup="dialog" disabled={!shareToken || saving} onClick={() => setOpen(true)}>
             <span id="paid-share-label">받는 분께 주소 입력 링크 보내기</span>
             <span className="paid-share-help" id="paid-share-help">(받는 분이 링크를 통해 직접 적을 수 있어요.)</span>
         </button>
         {open && <ShareDialog shareToken={shareToken} triggerRef={shareTrigger}
             onClose={() => setOpen(false)} onFinish={onFinish} />}
-        <button className="text-button paid-text-action" type="button"
-            onClick={() => onFinish('later')}>직접 물어보고 나중에 입력할게요</button>
+        {saveError && <p className="error" role="alert">{saveError}</p>}
+        <button className="text-button paid-text-action" type="button" disabled={saving} onClick={onLater}>
+            {saving ? '내 주문 링크 보관 중…' : saveError ? '링크 보관 다시 시도' : '직접 물어보고 나중에 입력할게요'}
+        </button>
     </section>;
 }

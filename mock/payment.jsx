@@ -143,10 +143,44 @@ function OrderProgress({ addressRegistered }) {
 function PaidOrder({ token, order, error, refresh }) {
     const address = useAddressStatus(token, order.addressRegistered);
     const [choice, setChoice] = useState('entry');
+    const [saving, setSaving] = useState(false);
+    const [saveError, setSaveError] = useState('');
+    const saveRequest = useRef(null);
     const view = address.registered ? 'registered' : choice;
     const focusTarget = useRef(null);
     const previousView = useRef(view);
     const addressDraft = useRef(null);
+
+    useEffect(() => () => {
+        saveRequest.current?.abort();
+        saveRequest.current = null;
+    }, [token]);
+
+    async function saveForLater() {
+        if (saveRequest.current || address.registered !== false) return;
+        const request = new AbortController();
+        saveRequest.current = request;
+        setSaving(true);
+        setSaveError('');
+        const timeout = setTimeout(() => request.abort(), 15000);
+        try {
+            const result = await api('order/save-link', { token, body: {}, signal: request.signal });
+            if (saveRequest.current !== request) return;
+            if (result.registered === true) address.markRegistered();
+            else if (typeof result.created === 'boolean') setChoice('later');
+            else throw new Error('보관 결과를 확인하지 못했어요.');
+        } catch (e) {
+            if (saveRequest.current === request) {
+                setSaveError(request.signal.aborted ? '내 주문 링크 보관 결과를 확인하지 못했어요.' : e.message);
+            }
+        } finally {
+            clearTimeout(timeout);
+            if (saveRequest.current === request) {
+                saveRequest.current = null;
+                setSaving(false);
+            }
+        }
+    }
 
     useEffect(() => {
         if (previousView.current !== view) focusTarget.current?.focus();
@@ -180,7 +214,7 @@ function PaidOrder({ token, order, error, refresh }) {
         registered: '손글씨로 옮겨 적어 보내드릴게요.',
         shared: '받는 분이 주소를 입력하면 엽서를 준비할게요.',
         copied: <><span>링크를 복사했어요.</span><br /><span>받는 분께 붙여넣어 보내주세요.</span></>,
-        later: '답을 받으면 내 주문에서 주소를 입력해 주세요.',
+        later: '내 주문 링크를 개발용 메시지함에 보관했어요.',
     };
 
     return <article className="paid-order">
@@ -207,9 +241,10 @@ function PaidOrder({ token, order, error, refresh }) {
             <section className="paid-address" aria-labelledby="paid-address-title">
                 <h2 id="paid-address-title">주소를 아시나요? 바로 입력해주세요!</h2>
                 <SenderAddress token={token} onRegistered={address.markRegistered}
-                    draft={addressDraft} triggerRef={focusTarget} />
+                    draft={addressDraft} triggerRef={focusTarget} disabled={saving} />
             </section>
-            <ShareOptions shareToken={order.shareToken} onFinish={setChoice} />
+            <ShareOptions shareToken={order.shareToken} onFinish={setChoice}
+                onLater={saveForLater} saving={saving} saveError={saveError} />
         </> : <div className="paid-result">
             {view === 'later' && <button className="secondary paid-outline" type="button"
                 onClick={() => setChoice('entry')}>지금 주소 입력하기</button>}

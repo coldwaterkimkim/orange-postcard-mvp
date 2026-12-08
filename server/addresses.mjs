@@ -19,6 +19,9 @@ export function openAddresses(db) {
     const owner = db.prepare('SELECT orderId,status FROM orders WHERE ownerToken=?');
     const shared = db.prepare(`SELECT o.orderId,o.status FROM address_links l
         JOIN orders o ON o.orderId=l.orderId WHERE l.shareToken=?`);
+    function isRegistered(orderId) {
+        return !!registered.get(orderId);
+    }
     function authorizedOrder(token) {
         const order = owner.get(token) ?? shared.get(token);
         if (!order) throw new HttpError(404, '주소 입력 링크를 찾을 수 없어요.');
@@ -26,14 +29,15 @@ export function openAddresses(db) {
         return order.orderId;
     }
     return {
+        isRegistered,
         issue(orderId) {
             db.prepare('INSERT INTO address_links (orderId,shareToken) VALUES (?,lower(hex(randomblob(32))))').run(orderId);
         },
         info(orderId) {
-            return { shareToken: link.get(orderId).shareToken, addressRegistered: !!registered.get(orderId) };
+            return { shareToken: link.get(orderId).shareToken, addressRegistered: isRegistered(orderId) };
         },
         state(token) {
-            return { registered: !!registered.get(authorizedOrder(token)) };
+            return { registered: isRegistered(authorizedOrder(token)) };
         },
         register(token, body) {
             const orderId = authorizedOrder(token);

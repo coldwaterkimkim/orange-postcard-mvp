@@ -2,6 +2,7 @@ import { HttpError, fields } from './input.mjs';
 
 const messages = {
     paid: '엽서 결제가 완료됐어요. 주문 링크에서 받는 분의 주소를 등록해 주세요.',
+    saved: '나중에 주소를 입력하려면 내 주문 링크를 열어 주세요.',
     address: '받는 분의 주소가 등록됐어요. 손글씨 엽서 발송을 준비할게요.',
     reminder: '엽서를 보낼 주소가 필요해요. 주문 링크에서 주소를 입력해 주세요.',
     resend: '엽서 주문 링크를 다시 보내드려요. 링크를 열어 진행 상황을 확인해 주세요.',
@@ -11,13 +12,29 @@ const previews = ['reminder', 'resend', 'shipped'];
 
 // This provider only records SQLite rows. Changing order state and recording its event commit together.
 export function openInbox(db) {
+    // SQLite CHECK constraints require a table rebuild. The store holds BEGIN IMMEDIATE
+    // until every original message and both event triggers are in place again.
+    const table = db.prepare("SELECT sql FROM sqlite_schema WHERE type='table' AND name='inbox_messages'").get();
+    const upgrade = table && !table.sql.includes("'saved'");
+    if (upgrade) db.exec(`
+        DROP TRIGGER IF EXISTS inbox_on_paid;
+        DROP TRIGGER IF EXISTS inbox_on_address;
+        ALTER TABLE inbox_messages RENAME TO inbox_messages_before_saved;
+    `);
     db.exec(`
         CREATE TABLE IF NOT EXISTS inbox_messages (
             id INTEGER PRIMARY KEY, orderId TEXT NOT NULL REFERENCES orders(orderId),
-            type TEXT NOT NULL CHECK(type IN ('paid','address','reminder','resend','shipped')),
+            type TEXT NOT NULL CHECK(type IN ('paid','address','reminder','resend','shipped','saved')),
             createdAt TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
             UNIQUE(orderId,type)
         ) STRICT;
+    `);
+    if (upgrade) db.exec(`
+        INSERT INTO inbox_messages(id,orderId,type,createdAt)
+            SELECT id,orderId,type,createdAt FROM inbox_messages_before_saved;
+        DROP TABLE inbox_messages_before_saved;
+    `);
+    db.exec(`
         CREATE TRIGGER IF NOT EXISTS inbox_on_paid AFTER UPDATE OF status ON orders
             WHEN OLD.status <> 'paid' AND NEW.status = 'paid'
             BEGIN
@@ -37,10 +54,16 @@ export function openInbox(db) {
     `);
     const list = db.prepare(`SELECT m.id,m.orderId,m.type,o.senderPhone AS phone,o.ownerToken,m.createdAt
         FROM inbox_messages m JOIN orders o ON m.orderId=o.orderId ORDER BY m.id DESC`);
-    const record = db.prepare('INSERT INTO inbox_messages(orderId,type) VALUES (?,?) ON CONFLICT(orderId,type) DO NOTHING');
+    const insert = db.prepare('INSERT INTO inbox_messages(orderId,type) VALUES (?,?) ON CONFLICT(orderId,type) DO NOTHING');
     const orderStatus = db.prepare(`SELECT o.status, a.orderId IS NOT NULL AS registered
         FROM orders o LEFT JOIN addresses a ON a.orderId=o.orderId WHERE o.orderId=?`);
+    function record(orderId, type) {
+        return { created: insert.run(orderId, type).changes === 1 };
+    }
     return {
+        saveLink(orderId) {
+            return record(orderId, 'saved');
+        },
         list() {
             return { messages: list.all().map(row => ({ ...row, text: messages[row.type] })) };
         },
@@ -58,8 +81,7 @@ export function openInbox(db) {
             if (body.type === 'shipped' && !order.registered) {
                 throw new HttpError(409, '주소 등록 후 발송 알림을 미리 볼 수 있어요.');
             }
-            const { changes } = record.run(body.orderId, body.type);
-            return { created: changes === 1 };
+            return record(body.orderId, body.type);
         },
     };
 }

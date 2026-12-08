@@ -3,7 +3,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { openInbox } from './inbox.mjs';
 import { openPostcardNumbers } from './postcard-numbers.mjs';
 import { openAddresses } from './addresses.mjs';
-import { HttpError, orderInput } from './input.mjs';
+import { HttpError, fields, orderInput } from './input.mjs';
 
 const AMOUNT = 3900;
 
@@ -101,6 +101,16 @@ export function openStore(filename, clock = Date.now) {
                 const number = numbers.get(orderId);
                 if (number) order.postcardNumber = { ...number };
                 return order;
+            });
+        },
+        saveLink(token, body) {
+            fields(body, []);
+            return transaction(() => {
+                settleDue();
+                const { orderId, status } = byOwner(token);
+                if (status !== 'paid') throw new HttpError(409, '결제 완료 후 주문 링크를 보관할 수 있어요.');
+                if (addresses.isRegistered(orderId)) return { registered: true };
+                return inbox.saveLink(orderId);
             });
         },
         address(token) {

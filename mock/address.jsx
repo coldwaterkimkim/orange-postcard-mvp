@@ -8,10 +8,10 @@ const helperURL = helperOrigin && new URL('/build/mock-postcode.html', helperOri
 if (helperURL) helperURL.searchParams.set('parentOrigin', location.origin);
 const searchUnavailable = '주소 검색을 불러오지 못했어요. 주소를 직접 입력해 주세요.';
 
-export function SenderAddress({ token, onRegistered, draft, triggerRef }) {
+export function SenderAddress({ token, onRegistered, draft, triggerRef, disabled }) {
     const [open, setOpen] = useState(false);
     return <>
-        <button ref={triggerRef} type="button" className="postcard-cta action" aria-haspopup="dialog"
+        <button ref={triggerRef} type="button" className="postcard-cta action" aria-haspopup="dialog" disabled={disabled}
             onClick={() => setOpen(true)}>우편번호 · 주소 검색하기</button>
         {open && <AddressForm token={token} onRegistered={onRegistered} draft={draft}
             onClose={() => setOpen(false)} triggerRef={triggerRef} />}

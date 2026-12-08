@@ -67,6 +67,7 @@ async function api(req, path, store) {
         return { ...order, checkoutUrl: mockPayment.checkoutUrl(order) };
     }
     if (req.method === 'GET' && path === '/api/order') return store.order(bearer(req));
+    if (req.method === 'POST' && path === '/api/order/save-link') return store.saveLink(bearer(req), await readJson(req));
     if (req.method === 'GET' && path === '/api/address') return store.address(bearer(req));
     if (req.method === 'POST' && path === '/api/address') return store.registerAddress(bearer(req), await readJson(req));
     if (req.method === 'POST' && path === '/api/mock-payment') return store.applyPaymentResult(bearer(req), mockPayment.result(await readJson(req)));
