@@ -252,7 +252,9 @@ test('공유 주소 링크는 독립적인 모바일 브라우저에서 등록�
     await expect(ownerPage.getByRole('button', { name: '우편번호 · 주소 검색하기' })).toBeVisible();
     await expect(ownerPage.getByRole('button', { name: '주소 직접 입력' })).toHaveCount(0);
     await ownerPage.getByRole('button', { name: '받는 분께 주소 입력 링크 보내기' }).click();
-    const sharedField = ownerPage.getByLabel('받는 분 전용 링크');
+    const shareDialog = ownerPage.getByRole('dialog');
+    await shareDialog.getByRole('button', { name: /깜짝 선물로 보내기/ }).click();
+    const sharedField = shareDialog.getByRole('textbox');
     await expect(sharedField).toBeFocused();
     const shareLink = await sharedField.inputValue();
     assert.equal(new URL(shareLink).origin, shareOrigin);
@@ -268,7 +270,15 @@ test('공유 주소 링크는 독립적인 모바일 브라우저에서 등록�
     const receiver = await device({ viewport: { width: 320, height: 600 }, isMobile: true, hasTouch: true });
     const address = await receiver.newPage();
     await address.goto(shareLink);
-    await expect(address.getByRole('heading', { name: '엽서 받을 주소' })).toBeVisible();
+    assert.equal(new URL(shareLink).pathname, '/gift-address/');
+    await expect(address.getByRole('heading', { name: /보내고 싶은 선물이 있어요/ })).toBeVisible();
+    await expect(address.locator('body')).not.toContainText('엽서');
+    await expect(address).not.toHaveTitle(/엽서|포스트카드|postcard/i);
+    const classicLink = new URL(shareLink);
+    classicLink.pathname = '/address/';
+    const classic = await receiver.newPage();
+    await classic.goto(classicLink.href);
+    await expect(classic.getByRole('heading', { name: /보내고 싶은 엽서가 있어요/ })).toBeVisible();
     await expect(address.locator('body')).not.toContainText(draft.message);
     await expect(address.locator('body')).not.toContainText(/3,900|010-0000/);
     const editing = await sender.newPage();
@@ -287,6 +297,11 @@ test('공유 주소 링크는 독립적인 모바일 브라우저에서 등록�
     await expect(thanks).toBeVisible();
     await address.reload();
     await expect(thanks).toBeVisible();
+    await expect(address.locator('body')).not.toContainText('엽서');
+    await classic.reload();
+    await expect(classic.getByRole('heading', { name: '주소를 잘 받았어요' })).toBeVisible();
+    await expect(classic.locator('form')).toHaveCount(0);
+    await classic.close();
     await expect(address.getByText('이제 이 창을 닫아도 돼요.')).toBeVisible();
     await expect(address.getByRole('button', { name: '주소 직접 입력' })).toHaveCount(0);
     await expect(address.locator('body')).not.toContainText('엽서동 101호');
@@ -416,13 +431,30 @@ test('공유 취소 후 다시 시도할 수 있고 공유하거나 복사한 �
       configurable: true, value: async () => { throw new DOMException('cancelled', 'AbortError'); },
     }));
     await share.getByText(shareHelp, { exact: true }).click();
-    await expect(share).toBeVisible();
+    const shareDialog = page.getByRole('dialog');
+    const postcard = shareDialog.getByRole('button', { name: /엽서라고 알려주기/ });
+    const surprise = shareDialog.getByRole('button', { name: /깜짝 선물로 보내기/ });
+    for (const width of [320, 395]) {
+      await page.setViewportSize({ width, height: 720 });
+      const first = await postcard.boundingBox();
+      const second = await surprise.boundingBox();
+      assert.ok(first && second && second.y >= first.y + first.height - 1);
+      assert.ok(first.x >= 0 && second.x + second.width <= width + 1);
+    }
+    await expect(shareDialog.locator('img')).toHaveCount(2);
+    await expect.poll(() => shareDialog.locator('img').evaluateAll(images =>
+      images.every(image => image.complete && image.naturalWidth > 0))).toBe(true);
+    await page.keyboard.press('Escape');
     await expect(share).toBeFocused();
+    await share.click();
+    await postcard.click();
+    await expect(shareDialog).toBeVisible();
+    await expect(postcard).toBeFocused();
     await expect(waiting).toHaveCount(0);
     await page.evaluate(() => Object.defineProperty(navigator, 'share', {
       configurable: true, value: async ({ url }) => { window.testSharedUrl = url; },
     }));
-    await share.click();
+    await postcard.click();
     await expect(waiting).toBeVisible();
     await expect(page.getByText(/^링크를 복사했어요\./)).toHaveCount(0);
     const recipient = new URL(await page.evaluate(() => window.testSharedUrl));
@@ -438,9 +470,23 @@ test('공유 취소 후 다시 시도할 수 있고 공유하거나 복사한 �
       } });
     });
     await share.click();
+    await surprise.click();
     await expect(waiting).toBeVisible();
     await expect(page.getByText(/^링크를 복사했어요\./)).toBeVisible();
-    assert.equal(await page.evaluate(() => window.testCopiedUrl), recipient.href);
+    const copied = new URL(await page.evaluate(() => window.testCopiedUrl));
+    assert.equal(copied.pathname, '/gift-address/');
+    assert.equal(copied.hash, recipient.hash);
+    for (const [url, subject, image] of [[recipient, '엽서', 'postcard'], [copied, '선물', 'gift']]) {
+      const landing = await sender.newPage();
+      await landing.goto(url.href);
+      await expect(landing.locator('meta[property="og:title"]')).toHaveAttribute('content', new RegExp(subject));
+      await expect(landing.locator('meta[property="og:description"]')).toHaveAttribute('content', /주소/);
+      const imageURL = new URL(await landing.locator('meta[property="og:image"]').getAttribute('content'));
+      assert.equal(imageURL.href, url.origin + '/mock/' + image + '-preview.png');
+      const response = await sender.request.get(imageURL.href);
+      assert.equal(response.headers()['content-type'], 'image/png');
+      await landing.close();
+    }
   });
 });
 

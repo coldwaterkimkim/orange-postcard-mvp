@@ -1,5 +1,6 @@
 import { cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { build } from 'esbuild';
+import { recipientLinks } from '../mock/recipient-links.mjs';
 
 // The mock server overlays dist-dev on dist. Vercel only publishes dist.
 const out = 'dist-dev';
@@ -33,15 +34,28 @@ const home = (await readFile('index.html', 'utf8'))
 await writeFile(out + '/index.html', home);
 const writer = await readFile('write/index.html', 'utf8');
 const writerStyles = writer.match(/<style>[\s\S]*?<\/style>/)[0];
-const routes = { write: '편지 쓰기', pay: '개발용 결제창', complete: '내 주문', address: '엽서 받을 주소', inbox: '개발 메시지함' };
+const routes = { write: '편지 쓰기', pay: '개발용 결제창', complete: '내 주문', inbox: '개발 메시지함' };
+await mkdir(out + '/mock', { recursive: true });
+for (const [page, preview] of Object.entries(recipientLinks)) {
+    routes[page] = preview.title;
+    await cp('.' + preview.image, out + preview.image);
+}
 for (const [page, title] of Object.entries(routes)) {
     await mkdir(out + '/' + page, { recursive: true });
     const isWrite = page === 'write';
+    const preview = recipientLinks[page];
+    const pageTitle = page === 'gift-address' ? title : title + ' · 오렌지포스트카드';
+    // The local server fills in its LAN origin. Link previews never contain an order token.
+    const previewTags = preview ? `
+<meta property="og:type" content="website">
+<meta property="og:title" content="${preview.title}">
+<meta property="og:description" content="${preview.description}">
+<meta property="og:image" content="__POSTCARD_PREVIEW_ORIGIN__${preview.image}">` : '';
     const html = `<!doctype html>
 <html lang="ko"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer"><meta name="robots" content="noindex,nofollow">
-<title>${title} · 오렌지포스트카드</title>
+<title>${pageTitle}</title>${previewTags}
 <link rel="stylesheet" crossorigin referrerpolicy="no-referrer" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css">
 ${isWrite ? '<link rel="stylesheet" referrerpolicy="no-referrer" href="https://fonts.googleapis.com/css2?family=Gowun+Dodum&amp;display=swap">' : ''}
 <link rel="stylesheet" href="/build/tailwind.css">

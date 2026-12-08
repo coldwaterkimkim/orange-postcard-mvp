@@ -5,12 +5,12 @@ import { Inbox } from './inbox.jsx';
 import { SharedAddress } from './address.jsx';
 import { tokenFromLink } from './client.js';
 
-const routes = { pay: Pay, complete: Complete, address: SharedAddress, inbox: Inbox };
+const routes = { pay: Pay, complete: Complete, address: SharedAddress, 'gift-address': SharedAddress, inbox: Inbox };
 function render() {
     const page = location.pathname.split('/')[1];
     const Page = routes[page];
     const token = tokenFromLink();
-    root.render(<main className="order-page"><Page key={token} token={token} /></main>);
+    root.render(<main className="order-page"><Page key={token} token={token} page={page} /></main>);
 }
 const root = createRoot(document.getElementById('root'));
 window.addEventListener('hashchange', render);

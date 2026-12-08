@@ -1,5 +1,6 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { orderPath } from './client.js';
+import { recipientLinks } from './recipient-links.mjs';
 
 export function absoluteOrderLink(page, token) {
     const origin = window.__POSTCARD_SHARE_ORIGIN__ || location.origin;
@@ -51,43 +52,91 @@ export function SaveOrderLink({ token }) {
     </>;
 }
 
-export function ShareOptions({ shareToken, onFinish }) {
-    const [manual, setManual] = useState(false);
+function ShareDialog({ shareToken, triggerRef, onClose, onFinish }) {
+    const dialog = useRef(null);
+    const title = useRef(null);
+    const working = useRef(false);
     const [busy, setBusy] = useState(false);
-    const shareTrigger = useRef(null);
-    const friendURL = shareToken && absoluteOrderLink('address', shareToken);
+    const [manualURL, setManualURL] = useState('');
 
-    async function shareWithFriend() {
-        setManual(false);
+    useLayoutEffect(() => {
+        const el = dialog.current;
+        const trigger = triggerRef.current;
+        el.showModal();
+        title.current.focus();
+        return () => {
+            el.close();
+            if (trigger?.isConnected) trigger.focus({ preventScroll: true });
+        };
+    }, [triggerRef]);
+
+    async function share(page, button) {
+        if (working.current) return;
+        working.current = true;
+        setManualURL('');
         setBusy(true);
+        const mode = recipientLinks[page];
+        const url = absoluteOrderLink(page, shareToken);
         try {
             if (navigator.share) {
                 try {
-                    await navigator.share({ title: '엽서 받을 주소', url: friendURL });
-                    onFinish('shared');
+                    await navigator.share({ title: mode.title, text: mode.description, url });
+                    if (dialog.current?.open) onFinish('shared');
                     return;
                 } catch (e) {
                     if (e.name === 'AbortError') {
-                        requestAnimationFrame(() => shareTrigger.current?.focus());
+                        requestAnimationFrame(() => { if (dialog.current?.open) button.focus(); });
                         return;
                     }
                 }
             }
-            if (await copyLink(friendURL)) onFinish('copied');
-            else setManual(true);
-        } finally { setBusy(false); }
+            if (!dialog.current?.open) return;
+            const copied = await copyLink(url);
+            if (!dialog.current?.open) return;
+            if (copied) onFinish('copied');
+            else setManualURL(url);
+        } finally {
+            working.current = false;
+            setBusy(false);
+        }
     }
 
+    return <dialog ref={dialog} className="order-dialog share-dialog" aria-labelledby="share-dialog-title"
+        onCancel={e => { e.preventDefault(); onClose(); }}>
+        <header className="panel-heading">
+            <h2 ref={title} tabIndex={-1} id="share-dialog-title">받는 분께 어떻게 보여드릴까요?</h2>
+            <button type="button" className="text-button" onClick={onClose}>닫기</button>
+        </header>
+        <div className="share-choices">
+            {Object.entries(recipientLinks).map(([page, mode]) => (
+                <button key={page} type="button" className="share-choice" disabled={busy}
+                    aria-labelledby={page + '-choice'} aria-describedby={page + '-explanation'}
+                    onClick={e => share(page, e.currentTarget)}>
+                    <img src={mode.image} alt="" />
+                    <span><strong id={page + '-choice'}>{mode.choice}</strong>
+                        <span id={page + '-explanation'}>{mode.explanation}</span></span>
+                </button>
+            ))}
+        </div>
+        {manualURL && <ManualLink label="받는 분 전용 링크" url={manualURL}
+            onCopied={() => { if (dialog.current?.open) onFinish('copied'); }} />}
+    </dialog>;
+}
+
+export function ShareOptions({ shareToken, onFinish }) {
+    const [open, setOpen] = useState(false);
+    const shareTrigger = useRef(null);
     return <section className="paid-share" aria-labelledby="paid-share-title">
         <h2 id="paid-share-title">주소를 모르시나요? 괜찮아요!</h2>
         <button ref={shareTrigger} className="secondary paid-outline" type="button"
             aria-labelledby="paid-share-label" aria-describedby="paid-share-help"
-            disabled={!friendURL || busy} onClick={shareWithFriend}>
+            aria-haspopup="dialog" disabled={!shareToken} onClick={() => setOpen(true)}>
             <span id="paid-share-label">받는 분께 주소 입력 링크 보내기</span>
             <span className="paid-share-help" id="paid-share-help">(받는 분이 링크를 통해 직접 적을 수 있어요.)</span>
         </button>
-        {manual && <ManualLink label="받는 분 전용 링크" url={friendURL} onCopied={() => onFinish('copied')} />}
-        <button className="text-button paid-text-action" type="button" disabled={busy}
+        {open && <ShareDialog shareToken={shareToken} triggerRef={shareTrigger}
+            onClose={() => setOpen(false)} onFinish={onFinish} />}
+        <button className="text-button paid-text-action" type="button"
             onClick={() => onFinish('later')}>직접 물어보고 나중에 입력할게요</button>
     </section>;
 }

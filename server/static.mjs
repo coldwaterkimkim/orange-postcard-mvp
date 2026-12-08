@@ -5,7 +5,7 @@ import { randomBytes } from 'node:crypto';
 import { postcodeFrame, postcodeScript, postcodeFramePolicy } from './postcode.mjs';
 import { HttpError } from './input.mjs';
 
-const pages = ['/', '/write/', '/pay/', '/complete/', '/address/', '/inbox/'];
+const pages = ['/', '/write/', '/pay/', '/complete/', '/address/', '/gift-address/', '/inbox/'];
 const rootAssets = ['favicon.ico', 'style.css', 'marquee.css', 'main.js', 'marquee.js', 'carousel.js', 'tracking.js'];
 const types = {
     '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
@@ -19,7 +19,7 @@ function publicFile(path) {
     if (page) return page.slice(1) + 'index.html';
     const file = path.slice(1);
     if ([postcodeFrame, postcodeScript].includes(path)) throw new HttpError(404, '페이지를 찾을 수 없어요.');
-    if (rootAssets.includes(file)) return file;
+    if (rootAssets.includes(file) || ['mock/postcard-preview.png', 'mock/gift-preview.png'].includes(file)) return file;
     if (/^build\/[\w/-]+\.(js|css)$/.test(file) ||
         /^assets\/[\w /.-]+\.(webp|png|jpe?g|svg|woff2?)$/i.test(file)) return file;
     throw new HttpError(404, '페이지를 찾을 수 없어요.');
@@ -54,7 +54,7 @@ export async function servePublic(req, res, path, context, roots) {
         if (file.endsWith('.html')) {
             const nonce = randomBytes(18).toString('base64');
             const scripts = ["'self'", "'nonce-" + nonce + "'"];
-            const addressPage = file === 'address/index.html' || file === 'complete/index.html';
+            const addressPage = ['address/index.html', 'gift-address/index.html', 'complete/index.html'].includes(file);
             res.setHeader('Content-Security-Policy', [
                 "default-src 'self'", "base-uri 'none'", "object-src 'none'", "frame-ancestors 'none'",
                 "form-action 'self'", 'script-src ' + scripts.join(' '),
@@ -65,7 +65,9 @@ export async function servePublic(req, res, path, context, roots) {
             const config = '<script nonce="' + nonce + '">window.__POSTCARD_MOCK__=true;window.__POSTCARD_SHARE_ORIGIN__=' +
                 JSON.stringify(context.shareOrigin) + ';window.__POSTCARD_POSTCODE_ORIGIN__=' +
                 JSON.stringify(context.postcodeOrigin) + ';</script>';
-            const html = (await handle.readFile('utf8')).replace(/<head\b[^>]*>/i, match => match + config);
+            const html = (await handle.readFile('utf8'))
+                .replace('__POSTCARD_PREVIEW_ORIGIN__', context.shareOrigin)
+                .replace(/<head\b[^>]*>/i, match => match + config);
             res.end(req.method === 'HEAD' ? undefined : html);
         } else if (req.method === 'HEAD') res.end();
         else await pipeline(handle.createReadStream(), res);

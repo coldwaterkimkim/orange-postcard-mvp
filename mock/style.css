@@ -98,6 +98,18 @@ body { margin: 0; background: var(--paper); color: var(--ink); font-family: Pret
 .paid-share .paid-outline { flex-direction: column; gap: 4px; margin-top: 12px; background-color: white; }
 .paid-share-help { font-size: 12px; font-weight: 400; line-height: 1.45; color: var(--muted); }
 .paid-share .paid-text-action { margin-top: 15px; }
+.share-dialog .panel-heading h2 { margin: 0; font-size: 21px; color: var(--ink); }
+.share-dialog .panel-heading button { flex: none; }
+.share-choices { display: grid; gap: 10px; margin-top: 12px; }
+.share-choice {
+    display: grid; grid-template-columns: minmax(70px, 32%) minmax(0, 1fr); align-items: center; gap: 12px;
+    width: 100%; padding: 10px; border: 1px solid var(--line); border-radius: 8px; background: white; text-align: left;
+}
+.share-choice img, .recipient-intro img { display: block; width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 4px; }
+.share-choice strong { display: block; font-size: 15px; color: var(--ink); }
+.share-choice strong + span { display: block; margin-top: 3px; color: var(--muted); font-size: 13px; }
+.share-dialog .link-field { margin-top: 12px; }
+.recipient-intro img { width: 96px; margin-bottom: 18px; }
 .paid-result { border-top: 1px solid var(--line); padding-top: 18px; }
 .paid-result .paid-text-action { margin: 4px auto; }
 .paid-result > .field-help { text-align: center; }
@@ -117,7 +129,7 @@ body { margin: 0; background: var(--paper); color: var(--ink); font-family: Pret
 .inbox-message time, .message-order, .message-to { font-size: 13px; color: var(--muted); }
 .message-body { margin: 12px 0; white-space: pre-line; }
 
-html:has(.address-dialog[open]), body:has(.address-dialog[open]) { overflow: hidden; }
+html:has(:is(.address-dialog, .share-dialog)[open]), body:has(:is(.address-dialog, .share-dialog)[open]) { overflow: hidden; }
 .address-dialog {
     --address-gutter: clamp(12px, 4vw, 20px);
     position: fixed;

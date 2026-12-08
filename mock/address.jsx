@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { api } from './client.js';
 import { pairedOrigin } from './postcode-origin.js';
+import { recipientLinks } from './recipient-links.mjs';
 
 const helperOrigin = pairedOrigin(window.__POSTCARD_POSTCODE_ORIGIN__);
 const helperURL = helperOrigin && new URL('/build/mock-postcode.html', helperOrigin);
@@ -270,10 +271,15 @@ export function AddressFinish({ title, description, children }) {
     </section>;
 }
 
-export function SharedAddress({ token }) {
+export function SharedAddress({ token, page = 'address' }) {
     const { registered, error, refresh, markRegistered } = useAddressStatus(token);
     if (registered) return <AddressFinish title="주소를 잘 받았어요" description="이제 이 창을 닫아도 돼요." />;
-    return <><h1>엽서 받을 주소</h1>
+    const { title, description, image } = recipientLinks[page];
+    return <><header className="recipient-intro">
+            <img src={image} alt="" />
+            <h1>{title}</h1>
+            <p className="intro">{description}</p>
+        </header>
         {registered === false && <AddressForm token={token} onRegistered={markRegistered} />}
         {registered === null && !error && <p role="status">등록 상태를 확인하고 있어요…</p>}
         {error && <><p role="alert" className="error">{error}</p>
