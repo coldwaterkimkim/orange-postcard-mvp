@@ -95,6 +95,7 @@ body { margin: 0; background: var(--paper); color: var(--ink); font-family: Pret
 .paid-order .paid-outline { min-height: 50px; border-color: #b6b0a9; font-size: 16px; font-weight: 650; }
 .paid-share .paid-outline { flex-direction: column; gap: 4px; margin-top: 12px; background-color: white; }
 .paid-share-help { font-size: 12px; font-weight: 400; line-height: 1.45; color: var(--muted); }
+.paid-later-note { margin: 12px 0 0; color: var(--muted); font-size: 14px; line-height: 1.55; }
 .share-dialog .panel-heading h2 { min-width: 0; margin: 0; font-size: 21px; color: var(--ink); }
 .share-copy-success::before { content: ""; display: inline-block; width: 12px; height: 7px; margin-inline-end: 8px; border: solid #2d714b; border-width: 0 0 2px 2px; transform: translateY(-.22em) rotate(-45deg); }
 .share-dialog .panel-heading button { flex: none; }
@@ -108,6 +109,7 @@ body { margin: 0; background: var(--paper); color: var(--ink); font-family: Pret
 .share-choice strong + span { display: block; margin-top: 3px; color: var(--muted); font-size: 13px; }
 .share-dialog .link-field { margin-top: 12px; }
 .share-dialog .link-field input { box-sizing: border-box; }
+.share-choose-again { margin-top: 8px; }
 .share-instruction { margin: 8px 0 0; color: var(--muted); }
 .clipboard-selection { position: absolute; inset: 0 auto auto 0; width: 1px; height: 1px; padding: 0; border: 0; opacity: 0; pointer-events: none; font-size: 16px; }
 .recipient-intro img { width: 96px; margin-bottom: 18px; }
@@ -117,9 +119,6 @@ body { margin: 0; background: var(--paper); color: var(--ink); font-family: Pret
 .recipient-preview .recipient-screen { zoom: .75; pointer-events: none; }
 .recipient-preview button:disabled { opacity: 1; }
 .paid-result { border-top: 1px solid var(--line); padding-top: 18px; }
-.paid-result h2 { margin: 0; }
-.paid-result .intro { margin: 8px 0 16px; }
-.paid-result .paid-home:not(:first-child) { margin-top: 8px; }
 @media (hover: hover) { .paid-home:hover { background-color: #ff4500; } }
 .paid-home:active { background-color: #ff4500; transition-duration: 0s; }
 

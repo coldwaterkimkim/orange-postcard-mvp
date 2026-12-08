@@ -10,7 +10,7 @@ export function absoluteOrderLink(page, token) {
 
 function copySelection(dialog, url) {
     // On HTTP LAN the clipboard API is unavailable. The temporary selection must be
-    // inside the active modal, and the command must run during the card click.
+    // inside the active modal, and the command must run during the copy-button click.
     const field = document.createElement('textarea');
     field.className = 'clipboard-selection';
     field.tabIndex = -1;
@@ -35,10 +35,10 @@ function ShareDialog({ shareToken, triggerRef, onClose }) {
     const dialog = useRef(null);
     const title = useRef(null);
     const manualField = useRef(null);
-    const lastChoice = useRef(null);
+    const [page, setPage] = useState(null);
     const activeCopy = useRef(null);
     const [busy, setBusy] = useState(false);
-    const [result, setResult] = useState(null);
+    const [screen, setScreen] = useState('choices');
 
     useLayoutEffect(() => {
         const el = dialog.current;
@@ -58,19 +58,18 @@ function ShareDialog({ shareToken, triggerRef, onClose }) {
             field.focus();
             field.select();
             field.setSelectionRange(0, field.value.length);
-        } else if (!result && lastChoice.current) {
-            dialog.current.querySelector('button[value="' + lastChoice.current + '"]').focus();
+        } else if (screen === 'choices' && page) {
+            dialog.current.querySelector('button[value="' + page + '"]').focus();
         } else {
             title.current.focus({ preventScroll: true });
         }
-    }, [result]);
+    }, [page, screen]);
 
-    async function copy(page) {
+    async function copy() {
         const el = dialog.current;
         if (!el?.open || activeCopy.current) return;
         const attempt = Symbol();
         activeCopy.current = attempt;
-        lastChoice.current = page;
         setBusy(true);
         const url = absoluteOrderLink(page, shareToken);
         let copied = false;
@@ -87,7 +86,7 @@ function ShareDialog({ shareToken, triggerRef, onClose }) {
         if (activeCopy.current !== attempt || !el.open) return;
         activeCopy.current = null;
         setBusy(false);
-        setResult({ page, url, copied });
+        setScreen(copied ? 'copied' : 'manual');
     }
 
     function onManualCopy(event) {
@@ -97,45 +96,53 @@ function ShareDialog({ shareToken, triggerRef, onClose }) {
         // Leave the selected field in place through the browser's default copy action.
         window.setTimeout(() => {
             if (!nativeEvent.defaultPrevented && field.isConnected && dialog.current?.open) {
-                setResult({ ...result, copied: true });
+                setScreen('copied');
             }
         }, 0);
     }
 
-    const heading = result
-        ? (result.copied ? recipientLinks[result.page].copiedTitle : '링크를 직접 복사해 주세요')
-        : '받는 분께 어떻게 보여드릴까요?';
+    const mode = recipientLinks[page];
+    const headings = {
+        choices: '받는 분께 어떻게 보여드릴까요?',
+        preview: mode?.choice,
+        copied: mode?.copiedTitle,
+        manual: '링크를 직접 복사해 주세요',
+    };
     return <dialog ref={dialog} className="order-dialog share-dialog" aria-labelledby="share-dialog-title"
         onCancel={e => { e.preventDefault(); onClose(); }}>
         <header className="panel-heading">
             <h2 ref={title} tabIndex={-1} id="share-dialog-title"
-                className={result?.copied ? 'share-copy-success' : undefined}>{heading}</h2>
+                className={screen === 'copied' ? 'share-copy-success' : undefined}>{headings[screen]}</h2>
             <button type="button" className="text-button" onClick={onClose}>닫기</button>
         </header>
-        {!result ? <div className="share-choices" aria-busy={busy}>
+        {screen === 'choices' && <div className="share-choices">
             {Object.entries(recipientLinks).map(([page, mode]) => (
-                <button key={page} value={page} type="button" className="share-choice" aria-disabled={busy || undefined}
+                <button key={page} value={page} type="button" className="share-choice"
                     aria-labelledby={page + '-choice'} aria-describedby={page + '-explanation'}
-                    onClick={() => copy(page)}>
+                    onClick={() => { setPage(page); setScreen('preview'); }}>
                     <img src={mode.image} alt="" />
                     <span><strong id={page + '-choice'}>{mode.choice}</strong>
                         <span id={page + '-explanation'}>{mode.explanation}</span></span>
                 </button>
             ))}
-        </div> : <>
-            {result.copied ? <p className="share-instruction">카카오톡이나 문자에 붙여넣어 보내주세요.</p>
-                : <div className="link-field"><label>받는 분 전용 링크
-                    <input ref={manualField} type="text" value={result.url} readOnly spellCheck={false}
-                        autoCapitalize="none" aria-describedby="manual-copy-help" onCopy={onManualCopy} /></label>
-                    <p className="field-help" id="manual-copy-help">링크를 길게 누르거나 복사 명령을 사용해 주세요.</p>
-                </div>}
-            <RecipientPreview page={result.page} />
-            <button type="button" className="secondary" onClick={() => setResult(null)}>다른 방식 고르기</button>
+        </div>}
+        {screen === 'preview' && <>
+            <RecipientPreview page={page} />
+            <button type="button" className="postcard-cta action" disabled={busy} onClick={copy}>이 링크 복사하기</button>
         </>}
+        {screen === 'manual' && <div className="link-field"><label>받는 분 전용 링크
+            <input ref={manualField} type="text" value={absoluteOrderLink(page, shareToken)} readOnly spellCheck={false}
+                autoCapitalize="none" aria-describedby="manual-copy-help" onCopy={onManualCopy} /></label>
+            <p className="field-help" id="manual-copy-help">링크를 길게 누르거나 복사 명령을 사용해 주세요.</p>
+        </div>}
+        {(screen === 'preview' || screen === 'manual') &&
+            <button type="button" className="secondary share-choose-again" disabled={busy}
+                onClick={() => setScreen('choices')}>다른 방식 고르기</button>}
+        {screen === 'copied' && <p className="share-instruction">카카오톡이나 문자에 붙여넣어 보내주세요.</p>}
     </dialog>;
 }
 
-export function ShareOptions({ shareToken, onLater }) {
+export function ShareOptions({ shareToken }) {
     const [open, setOpen] = useState(false);
     const shareTrigger = useRef(null);
     return <section className="paid-share" aria-labelledby="paid-share-title">
@@ -148,10 +155,7 @@ export function ShareOptions({ shareToken, onLater }) {
         </button>
         {open && <ShareDialog shareToken={shareToken} triggerRef={shareTrigger}
             onClose={() => setOpen(false)} />}
-        <button className="secondary paid-outline" type="button" aria-labelledby="paid-later-label"
-            aria-describedby="paid-later-help" onClick={onLater}>
-            <span id="paid-later-label">직접 물어보고 나중에 입력할게요</span>
-            <span className="paid-share-help" id="paid-later-help">(주소를 직접 물어보고, 돌아와서 입력해요.)</span>
-        </button>
+        <p className="paid-later-note">주소는 나중에 입력해도 괜찮아요.<br />
+            문자 또는 홈의 <strong>내 엽서 확인하기</strong>에서 이어서 입력할 수 있어요.</p>
     </section>;
 }

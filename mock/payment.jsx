@@ -135,16 +135,14 @@ function OrderProgress({ addressRegistered }) {
 
 function PaidOrder({ token, order, error, refresh, backLink }) {
     const address = useAddressStatus(token, order.addressRegistered);
-    const [later, setLater] = useState(false);
-    const view = address.registered ? 'registered' : later ? 'later' : 'entry';
     const focusTarget = useRef(null);
-    const previousView = useRef(view);
+    const wasRegistered = useRef(address.registered);
     const addressDraft = useRef(null);
 
     useEffect(() => {
-        if (previousView.current !== view) focusTarget.current?.focus();
-        previousView.current = view;
-    }, [view]);
+        if (address.registered && !wasRegistered.current) focusTarget.current?.focus();
+        wasRegistered.current = address.registered;
+    }, [address.registered]);
 
     useEffect(() => {
         if (address.registered === true) {
@@ -152,12 +150,6 @@ function PaidOrder({ token, order, error, refresh, backLink }) {
             forgetPendingOrder(token);
         }
     }, [address.registered, token]);
-
-    useEffect(() => {
-        function restore(event) { if (event.persisted) setLater(false); }
-        window.addEventListener('pageshow', restore);
-        return () => window.removeEventListener('pageshow', restore);
-    }, []);
 
     const issue = error || address.error;
     const retry = error ? refresh : address.refresh;
@@ -182,18 +174,15 @@ function PaidOrder({ token, order, error, refresh, backLink }) {
             <p className="paid-description">{address.registered ? '손글씨로 옮겨 적어 보내드릴게요.' : '주소가 등록되면 바로 보내드릴게요.'}</p>
         </div>
         {!address.registered && issue && <OrderIssue error={issue} retry={retry} />}
-        {view === 'entry' ? address.registered === false && <>
+        {address.registered === false && <>
             <section className="paid-address" aria-labelledby="paid-address-title">
                 <h2 id="paid-address-title">주소를 아시나요? 바로 입력해주세요!</h2>
                 <SenderAddress token={token} onRegistered={address.markRegistered}
                     draft={addressDraft} triggerRef={focusTarget} />
             </section>
-            <ShareOptions shareToken={order.shareToken} onLater={() => setLater(true)} />
-        </> : <div className="paid-result">
-            {view === 'later' && <>
-                <h2 ref={focusTarget} tabIndex={-1}>지금은 여기까지예요.</h2>
-                <p className="intro">주소를 알게 되면 개발 메시지함의 결제 완료 메시지에서 ‘내 주문 열기’를 눌러 주세요. 홈 메뉴의 ‘내 엽서 확인하기’에서도 돌아올 수 있어요.</p>
-            </>}
+            <ShareOptions shareToken={order.shareToken} />
+        </>}
+        {address.registered && <div className="paid-result">
             <a className="postcard-cta action paid-home" href="/">홈으로 가기</a>
         </div>}
     </article>;
