@@ -183,7 +183,7 @@ function AddressForm({ token, onRegistered, draft, onClose, triggerRef }) {
             title="우편번호 숫자 5자리" onChange={e => setPostcode(e.target.value)} />;
     const form = <form ref={formRef} className="address-form" onSubmit={register} autoComplete="off">
         <div className={sender ? 'address-dialog-body' : undefined}>
-            <fieldset disabled={busy} aria-labelledby={sender ? 'address-dialog-title' : undefined}>
+            <fieldset disabled={busy || !token} aria-labelledby={sender ? 'address-dialog-title' : undefined}>
                 {!sender && <legend>받을 주소</legend>}
                 {!sender && <button className="search-address"
                     type="button" aria-expanded={mode === 'search'} onClick={toggleSearch}>
@@ -271,16 +271,33 @@ export function AddressFinish({ title, description, children }) {
     </section>;
 }
 
-export function SharedAddress({ token, page = 'address' }) {
-    const { registered, error, refresh, markRegistered } = useAddressStatus(token);
-    if (registered) return <AddressFinish title="주소를 잘 받았어요" description="이제 이 창을 닫아도 돼요." />;
+function RecipientScreen({ page, showForm, token, onRegistered }) {
     const { title, description, image } = recipientLinks[page];
-    return <><header className="recipient-intro">
+    return <div className="recipient-screen">
+        <header className="recipient-intro">
             <img src={image} alt="" />
             <h1>{title}</h1>
             <p className="intro">{description}</p>
         </header>
-        {registered === false && <AddressForm token={token} onRegistered={markRegistered} />}
+        {showForm && <AddressForm token={token} onRegistered={onRegistered} />}
+    </div>;
+}
+
+export function RecipientPreview({ page }) {
+    const { title, description } = recipientLinks[page];
+    return <figure className="recipient-preview">
+        <figcaption>받는 분이 링크를 열면</figcaption>
+        <div className="recipient-preview-frame" role="img" aria-label={title + ' ' + description}>
+            <div inert="" aria-hidden="true"><RecipientScreen page={page} showForm /></div>
+        </div>
+    </figure>;
+}
+
+export function SharedAddress({ token, page = 'address' }) {
+    const { registered, error, refresh, markRegistered } = useAddressStatus(token);
+    if (registered) return <AddressFinish title="주소를 잘 받았어요" description="이제 이 창을 닫아도 돼요." />;
+    return <>
+        <RecipientScreen page={page} showForm={registered === false} token={token} onRegistered={markRegistered} />
         {registered === null && !error && <p role="status">등록 상태를 확인하고 있어요…</p>}
         {error && <><p role="alert" className="error">{error}</p>
             {token && <button className="text-button" onClick={refresh}>등록 상태 다시 확인</button>}</>}

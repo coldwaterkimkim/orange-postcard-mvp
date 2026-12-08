@@ -49,7 +49,6 @@ body { margin: 0; background: var(--paper); color: var(--ink); font-family: Pret
 .field-help { color: var(--muted); font-size: 14px; margin: 8px 0; }
 .address-finish h1:focus { outline: none; }
 .link-field { padding: 14px; background: #f0ece6; }
-.link-field .secondary { margin-top: 6px; }
 
 .order-page:has(> .paid-order) { padding: max(16px, env(safe-area-inset-top)) clamp(18px, 6.67vw, 25px) max(28px, env(safe-area-inset-bottom)); }
 .paid-order { color: var(--ink); letter-spacing: -.025em; }
@@ -94,11 +93,10 @@ body { margin: 0; background: var(--paper); color: var(--ink); font-family: Pret
 .paid-order .action, .paid-order .paid-outline { display: flex; align-items: center; justify-content: center; width: 100%; padding: 12px; border-radius: 0; letter-spacing: -.025em; text-align: center; }
 .paid-order .action { min-height: 54px; font-size: 17px; font-weight: 700; }
 .paid-order .paid-outline { min-height: 50px; border-color: #b6b0a9; font-size: 16px; font-weight: 650; }
-.paid-text-action { display: flex; width: fit-content; min-height: 44px; margin-top: 5px; font-size: 14px; text-underline-offset: 4px; }
 .paid-share .paid-outline { flex-direction: column; gap: 4px; margin-top: 12px; background-color: white; }
 .paid-share-help { font-size: 12px; font-weight: 400; line-height: 1.45; color: var(--muted); }
-.paid-share .paid-text-action { margin-top: 15px; }
-.share-dialog .panel-heading h2 { margin: 0; font-size: 21px; color: var(--ink); }
+.share-dialog .panel-heading h2 { min-width: 0; margin: 0; font-size: 21px; color: var(--ink); }
+.share-copy-success::before { content: ""; display: inline-block; width: 12px; height: 7px; margin-inline-end: 8px; border: solid #2d714b; border-width: 0 0 2px 2px; transform: translateY(-.22em) rotate(-45deg); }
 .share-dialog .panel-heading button { flex: none; }
 .share-choices { display: grid; gap: 10px; margin-top: 12px; }
 .share-choice {
@@ -109,10 +107,18 @@ body { margin: 0; background: var(--paper); color: var(--ink); font-family: Pret
 .share-choice strong { display: block; font-size: 15px; color: var(--ink); }
 .share-choice strong + span { display: block; margin-top: 3px; color: var(--muted); font-size: 13px; }
 .share-dialog .link-field { margin-top: 12px; }
+.share-dialog .link-field input { box-sizing: border-box; }
+.share-instruction { margin: 8px 0 0; color: var(--muted); }
+.clipboard-selection { position: absolute; inset: 0 auto auto 0; width: 1px; height: 1px; padding: 0; border: 0; opacity: 0; pointer-events: none; font-size: 16px; }
 .recipient-intro img { width: 96px; margin-bottom: 18px; }
+.recipient-preview { margin: 20px 0 16px; }
+.recipient-preview figcaption { margin-bottom: 8px; font-size: 14px; font-weight: 650; }
+.recipient-preview-frame { padding: 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--paper); }
+.recipient-preview .recipient-screen { zoom: .75; pointer-events: none; }
+.recipient-preview button:disabled { opacity: 1; }
 .paid-result { border-top: 1px solid var(--line); padding-top: 18px; }
-.paid-result .paid-text-action { margin: 4px auto; }
-.paid-result > .field-help { text-align: center; }
+.paid-result h2 { margin: 0; }
+.paid-result .intro { margin: 8px 0 16px; }
 .paid-result .paid-home:not(:first-child) { margin-top: 8px; }
 @media (hover: hover) { .paid-home:hover { background-color: #ff4500; } }
 .paid-home:active { background-color: #ff4500; transition-duration: 0s; }
