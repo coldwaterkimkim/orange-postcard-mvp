@@ -1,35 +1,30 @@
-#pending-orders {
-    padding-inline: max(20px, env(safe-area-inset-left)) max(20px, env(safe-area-inset-right));
-    padding-top: env(safe-area-inset-top);
-    color: #5b341b;
-    background: #fbf7ef;
-    border-bottom: 1px solid #e7dcce;
-    font: 600 14px/1.4 "Pretendard", sans-serif;
-    text-align: right;
+main:has(> #home-menu) { position: relative; }
+#home-menu {
+    position: absolute;
+    z-index: 5;
+    inset-block-start: max(16px, env(safe-area-inset-top));
+    inset-inline-start: max(16px, env(safe-area-inset-left));
+    color: #1a1a1a;
+    font: 600 15px/1.4 Pretendard, sans-serif;
 }
-
-#pending-orders > a,
-#pending-orders summary,
-#pending-orders li a {
-    display: inline-flex;
-    align-items: center;
-    min-height: 44px;
-    gap: 8px;
-    cursor: pointer;
+#home-menu > button {
+    display: grid; place-items: center; width: 44px; height: 44px;
+    border: 1px solid #e6dfd8; border-radius: 50%; background: #f9f8f6;
 }
-
-#pending-orders > a::after,
-#pending-orders summary::after {
-    content: "";
-    width: 7px;
-    height: 7px;
-    border: solid currentColor;
-    border-width: 0 1.5px 1.5px 0;
-    transform: rotate(-45deg);
+#home-menu > button span, #home-menu > button span::before, #home-menu > button span::after {
+    display: block; width: 18px; height: 2px; background: currentColor;
 }
-#pending-orders summary::after { transform: rotate(45deg); }
-#pending-orders details[open] summary::after { transform: rotate(225deg); }
-#pending-orders summary::-webkit-details-marker { display: none; }
-#pending-orders ul { padding-bottom: 6px; }
-#pending-orders li a { font-weight: 500; text-decoration: underline; text-underline-offset: 3px; }
-#pending-orders :is(a, summary):focus-visible { outline: 2px solid #7d4319; outline-offset: -2px; }
+#home-menu > button span { position: relative; }
+#home-menu > button span::before, #home-menu > button span::after { content: ""; position: absolute; }
+#home-menu > button span::before { top: -5px; }
+#home-menu > button span::after { top: 5px; }
+#home-menu > button[aria-expanded="true"] span { background: transparent; }
+#home-menu > button[aria-expanded="true"] span::before { top: 0; transform: rotate(45deg); }
+#home-menu > button[aria-expanded="true"] span::after { top: 0; transform: rotate(-45deg); }
+#home-menu-links {
+    position: absolute; top: calc(100% + 8px); left: 0; width: max-content;
+    border: 1px solid #dedad5; border-radius: 8px; background: #f9f8f6;
+    box-shadow: 0 5px 16px rgb(26 26 26 / .12);
+}
+#home-menu-links a { display: flex; align-items: center; min-height: 48px; padding: 8px 16px; }
+#home-menu :focus-visible { outline: 2px solid #a83b14; outline-offset: 3px; }

@@ -2,8 +2,9 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { api, orderPath, won } from './client.js';
 import { SenderAddress, useAddressStatus } from './address.jsx';
 import { SaveOrderLink, ShareOptions } from './share.jsx';
-import { rememberPendingOrder, forgetPendingOrder } from './pending-orders.js';
+import { forgetPendingOrder } from './pending-orders.js';
 import { finishPaidDraft, rememberRetry } from './draft.js';
+import { orderNumberLabel } from './order-label.js';
 
 const statuses = {
     pending: '결제 대기', processing: '결제 확인 중', paid: '결제 완료',
@@ -112,14 +113,6 @@ export function Pay({ token }) {
     </>;
 }
 
-function orderNumberLabel({ orderId, postcardNumber }) {
-    if (postcardNumber) {
-        const [, month, day] = postcardNumber.day.split('-');
-        return `${Number(month)}월 ${Number(day)}일 ${postcardNumber.sequence}번째 엽서`;
-    }
-    return `주문번호 끝 ${orderId.slice(-8)}`;
-}
-
 function OrderProgress({ addressRegistered }) {
     const steps = [
         ['작성', '완료'],
@@ -140,7 +133,7 @@ function OrderProgress({ addressRegistered }) {
     </ol>;
 }
 
-function PaidOrder({ token, order, error, refresh }) {
+function PaidOrder({ token, order, error, refresh, backLink }) {
     const address = useAddressStatus(token, order.addressRegistered);
     const [choice, setChoice] = useState('entry');
     const [saving, setSaving] = useState(false);
@@ -191,7 +184,7 @@ function PaidOrder({ token, order, error, refresh }) {
         if (address.registered === true) {
             addressDraft.current = null;
             forgetPendingOrder(token);
-        } else if (address.registered === false) rememberPendingOrder(token);
+        }
     }, [address.registered, token]);
 
     useEffect(() => {
@@ -214,13 +207,13 @@ function PaidOrder({ token, order, error, refresh }) {
         registered: '손글씨로 옮겨 적어 보내드릴게요.',
         shared: '받는 분이 주소를 입력하면 엽서를 준비할게요.',
         copied: <><span>링크를 복사했어요.</span><br /><span>받는 분께 붙여넣어 보내주세요.</span></>,
-        later: '내 주문 링크를 개발용 메시지함에 보관했어요.',
+        later: '모의 문자에 내 주문 링크를 담아 개발용 메시지함에 보관했어요. 주소를 알게 되면 그 링크를 열어 주세요.',
     };
 
     return <article className="paid-order">
         <header>
             <div className="paid-topline">
-                <a className="paid-back" href="/"><span>홈으로</span></a>
+                {backLink}
                 <details className="paid-number">
                     <summary title="전체 주문번호">{orderNumberLabel(order)}</summary>
                     <small>주문번호 {order.orderId}</small>
@@ -256,7 +249,11 @@ function PaidOrder({ token, order, error, refresh }) {
 
 export function Complete({ token }) {
     const { order, error, refresh } = useOrder(token);
-    if (!order) return <><h1>내 주문</h1><OrderIssue error={error} retry={refresh} /></>;
-    if (order.status !== 'paid') return <><h1>{statuses[order.status]}</h1><a className="secondary" href={orderPath('pay', token)}>결제창 열기</a></>;
-    return <PaidOrder token={token} order={order} error={error} refresh={refresh} />;
+    const fromList = new URLSearchParams(location.search).get('from') === 'my-postcards';
+    const backLink = <a className="paid-back" href={fromList ? '/my-postcards/' : '/'}>
+        <span>{fromList ? '목록으로 돌아가기' : '홈으로'}</span>
+    </a>;
+    if (!order) return <>{fromList && backLink}<h1>내 주문</h1><OrderIssue error={error} retry={refresh} /></>;
+    if (order.status !== 'paid') return <>{fromList && backLink}<h1>{statuses[order.status]}</h1><a className="secondary" href={orderPath('pay', token)}>결제창 열기</a></>;
+    return <PaidOrder token={token} order={order} error={error} refresh={refresh} backLink={backLink} />;
 }

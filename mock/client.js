@@ -1,4 +1,4 @@
-export async function api(path, { token, body, signal } = {}) {
+export async function api(path, { token, body, signal, readResponse = true } = {}) {
     let response;
     try {
         response = await fetch('/api/' + path, {
@@ -28,7 +28,7 @@ export async function api(path, { token, body, signal } = {}) {
         error.status = response.status;
         throw error;
     }
-    return response.json();
+    if (readResponse) return response.json();
 }
 
 export function tokenFromLink() {

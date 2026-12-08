@@ -1,0 +1,25 @@
+.order-page:has(> .lookup-page) { padding-top: max(16px, env(safe-area-inset-top)); }
+.lookup-nav, .lookup-summary, .lookup-tools { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.lookup-nav { padding-bottom: 14px; margin-bottom: 28px; border-bottom: 1px solid var(--line); }
+.lookup-nav :is(a, button) { display: inline-flex; min-height: 44px; align-items: center; font-size: 14px; }
+.lookup-nav a { color: var(--ink); font-weight: 650; }
+.lookup-nav button { color: var(--muted); text-decoration: underline; text-underline-offset: 3px; }
+.lookup-page h1:focus { outline: none; }
+.lookup-intro { margin: 12px 0 24px; color: var(--muted); }
+.lookup-form fieldset { display: grid; min-inline-size: 0; grid-template-columns: minmax(0, 1fr); gap: 20px; margin: 0; padding: 0; border: 0; }
+.lookup-form label { display: block; margin: 0; color: var(--ink); font-size: 14px; font-weight: 650; letter-spacing: normal; }
+.lookup-form input { box-sizing: border-box; width: 100%; min-width: 0; min-height: 44px; margin-top: 4px; padding: 8px 2px; border: 0; border-bottom: 1px solid #aaa39b; border-radius: 0; background: transparent; color: var(--ink); font-size: 18px; font-weight: 500; }
+.lookup-form input:focus-visible { outline: 2px solid var(--orange); outline-offset: 2px; }
+.lookup-form .error, .lookup-summary p, .lookup-orders { margin: 0; }
+.lookup-tools { flex-wrap: wrap; gap: 0 12px; }
+.lookup-help { margin-top: 12px; color: var(--muted); font-size: 14px; }
+.lookup-summary { margin-top: 18px; color: var(--muted); font-size: 14px; }
+.lookup-orders { padding: 0; list-style: none; }
+.lookup-orders li, .lookup-empty { border-top: 1px solid var(--line); }
+.lookup-orders a { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; gap: 4px 12px; padding: 18px 4px; color: var(--ink); }
+.lookup-orders strong { min-width: 0; font-size: 18px; font-weight: 700; overflow-wrap: anywhere; }
+.lookup-status { display: inline-flex; align-items: center; gap: 8px; padding-right: 2px; font-size: 13px; white-space: nowrap; color: var(--muted); }
+.lookup-status.needs-address { color: var(--orange); }
+.lookup-arrow { flex: none; width: 7px; height: 7px; border: solid currentColor; border-width: 1.5px 1.5px 0 0; transform: rotate(45deg); }
+.lookup-date { grid-column: 1 / -1; color: var(--muted); font-size: 13px; }
+.lookup-empty { padding: 20px 0; }

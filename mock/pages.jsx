@@ -3,9 +3,10 @@ import { createRoot } from 'react-dom/client';
 import { Pay, Complete } from './payment.jsx';
 import { Inbox } from './inbox.jsx';
 import { SharedAddress } from './address.jsx';
+import { MyPostcards } from './my-postcards.jsx';
 import { tokenFromLink } from './client.js';
 
-const routes = { pay: Pay, complete: Complete, address: SharedAddress, 'gift-address': SharedAddress, inbox: Inbox };
+const routes = { pay: Pay, complete: Complete, address: SharedAddress, 'gift-address': SharedAddress, inbox: Inbox, 'my-postcards': MyPostcards };
 function render() {
     const page = location.pathname.split('/')[1];
     const Page = routes[page];
