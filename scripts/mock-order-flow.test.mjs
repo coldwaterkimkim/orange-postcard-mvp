@@ -476,29 +476,51 @@ test('발신인은 주소 폼에서 검색을 시작하고 검색을 취소해�
     const orderUrl = page.url();
     await open.click();
     const dialog = page.getByRole('dialog', { name: '엽서 받을 주소' });
-    const postcode = dialog.getByLabel('우편번호', { exact: true });
-    const base = dialog.getByLabel('기본주소', { exact: true });
+    const postcode = dialog.getByRole('textbox', { name: '우편번호', exact: true });
+    const base = dialog.getByRole('textbox', { name: '기본주소', exact: true });
+    const postcodeSearch = dialog.getByRole('button', { name: /우편번호/ });
+    const baseSearch = dialog.getByRole('button', { name: /기본주소/ });
     const detail = dialog.getByLabel(/상세주소/);
     const search = dialog.getByRole('button', { name: /^주소 (?:다시 )?검색$/ });
     const register = dialog.getByRole('button', { name: '주소 등록하기' });
+    const back = dialog.getByRole('button', { name: /뒤로/ });
+    const result = dialog.frameLocator('iframe[title="카카오 우편번호 검색"]')
+      .frameLocator('iframe').getByRole('button', { name: '테스트 주소 선택' });
     await expect(dialog.getByRole('heading', { name: '엽서 받을 주소' })).toBeFocused();
-    for (const input of [postcode, base, detail]) await expect(input).toBeVisible();
-    await expect(postcode).not.toBeEditable();
-    await expect(base).not.toBeEditable();
+    await expect(postcodeSearch).toHaveText('우편번호 찾기');
+    await expect(baseSearch).toHaveText('도로명·건물명·지번으로 검색');
+    await expect(detail).toBeVisible();
     await expect(register).toBeDisabled();
+    await dialog.getByRole('button', { name: '닫기', exact: true }).focus();
+    for (const control of [postcodeSearch, search, baseSearch]) {
+      await page.keyboard.press('Tab');
+      await expect(control).toBeFocused();
+    }
+    assert.deepEqual(searchRequests, []);
+    for (const [field, key] of [[postcodeSearch, 'Enter'], [baseSearch, 'Space']]) {
+      const before = searchRequests.length;
+      await field.press(key);
+      await expect(result).toBeVisible();
+      assert.equal(searchRequests.length - before, 2, '검색 프레임과 SDK 각각 한 건');
+      await back.click();
+      await expect(field).toBeFocused();
+    }
+    const requestsBeforeManual = searchRequests.length;
     await dialog.getByRole('button', { name: '주소 직접 입력' }).click();
     await expect(postcode).toBeFocused();
+    await expect(postcode).toHaveAttribute('placeholder', '숫자 5자리');
+    await expect(base).toHaveAttribute('placeholder', '예) 서울 중구 세종대로 110');
+    await postcode.click();
     await postcode.fill('04500');
+    await base.click();
     await base.fill('미제출 테스트 주소');
     await detail.fill('101호');
     await expect(register).toBeEnabled();
-    assert.deepEqual(searchRequests, []);
+    assert.equal(searchRequests.length, requestsBeforeManual);
 
-    const result = dialog.frameLocator('iframe[title="카카오 우편번호 검색"]')
-      .frameLocator('iframe').getByRole('button', { name: '테스트 주소 선택' });
     await search.click();
     await expect(result).toBeVisible();
-    await dialog.getByRole('button', { name: /뒤로/ }).click();
+    await back.click();
     await expect(search).toBeFocused();
     await expect(base).toBeEditable();
     await expect(base).toHaveValue('미제출 테스트 주소');
@@ -517,9 +539,8 @@ test('발신인은 주소 폼에서 검색을 시작하고 검색을 취소해�
 
     await search.click();
     await result.click();
-    await expect(postcode).toHaveValue('04524');
-    await expect(base).toHaveValue('서울 중구 세종대로 110');
-    await expect(base).not.toBeEditable();
+    await expect(postcodeSearch).toHaveText('04524');
+    await expect(baseSearch).toHaveText('서울 중구 세종대로 110');
     await expect(detail).toBeFocused();
     await detail.fill('202호');
     await dialog.getByRole('button', { name: '닫기' }).click();
@@ -530,7 +551,7 @@ test('발신인은 주소 폼에서 검색을 시작하고 검색을 취소해�
     await expect(detail).toHaveValue('202호');
     await expect(register).toBeEnabled();
     await page.route(sdk, route => route.abort());
-    await search.click();
+    await baseSearch.click();
     await expect(page.getByText('주소 검색을 불러오지 못했어요. 주소를 직접 입력해 주세요.')).toBeVisible();
     await expect(base).toBeEditable();
     await expect(base).toHaveValue('서울 중구 세종대로 110');

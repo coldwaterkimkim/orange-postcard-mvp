@@ -44,7 +44,7 @@ body { margin: 0; background: var(--paper); color: var(--ink); font-family: Pret
 .address-fields, .link-field { display: grid; gap: 6px; }
 .address-fields label, .link-field label { display: block; margin-top: 12px; font-size: 14px; font-weight: 650; }
 .address-fields label span { color: var(--muted); }
-.address-fields input, .link-field input { min-width: 0; width: 100%; border: 0; border-bottom: 1px solid #aaa39b; border-radius: 0; background: transparent; color: var(--ink); padding: 9px 2px; font-size: 16px; }
+.address-fields input, .address-search-field, .link-field input { min-width: 0; width: 100%; border: 0; border-bottom: 1px solid #aaa39b; border-radius: 0; background: transparent; color: var(--ink); padding: 9px 2px; font-size: 16px; }
 .address-fields input:read-only { color: var(--muted); }
 .field-help { color: var(--muted); font-size: 14px; margin: 8px 0; }
 .address-finish h1:focus { outline: none; }
@@ -138,6 +138,8 @@ html:has(.address-dialog[open]), body:has(.address-dialog[open]) { overflow: hid
 .address-dialog .address-form { min-height: 0; margin: 0; }
 .address-dialog-body { min-height: 0; padding: 0 var(--address-gutter) 12px; overflow-y: auto; overscroll-behavior: contain; }
 .address-dialog-body .address-fields { grid-template-columns: minmax(0, 1fr); }
+.address-search-field { box-sizing: border-box; min-height: 44px; text-align: start; overflow-wrap: anywhere; cursor: pointer; }
+.address-search-field > span, .address-dialog-body input:is([name="postcode"], [name="baseAddress"])::placeholder { color: var(--muted); opacity: 1; }
 .postcode-search-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; }
 .postcode-search-button {
     display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; padding: 0 12px;
