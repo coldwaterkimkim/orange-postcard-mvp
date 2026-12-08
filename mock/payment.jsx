@@ -136,44 +136,10 @@ function OrderProgress({ addressRegistered }) {
 function PaidOrder({ token, order, error, refresh, backLink }) {
     const address = useAddressStatus(token, order.addressRegistered);
     const [choice, setChoice] = useState('entry');
-    const [saving, setSaving] = useState(false);
-    const [saveError, setSaveError] = useState('');
-    const saveRequest = useRef(null);
     const view = address.registered ? 'registered' : choice;
     const focusTarget = useRef(null);
     const previousView = useRef(view);
     const addressDraft = useRef(null);
-
-    useEffect(() => () => {
-        saveRequest.current?.abort();
-        saveRequest.current = null;
-    }, [token]);
-
-    async function saveForLater() {
-        if (saveRequest.current || address.registered !== false) return;
-        const request = new AbortController();
-        saveRequest.current = request;
-        setSaving(true);
-        setSaveError('');
-        const timeout = setTimeout(() => request.abort(), 15000);
-        try {
-            const result = await api('order/save-link', { token, body: {}, signal: request.signal });
-            if (saveRequest.current !== request) return;
-            if (result.registered === true) address.markRegistered();
-            else if (typeof result.created === 'boolean') setChoice('later');
-            else throw new Error('보관 결과를 확인하지 못했어요.');
-        } catch (e) {
-            if (saveRequest.current === request) {
-                setSaveError(request.signal.aborted ? '내 주문 링크 보관 결과를 확인하지 못했어요.' : e.message);
-            }
-        } finally {
-            clearTimeout(timeout);
-            if (saveRequest.current === request) {
-                saveRequest.current = null;
-                setSaving(false);
-            }
-        }
-    }
 
     useEffect(() => {
         if (previousView.current !== view) focusTarget.current?.focus();
@@ -195,19 +161,18 @@ function PaidOrder({ token, order, error, refresh, backLink }) {
 
     const issue = error || address.error;
     const retry = error ? refresh : address.refresh;
+    const introView = view === 'later' ? 'entry' : view;
     const titles = {
         entry: <>엽서를 받을 주소만 <br />입력해주세요</>,
         registered: '엽서를 보낼 준비가 됐어요',
         shared: '받을 주소를 기다리고 있어요',
         copied: '받을 주소를 기다리고 있어요',
-        later: '주소는 나중에 입력해도 돼요',
     };
     const descriptions = {
         entry: '주소가 등록되면 바로 보내드릴게요.',
         registered: '손글씨로 옮겨 적어 보내드릴게요.',
         shared: '받는 분이 주소를 입력하면 엽서를 준비할게요.',
         copied: <><span>링크를 복사했어요.</span><br /><span>받는 분께 붙여넣어 보내주세요.</span></>,
-        later: '모의 문자에 내 주문 링크를 담아 개발용 메시지함에 보관했어요. 주소를 알게 되면 그 링크를 열어 주세요.',
     };
 
     return <article className="paid-order">
@@ -222,26 +187,28 @@ function PaidOrder({ token, order, error, refresh, backLink }) {
             <p className="paid-receipt"><span>결제 완료 · 엽서 1장</span><strong>{won(order.amount)}</strong></p>
         </header>
         <div className="paid-intro">
-            <p className="paid-step">{view === 'entry' ? '결제는 끝! 주소 입력만 남았어요.'
+            <p className="paid-step">{introView === 'entry' ? '결제는 끝! 주소 입력만 남았어요.'
                 : view === 'registered' ? '주소 등록 완료 · 제작 단계' : '남은 단계 · 받을 주소'}</p>
-            <h1 className={view === 'entry' ? 'paid-entry-title' : undefined}
-                ref={view === 'entry' ? undefined : focusTarget} tabIndex={-1}>{titles[view]}</h1>
+            <h1 className={introView === 'entry' ? 'paid-entry-title' : undefined}
+                ref={introView === 'entry' ? undefined : focusTarget} tabIndex={-1}>{titles[introView]}</h1>
             <OrderProgress addressRegistered={address.registered} />
-            <p className="paid-description">{descriptions[view]}</p>
+            <p className="paid-description">{descriptions[introView]}</p>
         </div>
         {!address.registered && issue && <OrderIssue error={issue} retry={retry} />}
         {view === 'entry' ? address.registered === false && <>
             <section className="paid-address" aria-labelledby="paid-address-title">
                 <h2 id="paid-address-title">주소를 아시나요? 바로 입력해주세요!</h2>
                 <SenderAddress token={token} onRegistered={address.markRegistered}
-                    draft={addressDraft} triggerRef={focusTarget} disabled={saving} />
+                    draft={addressDraft} triggerRef={focusTarget} />
             </section>
             <ShareOptions shareToken={order.shareToken} onFinish={setChoice}
-                onLater={saveForLater} saving={saving} saveError={saveError} />
+                onLater={() => setChoice('later')} />
         </> : <div className="paid-result">
-            {view === 'later' && <button className="secondary paid-outline" type="button"
-                onClick={() => setChoice('entry')}>지금 주소 입력하기</button>}
-            {view !== 'registered' && <SaveOrderLink token={token} />}
+            {view === 'later' && <>
+                <h2 ref={focusTarget} tabIndex={-1}>지금은 여기까지예요.</h2>
+                <p className="intro">주소를 알게 되면 개발 메시지함의 결제 완료 메시지에서 ‘내 주문 열기’를 눌러 주세요. 홈 메뉴의 ‘내 엽서 확인하기’에서도 돌아올 수 있어요.</p>
+            </>}
+            {(view === 'shared' || view === 'copied') && <SaveOrderLink token={token} />}
             <a className="postcard-cta action paid-home" href="/">홈으로 가기</a>
         </div>}
     </article>;

@@ -425,7 +425,9 @@ export default function Wizard({ checkout }) {
                             <div className="space-y-8">
                                 <NameField role="sender" value={formData.senderName} onChange={updateField} />
                                 <PhoneField name="senderPhone" value={formData.senderPhone} onChange={updateField}
-                                    description="결제 내역 및 발송 현황 안내를 위해 필요합니다." />
+                                    description={checkout
+                                        ? '이 번호로 보낸 결제 완료 메시지와 내 주문 링크는 개발 메시지함에서 확인할 수 있어요.'
+                                        : '결제 내역 및 발송 현황 안내를 위해 필요합니다.'} />
                             </div>
 
                             <StepButton
