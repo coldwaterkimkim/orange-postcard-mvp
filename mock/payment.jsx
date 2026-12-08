@@ -176,9 +176,11 @@ function PaidOrder({ token, order, error, refresh }) {
         later: '주소는 나중에 입력해도 돼요',
     };
     const descriptions = {
+        entry: '주소가 등록되면 바로 보내드릴게요.',
         registered: '손글씨로 옮겨 적어 보내드릴게요.',
         shared: '받는 분이 주소를 입력하면 엽서를 준비할게요.',
         copied: <><span>링크를 복사했어요.</span><br /><span>받는 분께 붙여넣어 보내주세요.</span></>,
+        later: '답을 받으면 내 주문에서 주소를 입력해 주세요.',
     };
 
     return <article className="paid-order">
@@ -197,9 +199,8 @@ function PaidOrder({ token, order, error, refresh }) {
                 : view === 'registered' ? '주소 등록 완료 · 제작 대기' : '남은 단계 · 받을 주소'}</p>
             <h1 className={view === 'entry' ? 'paid-entry-title' : undefined}
                 ref={view === 'entry' ? undefined : focusTarget} tabIndex={-1}>{titles[view]}</h1>
-            {descriptions[view] && <p className="paid-description">{descriptions[view]}</p>}
             <OrderProgress addressRegistered={address.registered} />
-            {view === 'entry' && <p className="paid-description paid-entry-note">주소가 등록되면 바로 보내드릴게요.</p>}
+            <p className="paid-description">{descriptions[view]}</p>
         </div>
         {!address.registered && issue && <OrderIssue error={issue} retry={retry} />}
         {view === 'entry' ? address.registered === false && <>

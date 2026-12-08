@@ -47,7 +47,7 @@ function AddressDialog({ onClose, busy, triggerRef, children }) {
     return <dialog className="order-dialog address-dialog" ref={dialog} aria-labelledby="address-dialog-title"
         onCancel={event => { event.preventDefault(); onClose(); }}>
         <header className="panel-heading">
-            <h2 id="address-dialog-title" ref={title} tabIndex={-1}>엽서 받을 주소</h2>
+            <h2 id="address-dialog-title" ref={title} tabIndex={-1}>주소 입력하기</h2>
             <button className="text-button" type="button" disabled={busy} onClick={onClose}>닫기</button>
         </header>
         {children}

@@ -69,8 +69,7 @@ body { margin: 0; background: var(--paper); color: var(--ink); font-family: Pret
 .paid-intro h1 { margin: 0; font-size: clamp(28px, 8vw, 32px); line-height: 1.16; letter-spacing: -.055em; font-weight: 800; }
 .paid-intro .paid-entry-title { font-size: clamp(1rem, 9.4cqi, 2rem); white-space: nowrap; }
 .paid-intro h1:focus { outline: none; }
-.paid-description { margin: 14px 0 0; color: var(--muted); font-size: 15px; line-height: 1.55; }
-.paid-entry-note { text-align: center; }
+.paid-description { margin: 14px 0 0; color: var(--muted); font-size: 15px; line-height: 1.55; text-align: center; }
 .paid-progress {
     --done: #2d714b; --track: #98938d; --marker: 14px;
     display: grid; grid-template-columns: var(--marker) repeat(4, minmax(0, 1fr));

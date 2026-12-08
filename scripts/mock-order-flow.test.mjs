@@ -162,6 +162,11 @@ test('주문 확인과 결제 재시도는 작성 내용과 주문 한 건을 �
 
 async function expectAddressProgress(page, registered) {
   const progress = page.getByRole('list', { name: '엽서 진행 상황' });
+  const note = page.locator('.paid-intro .paid-description');
+  await expect(note).toBeVisible();
+  await expect(note).toHaveCSS('text-align', 'center');
+  const [stepsBox, noteBox] = await Promise.all([progress.boundingBox(), note.boundingBox()]);
+  assert.ok(noteBox.y >= stepsBox.y + stepsBox.height - 1);
   const items = progress.getByRole('listitem');
   await expect(items).toHaveCount(5);
   const labels = ['작성 완료', '결제 완료', registered ? '주소 등록 완료' : '주소 등록 현재', '제작 예정', '발송 예정'];
@@ -269,7 +274,7 @@ test('공유 주소 링크는 독립적인 모바일 브라우저에서 등록�
     const editing = await sender.newPage();
     await editing.goto(ownerLink);
     await editing.getByRole('button', { name: '우편번호 · 주소 검색하기' }).click();
-    const activeDialog = editing.getByRole('dialog', { name: '엽서 받을 주소' });
+    const activeDialog = editing.getByRole('dialog', { name: '주소 입력하기' });
     await activeDialog.getByRole('button', { name: '주소 직접 입력' }).click();
     await activeDialog.getByLabel('기본주소').fill('미제출 초안');
     await fillSyntheticAddress(address);
@@ -356,7 +361,7 @@ test('발신인의 주문에서 직접 등록하고 샘플 알림은 로컬 메�
     await preview('resend', '주문 링크 다시 받기');
     await expect(owner.getByRole('button', { name: '주소 직접 입력' })).toHaveCount(0);
     await owner.getByRole('button', { name: '우편번호 · 주소 검색하기' }).click();
-    const addressDialog = owner.getByRole('dialog', { name: '엽서 받을 주소' });
+    const addressDialog = owner.getByRole('dialog', { name: '주소 입력하기' });
     await expect(addressDialog.getByRole('button', { name: '주소 등록하기' })).toBeDisabled();
     await expect(owner).toHaveURL(orderUrl);
     await fillSyntheticAddress(owner);
@@ -475,7 +480,7 @@ test('발신인은 주소 폼에서 검색을 시작하고 검색을 취소해�
     const open = page.getByRole('button', { name: '우편번호 · 주소 검색하기', exact: true });
     const orderUrl = page.url();
     await open.click();
-    const dialog = page.getByRole('dialog', { name: '엽서 받을 주소' });
+    const dialog = page.getByRole('dialog', { name: '주소 입력하기' });
     const postcode = dialog.getByRole('textbox', { name: '우편번호', exact: true });
     const base = dialog.getByRole('textbox', { name: '기본주소', exact: true });
     const postcodeSearch = dialog.getByRole('button', { name: /우편번호/ });
@@ -486,7 +491,7 @@ test('발신인은 주소 폼에서 검색을 시작하고 검색을 취소해�
     const back = dialog.getByRole('button', { name: /뒤로/ });
     const result = dialog.frameLocator('iframe[title="카카오 우편번호 검색"]')
       .frameLocator('iframe').getByRole('button', { name: '테스트 주소 선택' });
-    await expect(dialog.getByRole('heading', { name: '엽서 받을 주소' })).toBeFocused();
+    await expect(dialog.getByRole('heading', { name: '주소 입력하기' })).toBeFocused();
     await expect(postcodeSearch).toHaveText('우편번호 찾기');
     await expect(baseSearch).toHaveText('도로명·건물명·지번으로 검색');
     await expect(detail).toBeVisible();
