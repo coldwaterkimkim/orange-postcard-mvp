@@ -12,8 +12,8 @@ const address = { postcode: '00000', baseAddress: '가상시 시험로 10', deta
 const inbox = async app => (await app.call('/api/inbox')).body.messages;
 
 test('paid and address confirmations persist exactly once; failed and cancelled attempts have no mail', async t => {
-    const app = await fixture(t);
-    const order = await app.create();
+    const app = await fixture(t, { smsFrom: '01000001111' });
+    const order = await app.create({ senderPhone: '01000002222', receiverPhone: '01000003333' });
     await app.pay(order.ownerToken, 'fail');
     await app.pay(order.ownerToken, 'cancel');
     assert.deepEqual(await inbox(app), []);
@@ -23,8 +23,15 @@ test('paid and address confirmations persist exactly once; failed and cancelled 
     const before = await inbox(app);
     assert.deepEqual(before.map(message => message.type), ['address', 'paid']);
     for (const message of before) {
-        assert.deepEqual(Object.keys(message).sort(), ['createdAt', 'id', 'orderId', 'ownerToken', 'phone', 'text', 'type']);
-        assert.equal(message.phone, '01000000000');
+        const keys = ['createdAt', 'id', 'orderId', 'ownerToken', 'phone', 'text', 'type'];
+        if (message.type === 'paid') {
+            keys.push('fromPhone');
+            assert.equal(message.fromPhone, '01000001111');
+            assert.notEqual(message.ownerToken, shareToken);
+            assert.equal((await app.call('/api/order', { token: message.ownerToken })).body.orderId, order.orderId);
+        }
+        assert.deepEqual(Object.keys(message).sort(), keys.sort());
+        assert.equal(message.phone, '01000002222');
         assert.ok(!message.text.includes(address.baseAddress));
         assert.ok(message.text.length > 0);
         assert.equal(message.ownerToken, order.ownerToken);
@@ -37,7 +44,8 @@ test('paid and address confirmations persist exactly once; failed and cancelled 
 });
 
 test('delayed settlement records one event on the timer and one event per recovered order', async t => {
-    const app = await fixture(t);
+    const options = { smsFrom: '01000001111' };
+    const app = await fixture(t, options);
     const first = await app.create();
     await app.pay(first.ownerToken, 'delay');
     await app.pay(first.ownerToken, 'delay');
@@ -52,10 +60,13 @@ test('delayed settlement records one event on the timer and one event per recove
     await app.pay(second.ownerToken, 'delay');
     await app.stop();
     await wait(2100);
+    options.smsFrom = '01000002222';
     await app.boot();
+    await app.pay(first.ownerToken, 'approve');
     await app.pay(second.ownerToken, 'approve');
     const rows = await inbox(app);
     assert.deepEqual(rows.map(row => row.orderId), [second.orderId, first.orderId]);
+    assert.deepEqual(rows.map(row => row.fromPhone), ['01000002222', '01000001111']);
     assert.ok(rows.every(row => row.type === 'paid'));
 });
 

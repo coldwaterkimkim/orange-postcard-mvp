@@ -57,20 +57,21 @@ export function openInbox(db, smsFrom) {
     `);
     const list = db.prepare(`SELECT m.id,m.orderId,m.type,o.senderPhone AS phone,o.ownerToken,m.createdAt,m.fromPhone
         FROM inbox_messages m JOIN orders o ON m.orderId=o.orderId ORDER BY m.id DESC`);
-    const insert = db.prepare('INSERT INTO inbox_messages(orderId,type,fromPhone) VALUES (?,?,?) ON CONFLICT(orderId,type) DO NOTHING');
+    const stampSender = db.prepare("UPDATE inbox_messages SET fromPhone=? WHERE orderId=? AND type='paid' AND fromPhone IS NULL");
+    const insert = db.prepare('INSERT INTO inbox_messages(orderId,type) VALUES (?,?) ON CONFLICT(orderId,type) DO NOTHING');
     const orderStatus = db.prepare(`SELECT o.status, a.orderId IS NOT NULL AS registered
         FROM orders o LEFT JOIN addresses a ON a.orderId=o.orderId WHERE o.orderId=?`);
-    function record(orderId, type) {
-        return { created: insert.run(orderId, type, type === 'saved' ? smsFrom : null).changes === 1 };
-    }
     return {
-        saveLink(orderId) {
-            return record(orderId, 'saved');
+        capturePaidSender(orderId) {
+            // inbox_on_paid has just inserted this row in the same approval transaction.
+            if (smsFrom) stampSender.run(smsFrom, orderId);
         },
         list(verificationMessages) {
-            const rows = list.all().map(({ fromPhone, ...row }) => ({
-                ...row, ...(row.type === 'saved' && { fromPhone: fromPhone ?? smsFrom }), text: messages[row.type],
-            }));
+            const rows = list.all().map(({ fromPhone, ...row }) => {
+                if (row.type === 'saved') row.fromPhone = fromPhone ?? smsFrom;
+                if (row.type === 'paid' && fromPhone) row.fromPhone = fromPhone;
+                return { ...row, text: messages[row.type] };
+            });
             if (!verificationMessages.length) return { messages: rows };
             return { messages: [...verificationMessages, ...rows].sort((a, b) => b.createdAt.localeCompare(a.createdAt)) };
         },
@@ -88,7 +89,7 @@ export function openInbox(db, smsFrom) {
             if (body.type === 'shipped' && !order.registered) {
                 throw new HttpError(409, '주소 등록 후 발송 알림을 미리 볼 수 있어요.');
             }
-            return record(body.orderId, body.type);
+            return { created: insert.run(body.orderId, body.type).changes === 1 };
         },
     };
 }

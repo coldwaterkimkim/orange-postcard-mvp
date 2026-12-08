@@ -52,6 +52,7 @@ export function openStore(filename, clock = Date.now, smsFrom = null) {
     function markPaid(orderId) {
         const approvedAt = clock();
         db.prepare("UPDATE orders SET status='paid', dueAt=NULL WHERE orderId=?").run(orderId);
+        inbox.capturePaidSender(orderId);
         db.prepare('INSERT INTO order_approvals(orderId,approvedAt) VALUES (?,?)').run(orderId, approvedAt);
         numbers.issue(orderId, approvedAt);
         addresses.issue(orderId);
@@ -118,7 +119,8 @@ export function openStore(filename, clock = Date.now, smsFrom = null) {
                 const { orderId, status } = byOwner(token);
                 if (status !== 'paid') throw new HttpError(409, '결제 완료 후 주문 링크를 보관할 수 있어요.');
                 if (addresses.isRegistered(orderId)) return { registered: true };
-                return inbox.saveLink(orderId);
+                // Older clients still call this after receiving the link in the paid message.
+                return { created: false };
             });
         },
         address(token) {
