@@ -80,6 +80,7 @@ export function openStore(filename, clock = Date.now) {
                         throw new HttpError(409, '이미 다른 내용으로 사용한 주문 요청 번호예요.');
                     }
                 } else {
+                    if (!input.senderName) throw new HttpError(400, '보내는 분 이름을 입력해 주세요.');
                     const orderId = randomUUID();
                     const ownerToken = randomBytes(32).toString('hex');
                     db.prepare(`INSERT INTO orders

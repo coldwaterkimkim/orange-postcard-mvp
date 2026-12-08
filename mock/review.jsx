@@ -41,14 +41,14 @@ function ContactRow({ role, formData, review, setReview, onSave, locked }) {
             }}>
             <NameField role={role} id={'review-' + nameKey} value={review[nameKey]} onChange={update} />
             <PhoneField name={phoneKey} id={'review-' + phoneKey} value={review[phoneKey]} onChange={update} />
-            {role === 'receiver' && !review[nameKey].trim() &&
-                <p role="status" className="field-help">받는 분 이름을 입력해 주세요.</p>}
+            {!review[nameKey]?.trim() &&
+                <p role="status" className="field-help">{label} 이름을 입력해 주세요.</p>}
             <div className="review-edit-actions">
                 <button type="button" onClick={() => setReview({ mode: 'summary' })}>취소</button>
                 <button type="submit" disabled={!contactReady(role, review[nameKey], review[phoneKey])}>저장</button>
             </div>
         </form> : <>
-            <p>이름: {formData[nameKey] || '익명'}</p>
+            <p>이름: {formData[nameKey]?.trim() || '입력 필요'}</p>
             <p>연락처: {displayPhone(formData[phoneKey])}</p>
         </>}
     </section>;

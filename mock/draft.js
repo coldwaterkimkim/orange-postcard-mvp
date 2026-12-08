@@ -69,7 +69,7 @@ export function saveDraft({ formData, step, review = null }) {
 
 export function orderFields(form) {
     return { message: form.message, receiverName: form.receiverName.trim(), receiverPhone: form.receiverPhone,
-        senderName: form.senderName.trim(), senderPhone: form.senderPhone };
+        senderName: form.senderName?.trim() ?? '', senderPhone: form.senderPhone };
 }
 
 export const readAttempt = () => read(sessionStorage, attemptKey);

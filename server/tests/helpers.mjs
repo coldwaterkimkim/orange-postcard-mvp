@@ -47,5 +47,5 @@ export async function fixture(t, options = {}) {
 
 export function draft(changes = {}) {
     return { requestId: randomUUID(), message: '합성 테스트 엽서', receiverName: '테스트',
-        receiverPhone: '021230000', senderName: '', senderPhone: '01000000000', ...changes };
+        receiverPhone: '021230000', senderName: '보낸분', senderPhone: '01000000000', ...changes };
 }

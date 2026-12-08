@@ -20,8 +20,9 @@ async function fillPostcard(page, origin, message = draft.message) {
   await expect(page.getByRole('button', { name: /다음/ })).toBeDisabled();
   await page.locator('[name="receiverPhone"]').fill(draft.receiverPhone);
   await page.getByRole('button', { name: /다음/ }).click();
-  await page.locator('[name="senderName"]').fill(draft.senderName);
   await page.locator('[name="senderPhone"]').fill(draft.senderPhone);
+  await expect(page.getByRole('button', { name: /결제하기/ })).toBeDisabled();
+  await page.locator('[name="senderName"]').fill(draft.senderName);
 }
 
 async function openReview(page) {
@@ -122,8 +123,11 @@ test('주문 확인과 결제 재시도는 작성 내용과 주문 한 건을 �
     await editable.getByRole('button', { name: '보내는 분 수정' }).click();
     await editable.locator('[name="senderName"]').fill('');
     await editable.locator('[name="senderPhone"]').fill('01011112222');
+    await expect(save).toBeDisabled();
+    await expect(editable.getByRole('button', { name: /3,900원 결제하기/ })).toBeDisabled();
+    await editable.locator('[name="senderName"]').fill('수정이름');
     await save.click();
-    await expect(editable).toContainText('이름: 익명');
+    await expect(editable).toContainText('이름: 수정이름');
     await editable.getByRole('button', { name: '본문 수정' }).click();
     await expect(editable).toHaveCount(0);
     const editor = page.getByRole('textbox', { name: '엽서 본문' });
@@ -152,7 +156,7 @@ test('주문 확인과 결제 재시도는 작성 내용과 주문 한 건을 �
     assert.equal(new Set(orderTokens).size, 1);
     for (const body of orderRequests) {
       assert.deepEqual(body, { requestId: orderRequests[0].requestId, message: editedMessage,
-        receiverName: '받는분님', receiverPhone: '07012345678', senderName: '', senderPhone: '01011112222' });
+        receiverName: '받는분님', receiverPhone: '07012345678', senderName: '수정이름', senderPhone: '01011112222' });
     }
     await page.getByRole('button', { name: /지연/ }).click();
     await page.waitForURL('**/complete/**');

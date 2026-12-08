@@ -29,18 +29,18 @@ export function displayPhone(phone) {
 }
 
 export function contactReady(role, name, phone) {
-    const trimmed = name.trim();
-    return (role === 'sender' || Boolean(trimmed)) && trimmed.length <= 80 &&
-        /^[가-힣ㄱ-ㅎㅏ-ㅣa-zA-Z ]*$/.test(trimmed) && isValidPhone(role + 'Phone', phone);
+    const trimmed = typeof name === 'string' ? name.trim() : '';
+    return trimmed.length <= 80 && /^[가-힣ㄱ-ㅎㅏ-ㅣa-zA-Z ]+$/.test(trimmed) &&
+        isValidPhone(role + 'Phone', phone);
 }
 
 export function NameField({ role, id = role + 'Name', value, onChange }) {
     const sender = role === 'sender';
     return <div className="flex flex-col">
         <label htmlFor={id} className="text-xs font-bold text-gray-400 mb-2 uppercase tracking-wide">
-            {sender ? '보내는 사람' : '받는 사람 이름'}
+            {sender ? '보내는 사람 이름 (필수)' : '받는 사람 이름'}
         </label>
-        <input id={id} name={role + 'Name'} type="text" value={value} maxLength={80} required={!sender}
+        <input id={id} name={role + 'Name'} type="text" value={value ?? ''} maxLength={80} required
             onChange={event => onChange(role + 'Name', event.target.value.replace(/[^가-힣ㄱ-ㅎㅏ-ㅣa-zA-Z ]/g, ''))}
             placeholder={sender ? '김철수' : '홍길동'}
             className="bg-transparent border-b border-[#E5E5E5] pb-2 outline-none text-xl font-medium focus:border-black transition-colors" />
