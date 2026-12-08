@@ -125,7 +125,7 @@ function OrderProgress({ addressRegistered }) {
         ['작성', '완료'],
         ['결제', '완료'],
         ['주소 등록', addressRegistered ? '완료' : '현재'],
-        ['제작', '예정'],
+        ['제작', addressRegistered ? '현재' : '예정'],
         ['발송', '예정'],
     ];
     return <ol className="paid-progress" role="list" aria-label="엽서 진행 상황">
@@ -230,7 +230,7 @@ function PaidOrder({ token, order, error, refresh }) {
         </header>
         <div className="paid-intro">
             <p className="paid-step">{view === 'entry' ? '결제는 끝! 주소 입력만 남았어요.'
-                : view === 'registered' ? '주소 등록 완료 · 제작 대기' : '남은 단계 · 받을 주소'}</p>
+                : view === 'registered' ? '주소 등록 완료 · 제작 단계' : '남은 단계 · 받을 주소'}</p>
             <h1 className={view === 'entry' ? 'paid-entry-title' : undefined}
                 ref={view === 'entry' ? undefined : focusTarget} tabIndex={-1}>{titles[view]}</h1>
             <OrderProgress addressRegistered={address.registered} />

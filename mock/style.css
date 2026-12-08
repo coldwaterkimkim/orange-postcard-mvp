@@ -83,11 +83,11 @@ body { margin: 0; background: var(--paper); color: var(--ink); font-family: Pret
 .paid-progress li:first-child .progress-label { justify-self: start; }
 .paid-progress li:last-child .progress-label { justify-self: end; }
 .paid-progress li:not(:first-child)::before { content: ""; position: absolute; right: calc(var(--marker) / 2); top: calc((var(--marker) - 1px) / 2); width: 100%; height: 1px; background: var(--track); }
-.paid-progress li.is-complete::before { background: var(--done); }
+.paid-progress li:is(.is-complete, [aria-current="step"])::before { background: var(--done); }
 .paid-progress .progress-marker { z-index: 1; display: grid; place-items: center; box-sizing: border-box; width: var(--marker); height: var(--marker); border: 1px solid var(--track); border-radius: 50%; background: var(--paper); }
 .paid-progress .is-complete .progress-marker { background: var(--done); border-color: var(--done); color: white; font-size: 10px; line-height: 1; font-weight: 700; }
-.paid-progress [aria-current="step"] { color: var(--orange); font-weight: 600; }
-.paid-progress [aria-current="step"] .progress-marker { width: 10px; height: 10px; border: 0; background: #ff4500; }
+.paid-progress [aria-current="step"] { color: var(--done); font-weight: 600; }
+.paid-progress [aria-current="step"] .progress-marker { border: 2px solid var(--done); }
 .paid-address, .paid-share { border-top: 1px solid var(--line); padding: 18px 0 16px; }
 .paid-address h2, .paid-share h2 { margin: 0; color: #716b64; font-size: 13px; font-weight: 650; }
 .paid-address > .action { margin-top: 18px; }

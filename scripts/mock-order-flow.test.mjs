@@ -165,18 +165,34 @@ async function expectAddressProgress(page, registered) {
   const note = page.locator('.paid-intro .paid-description');
   await expect(note).toBeVisible();
   await expect(note).toHaveCSS('text-align', 'center');
-  const [stepsBox, noteBox] = await Promise.all([progress.boundingBox(), note.boundingBox()]);
+  const [titleBox, stepsBox, noteBox] = await Promise.all([
+    page.locator('.paid-intro h1').boundingBox(), progress.boundingBox(), note.boundingBox(),
+  ]);
+  assert.ok(stepsBox.y >= titleBox.y + titleBox.height, '제목과 단계가 겹치지 않는다');
   assert.ok(noteBox.y >= stepsBox.y + stepsBox.height - 1);
   const items = progress.getByRole('listitem');
   await expect(items).toHaveCount(5);
-  const labels = ['작성 완료', '결제 완료', registered ? '주소 등록 완료' : '주소 등록 현재', '제작 예정', '발송 예정'];
+  const labels = ['작성 완료', '결제 완료', registered ? '주소 등록 완료' : '주소 등록 현재',
+    registered ? '제작 현재' : '제작 예정', '발송 예정'];
   for (const [index, label] of labels.entries()) await expect(items.nth(index)).toHaveAccessibleName(label);
   const current = progress.locator('[aria-current="step"]');
-  if (registered) {
-    await expect(current).toHaveCount(0);
-    await expect(page.getByText('주소 등록 완료 · 제작 대기', { exact: true })).toBeVisible();
-  } else {
-    await expect(current).toContainText('주소 등록');
+  await expect(current).toHaveCount(1);
+  await expect(current).toHaveAccessibleName(registered ? '제작 현재' : '주소 등록 현재');
+  const currentIndex = registered ? 3 : 2;
+  const stages = await items.evaluateAll(elements => elements.map(element => {
+    const marker = getComputedStyle(element.querySelector('.progress-marker'));
+    return { fill: marker.backgroundColor, stroke: marker.borderTopColor, width: parseFloat(marker.borderTopWidth),
+      before: getComputedStyle(element, '::before').backgroundColor };
+  }));
+  const green = stages[0].fill;
+  const ring = stages[currentIndex];
+  assert.ok(ring.width > 0);
+  assert.equal(ring.stroke, green);
+  assert.notEqual(ring.fill, green, '현재 단계는 속이 빈 원으로 보인다');
+  for (let i = 1; i <= currentIndex; i++) assert.equal(stages[i].before, green);
+  for (let i = currentIndex + 1; i < stages.length; i++) {
+    assert.notEqual(stages[i].before, green);
+    assert.equal(stages[i].before, stages[i].stroke);
   }
 }
 
