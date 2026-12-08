@@ -130,13 +130,15 @@ body { margin: 0; background: var(--paper); color: var(--ink); font-family: Pret
 .message-body { margin: 12px 0; white-space: pre-line; }
 
 html:has(:is(.address-dialog, .share-dialog)[open]), body:has(:is(.address-dialog, .share-dialog)[open]) { overflow: hidden; }
+.address-dialog, .share-dialog {
+    width: min(375px, calc(100% - 38px));
+    max-width: none;
+}
 .address-dialog {
     --address-gutter: clamp(12px, 4vw, 20px);
     position: fixed;
     inset: var(--address-middle, 50dvh) 0 auto;
     transform: translateY(-50%);
-    width: min(408px, calc(100% - 12px));
-    max-width: none;
     max-height: calc(var(--address-height, 100dvh) - 16px);
     margin: 0 auto;
     padding: 0;
