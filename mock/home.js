@@ -1,28 +1,56 @@
-function setupMenu(nav) {
-    const toggle = nav.querySelector('button');
-    const links = nav.querySelector('#home-menu-links');
+function setupMenu(menu) {
+    const toggle = menu.querySelector('#home-menu-toggle');
+    const panel = menu.querySelector('dialog');
+    const closeButton = menu.querySelector('#home-menu-close');
+    let returnPosition;
+    let pressedBackdrop = false;
 
-    function setOpen(open) {
-        toggle.setAttribute('aria-expanded', String(open));
-        toggle.setAttribute('aria-label', open ? '메뉴 닫기' : '메뉴 열기');
-        links.hidden = !open;
+    function openMenu() {
+        if (panel.open) return;
+        returnPosition = { top: window.scrollY, left: window.scrollX };
+        panel.showModal();
+        toggle.setAttribute('aria-expanded', 'true');
+        closeButton.focus({ preventScroll: true });
     }
 
-    toggle.addEventListener('click', () => setOpen(links.hidden));
-    document.addEventListener('keydown', event => {
-        if (event.key !== 'Escape' || links.hidden) return;
-        event.preventDefault();
-        setOpen(false);
-        toggle.focus();
+    function closeMenu() {
+        if (!panel.open) return;
+        panel.close();
+        toggle.setAttribute('aria-expanded', 'false');
+        pressedBackdrop = false;
+        toggle.focus({ preventScroll: true });
+        window.scrollTo({ ...returnPosition, behavior: 'instant' });
+    }
+
+    function onBackdrop(event) {
+        if (event.target !== panel) return false;
+        const bounds = panel.getBoundingClientRect();
+        return event.clientX < bounds.left || event.clientX >= bounds.right ||
+            event.clientY < bounds.top || event.clientY >= bounds.bottom;
+    }
+
+    toggle.addEventListener('click', openMenu);
+    closeButton.addEventListener('click', closeMenu);
+    panel.addEventListener('cancel', event => { event.preventDefault(); closeMenu(); });
+    panel.addEventListener('pointerdown', event => { pressedBackdrop = onBackdrop(event); });
+    panel.addEventListener('pointercancel', () => { pressedBackdrop = false; });
+    panel.addEventListener('click', event => {
+        if (pressedBackdrop && onBackdrop(event)) closeMenu();
+        pressedBackdrop = false;
     });
-    nav.addEventListener('focusout', event => {
-        if (!nav.contains(event.relatedTarget)) setOpen(false);
+    panel.addEventListener('keydown', event => {
+        if (event.key !== 'Tab') return;
+        const links = panel.querySelectorAll('nav a[href]');
+        const last = links[links.length - 1] || closeButton;
+        const edge = event.shiftKey ? closeButton : last;
+        if (document.activeElement === edge) {
+            event.preventDefault();
+            (event.shiftKey ? last : closeButton).focus();
+        }
     });
-    document.addEventListener('pointerdown', event => {
-        if (!links.hidden && !nav.contains(event.target)) setOpen(false);
-    });
-    window.addEventListener('pagehide', () => setOpen(false));
-    nav.hidden = false;
+    // Close before Safari caches the home page, so history restores the unlocked page and its position.
+    window.addEventListener('pagehide', closeMenu);
+    menu.hidden = false;
 }
 
 if (window.__POSTCARD_MOCK__ === true) setupMenu(document.getElementById('home-menu'));

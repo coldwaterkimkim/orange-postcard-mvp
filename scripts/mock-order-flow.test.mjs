@@ -91,6 +91,66 @@ async function openMyPostcards(page, origin) {
   await expect(page).toHaveURL(origin + '/my-postcards/');
 }
 
+for (const [engine, width] of [[webkit, 395], [chromium, 1100]]) {
+  test(`홈 사이드바가 스크롤 위치를 지키고 하단 CTA 위에서 열리고 닫힌다 (${engine.name()})`, async () => {
+    await withMockShop(engine, async ({ origin, device }) => {
+      const height = 867;
+      const context = await device({ viewport: { width, height }, isMobile: width < 500, hasTouch: width < 500 });
+      const page = await context.newPage();
+      await page.goto(origin);
+      const toggle = page.getByRole('button', { name: '메뉴 열기', exact: true });
+      const dialog = page.getByRole('dialog');
+      const history = page.getByRole('link', { name: '내 엽서 확인하기', exact: true });
+      await expect(toggle).toBeVisible();
+      const initial = await toggle.boundingBox();
+      await page.evaluate(() => window.scrollTo(0, 700));
+      await expect(page.locator('#sticky-cta')).toHaveClass(/is-visible/);
+      assert.deepEqual(await toggle.boundingBox(), initial);
+      const scrolled = await page.evaluate(() => window.scrollY);
+      assert.ok(scrolled > 0);
+
+      await toggle.click();
+      await expect(dialog).toBeVisible();
+      await expect(history).toBeVisible();
+      await expect.poll(async () => Math.round((await dialog.boundingBox()).x)).toBe(0);
+      const panel = await dialog.boundingBox();
+      assert.ok(Math.abs(panel.width - Math.min(width * 0.8, 300)) <= 1);
+      assert.ok(Math.abs(panel.y) <= 1 && Math.abs(panel.height - height) <= 1);
+      const dismiss = dialog.getByRole('button', { name: /닫기/ });
+      const closeBox = await dismiss.boundingBox();
+      assert.ok(Math.abs(closeBox.x - initial.x) <= 1 && Math.abs(closeBox.y - initial.y) <= 1);
+      await dismiss.click();
+      await expect(dialog).not.toBeVisible();
+      await expect(toggle).toBeFocused();
+      assert.equal(await page.evaluate(() => window.scrollY), scrolled);
+
+      await toggle.press('Enter');
+      await history.focus();
+      await page.keyboard.press('Escape');
+      await expect(toggle).toBeFocused();
+      const stamp = await page.locator('#sticky-cta a').boundingBox();
+      const outside = { x: stamp.x + stamp.width - 8, y: stamp.y + stamp.height / 2 };
+      assert.ok(outside.x > panel.width);
+      await toggle.click();
+      await expect(dialog).toBeVisible();
+      await page.mouse.click(outside.x, outside.y);
+      await expect(dialog).not.toBeVisible();
+      await expect(page).toHaveURL(origin + '/');
+      await expect(toggle).toBeFocused();
+      assert.equal(await page.evaluate(() => window.scrollY), scrolled);
+      await toggle.click();
+      await history.click();
+      await expect(page).toHaveURL(origin + '/my-postcards/');
+      await page.goBack();
+      await expect(dialog).not.toBeVisible();
+      await expect(toggle).toBeVisible();
+      await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(scrolled);
+      await toggle.click();
+      await expect(history).toBeVisible();
+    });
+  });
+}
+
 async function verifySender(page, origin, sender) {
   await page.getByRole('textbox', { name: /휴대전화|휴대폰|전화번호/ }).fill(sender.senderPhone);
   const requestCode = page.getByRole('button', { name: '인증번호 받기', exact: true });

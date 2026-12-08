@@ -32,10 +32,13 @@ const home = (await readFile('index.html', 'utf8'))
         /id="hero-cta-button"|class="postcard-cta"/.test(attrs) ? '<a href="/write/"' + attrs + '>' + label + '</a>' : tag)
     .replace('</head>', '<meta name="referrer" content="no-referrer"><link rel="stylesheet" href="/build/mock-home.css"><script defer src="/build/mock-home.js"></script></head>')
     .replace(/<main\b[^>]*>/i, tag => tag + `
-<nav id="home-menu" aria-label="주 메뉴" hidden>
-    <button type="button" aria-label="메뉴 열기" aria-expanded="false" aria-controls="home-menu-links"><span aria-hidden="true"></span></button>
-    <div id="home-menu-links" hidden><a href="/my-postcards/">내 엽서 확인하기</a></div>
-</nav>`);
+<div id="home-menu" hidden>
+    <button id="home-menu-toggle" class="home-menu-circle" type="button" aria-label="메뉴 열기" aria-expanded="false" aria-haspopup="dialog" aria-controls="home-menu-panel"><span aria-hidden="true"></span></button>
+    <dialog id="home-menu-panel" aria-label="주 메뉴">
+        <header><button id="home-menu-close" class="home-menu-circle" type="button" aria-label="메뉴 닫기" autofocus><span aria-hidden="true"></span></button></header>
+        <nav id="home-menu-links" aria-label="주 메뉴"><a href="/my-postcards/">내 엽서 확인하기</a></nav>
+    </dialog>
+</div>`);
 await writeFile(out + '/index.html', home);
 const writer = await readFile('write/index.html', 'utf8');
 const writerStyles = writer.match(/<style>[\s\S]*?<\/style>/)[0];
