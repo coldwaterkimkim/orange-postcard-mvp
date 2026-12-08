@@ -22,6 +22,25 @@ export function singleLine(value, max, required = true) {
     return value.trim();
 }
 
+function name(value, required = true) {
+    const result = singleLine(value, 80, required);
+    if (!/^[가-힣ㄱ-ㅎㅏ-ㅣa-zA-Z ]*$/u.test(result)) throw new HttpError(400, '이름을 확인해 주세요.');
+    return result;
+}
+const mobile = /^010\d{8}$/;
+
+function senderContact(body, requireName) {
+    const senderName = name(body.senderName === undefined && !requireName ? '' : body.senderName, requireName);
+    const senderPhone = singleLine(body.senderPhone, 11);
+    if (!mobile.test(senderPhone)) throw new HttpError(400, '연락처를 확인해 주세요.');
+    return { senderName, senderPhone };
+}
+
+export function lookupInput(body) {
+    fields(body, ['senderName', 'senderPhone']);
+    return senderContact(body, true);
+}
+
 export function orderInput(body) {
     fields(body, ['requestId', 'message', 'receiverName', 'receiverPhone', 'senderName', 'senderPhone']);
     if (typeof body.requestId !== 'string' || !/^[a-zA-Z0-9_-]{16,128}$/.test(body.requestId)) {
@@ -33,16 +52,11 @@ export function orderInput(body) {
         Array.from(message.matchAll(emojiRegex())).some(([symbol]) => /\p{Emoji_Presentation}|[\uFE0F\u200D\u20E3]/u.test(symbol))) {
         throw new HttpError(400, '엽서 내용을 확인해 주세요.');
     }
-    const receiverName = singleLine(body.receiverName, 80);
-    const senderName = singleLine(body.senderName === undefined ? '' : body.senderName, 80, false);
-    if (![receiverName, senderName].every(name => /^[가-힣ㄱ-ㅎㅏ-ㅣa-zA-Z ]*$/u.test(name))) {
-        throw new HttpError(400, '이름을 확인해 주세요.');
-    }
-    // The writing form sends normalized domestic digits. Only the recipient can use a landline.
-    const mobile = /^010\d{8}$/;
+    const receiverName = name(body.receiverName);
+    // An exact retry may still refer to a legacy order whose sender name was optional.
+    const { senderName, senderPhone } = senderContact(body, false);
     const receiverPhone = singleLine(body.receiverPhone, 11);
-    const senderPhone = singleLine(body.senderPhone, 11);
-    if (!mobile.test(senderPhone) || !(mobile.test(receiverPhone) || /^070\d{8}$/.test(receiverPhone) ||
+    if (!(mobile.test(receiverPhone) || /^070\d{8}$/.test(receiverPhone) ||
         /^(02|03[1-3]|04[1-4]|05[1-5]|06[1-4])\d{7,8}$/.test(receiverPhone))) {
         throw new HttpError(400, '연락처를 확인해 주세요.');
     }

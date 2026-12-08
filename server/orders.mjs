@@ -1,5 +1,6 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
+import { openLookup } from './lookup.mjs';
 import { openInbox } from './inbox.mjs';
 import { openPostcardNumbers } from './postcard-numbers.mjs';
 import { openAddresses } from './addresses.mjs';
@@ -7,7 +8,7 @@ import { HttpError, fields, orderInput } from './input.mjs';
 
 const AMOUNT = 3900;
 
-export function openStore(filename, clock = Date.now) {
+export function openStore(filename, clock = Date.now, smsFrom = null) {
     const db = new DatabaseSync(filename);
     db.exec('PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON');
     db.exec(`
@@ -18,12 +19,16 @@ export function openStore(filename, clock = Date.now) {
             status TEXT NOT NULL CHECK(status IN ('pending','paid','cancelled','failed','processing')),
             dueAt INTEGER, CHECK ((status = 'processing') = (dueAt IS NOT NULL))
         ) STRICT;
+        CREATE TABLE IF NOT EXISTS order_approvals (
+            id INTEGER PRIMARY KEY, orderId TEXT NOT NULL UNIQUE REFERENCES orders(orderId), approvedAt INTEGER NOT NULL
+        ) STRICT;
         CREATE INDEX IF NOT EXISTS orders_due ON orders(dueAt) WHERE dueAt IS NOT NULL;
     `);
-    const { numbers, addresses, inbox } = transaction(() => ({
+    const { numbers, addresses, inbox, lookup } = transaction(() => ({
         numbers: openPostcardNumbers(db, clock),
         addresses: openAddresses(db),
-        inbox: openInbox(db),
+        inbox: openInbox(db, smsFrom),
+        lookup: openLookup(db, clock, transaction, settleDue, smsFrom),
     }));
     let timer;
 
@@ -47,6 +52,7 @@ export function openStore(filename, clock = Date.now) {
     function markPaid(orderId) {
         const approvedAt = clock();
         db.prepare("UPDATE orders SET status='paid', dueAt=NULL WHERE orderId=?").run(orderId);
+        db.prepare('INSERT INTO order_approvals(orderId,approvedAt) VALUES (?,?)').run(orderId, approvedAt);
         numbers.issue(orderId, approvedAt);
         addresses.issue(orderId);
     }
@@ -70,6 +76,7 @@ export function openStore(filename, clock = Date.now) {
     schedule();
 
     return {
+        lookup,
         create(body) {
             const input = orderInput(body);
             return transaction(() => {
@@ -143,7 +150,7 @@ export function openStore(filename, clock = Date.now) {
         inbox() {
             return transaction(() => {
                 settleDue();
-                return inbox.list();
+                return inbox.list(lookup.messages());
             });
         },
         preview(body) {

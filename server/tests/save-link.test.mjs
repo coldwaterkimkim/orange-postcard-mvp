@@ -8,7 +8,7 @@ const messages = async app => (await app.call('/api/inbox')).body.messages;
 const address = { postcode: '00000', baseAddress: '가상시 모의로 10', detailAddress: '' };
 
 test('only the paid owner can request a saved link, using the destination already on the order', async t => {
-    const app = await fixture(t, { host: '0.0.0.0' });
+    const app = await fixture(t, { host: '0.0.0.0', smsFrom: '01000001111' });
     const order = await app.create({ senderPhone: '01011110000', receiverPhone: '01022220000' });
     assert.equal((await save(app)).status, 401);
     assert.equal((await save(app, '0'.repeat(64))).status, 404);
@@ -43,6 +43,7 @@ test('only the paid owner can request a saved link, using the destination alread
     assert.equal(saved[0].orderId, order.orderId);
     assert.equal(saved[0].ownerToken, order.ownerToken);
     assert.equal(saved[0].phone, '01011110000');
+    assert.equal(saved[0].fromPhone, '01000001111');
     assert.match(saved[0].text, /나중에 주소를 입력/);
     await app.stop();
     await app.boot();
@@ -51,6 +52,27 @@ test('only the paid owner can request a saved link, using the destination alread
     await app.call('/api/address', { token: shareToken, body: address });
     assert.deepEqual(await save(app, order.ownerToken), { status: 200, body: { registered: true } });
     assert.deepEqual((await messages(app)).filter(row => row.type === 'saved'), saved);
+});
+
+test('saved mock SMS retains its configured sender; previous rows use the local display setting', async t => {
+    const options = { smsFrom: '01000001111' };
+    const app = await fixture(t, options);
+    const first = await app.create();
+    const legacy = await app.create();
+    for (const order of [first, legacy]) {
+        await app.pay(order.ownerToken, 'approve');
+        await save(app, order.ownerToken);
+    }
+    await app.stop();
+    const db = new DatabaseSync(app.filename);
+    try {
+        db.prepare("UPDATE inbox_messages SET fromPhone=NULL WHERE type='saved' AND orderId=?").run(legacy.orderId);
+    } finally { db.close(); }
+    options.smsFrom = '01000002222';
+    await app.boot();
+    const saved = (await messages(app)).filter(row => row.type === 'saved');
+    assert.equal(saved.find(m => m.orderId === first.orderId).fromPhone, '01000001111');
+    assert.equal(saved.find(m => m.orderId === legacy.orderId).fromPhone, '01000002222');
 });
 
 test('a recipient registering first suppresses the saved message, and racing writes agree with the inbox order', async t => {

@@ -6,6 +6,7 @@ import { displayPhone } from '../write/phone-field.jsx';
 const eventNames = {
     paid: '결제 완료', address: '주소 등록 완료', reminder: '주소 입력 안내',
     resend: '주문 링크 다시 받기', shipped: '우편 접수 안내', saved: '나중에 주소 입력하기',
+    'lookup-code': '내 엽서 조회 인증번호',
 };
 const previewTypes = ['reminder', 'resend', 'shipped'];
 const clock = new Intl.DateTimeFormat('ko-KR', {
@@ -17,10 +18,11 @@ function Message({ message }) {
     return <li className="inbox-message">
         <div className="message-heading"><h3>{eventNames[message.type] || '주문 안내'}</h3>
             {Number.isFinite(+date) && <time dateTime={date.toISOString()}>{clock.format(date)}</time>}</div>
-        <p className="message-to">받는 번호 · {displayPhone(message.phone)}</p>
+        {message.fromPhone && <p className="message-to">보낸 번호 · {displayPhone(message.fromPhone)}</p>}
+        {message.phone && <p className="message-to">받는 번호 · {displayPhone(message.phone)}</p>}
         <p className="message-body">{message.text}</p>
-        <p className="message-order">주문번호 {message.orderId}</p>
-        {message.ownerToken && <a className="text-link" href={absoluteOrderLink('complete', message.ownerToken)}>내 주문 열기</a>}
+        {message.orderId && <p className="message-order">주문번호 {message.orderId}</p>}
+        {message.orderId && message.ownerToken && <a className="text-link" href={absoluteOrderLink('complete', message.ownerToken)}>내 주문 열기</a>}
     </li>;
 }
 
@@ -41,11 +43,13 @@ export function Inbox() {
         try {
             const result = await api('inbox', { signal: request.signal });
             if (request.signal.aborted) return;
-            const list = result.messages.slice().sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+            const rows = Array.isArray(result) ? result : result.messages;
+            const list = rows.slice().sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
             setMessages(list);
             setError('');
             setForbidden(false);
-            setOrderId(current => list.some(m => m.orderId === current) ? current : list[0]?.orderId || '');
+            setOrderId(current => current && list.some(m => m.orderId === current)
+                ? current : list.find(m => m.orderId)?.orderId || '');
         } catch (e) {
             if (request.signal.aborted) return;
             if (e.status === 401 || e.status === 403) {
@@ -84,8 +88,8 @@ export function Inbox() {
         } finally { setBusy(false); submitLock.current = false; }
     }
 
-    const orders = [...new Set(messages?.map(m => m.orderId))];
-    return <><h1>개발 메시지함</h1><p className="intro">발신인에게 전달할 주문 알림을 이곳에서 미리 봐요.</p>
+    const orders = [...new Set(messages?.map(m => m.orderId).filter(Boolean))];
+    return <><h1>개발 메시지함</h1><p className="intro">주문 알림과 휴대전화 인증용 모의 문자를 확인할 수 있어요.</p>
         {error && <p className="error" role="alert">{error}</p>}
         {!forbidden && <>
             {messages === null && !error && <p role="status">메시지를 불러오고 있어요…</p>}
@@ -101,10 +105,11 @@ export function Inbox() {
                 </fieldset>
                 {feedback && <p role="status" className="field-help">{feedback}</p>}
             </form>}
-            <div className="message-heading"><h2>주문 알림{messages && ' (' + messages.length + ')'}</h2>
+            <div className="message-heading"><h2>받은 메시지{messages && ' (' + messages.length + ')'}</h2>
                 <button type="button" className="text-button" onClick={refresh}>새로고침</button></div>
-            {messages?.length === 0 && <p className="intro">모의 결제를 승인하면 첫 안내가 여기에 표시돼요.</p>}
-            {messages?.length > 0 && <ul className="inbox-list">{messages.map(message => <Message key={message.id} message={message} />)}</ul>}
+            {messages?.length === 0 && <p className="intro">아직 받은 메시지가 없어요.</p>}
+            {messages?.length > 0 && <ul className="inbox-list">{messages.map(message =>
+                <Message key={message.type + ':' + message.id} message={message} />)}</ul>}
         </>}
     </>;
 }

@@ -2,6 +2,7 @@ import { createServer } from 'node:http';
 import { mkdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { SESSION_SECONDS } from './lookup.mjs';
 import { HttpError } from './input.mjs';
 import { networkPolicy } from './network.mjs';
 import { mockPayment } from './mock-payment.mjs';
@@ -55,10 +56,37 @@ function routePath(raw) {
     return decoded;
 }
 
-async function api(req, path, store) {
+const sessionCookie = 'postcard_lookup';
+
+function sessionToken(req) {
+    const match = (req.headers.cookie || '').split(';').map(part => part.trim())
+        .find(part => part.startsWith(sessionCookie + '='))?.slice(sessionCookie.length + 1);
+    return match && /^[a-f0-9]{64}$/.test(match) ? match : undefined;
+}
+
+function setSession(res, token) {
+    res.setHeader('Set-Cookie', sessionCookie + '=' + (token || '') +
+        '; Path=/api/lookup; HttpOnly; SameSite=Strict; Max-Age=' + (token ? SESSION_SECONDS : 0));
+}
+
+async function api(req, res, path, store) {
     if (req.url.includes('?')) throw new HttpError(400, '요청 경로를 확인해 주세요.');
     if (req.headers['sec-fetch-site'] && !['same-origin', 'none'].includes(req.headers['sec-fetch-site'])) {
         throw new HttpError(403, '같은 사이트에서 요청해 주세요.');
+    }
+    if (req.method === 'POST' && path === '/api/lookup/start') {
+        return store.lookup.start(await readJson(req), req.socket.remoteAddress);
+    }
+    if (req.method === 'POST' && path === '/api/lookup/verify') {
+        const token = store.lookup.verify(await readJson(req), req.socket.remoteAddress, sessionToken(req));
+        setSession(res, token);
+        return { ok: true };
+    }
+    if (req.method === 'GET' && path === '/api/lookup/orders') return store.lookup.orders(sessionToken(req));
+    if (req.method === 'POST' && path === '/api/lookup/logout') {
+        store.lookup.logout(sessionToken(req));
+        setSession(res);
+        return { ok: true };
     }
     if (req.method === 'GET' && path === '/api/inbox') return store.inbox();
     if (req.method === 'POST' && path === '/api/inbox/preview') return store.preview(await readJson(req));
@@ -108,9 +136,9 @@ function stop(server) {
 }
 
 export async function start({ host = '0.0.0.0', port = 8000, filename = resolve(project, '.postcard-local/orders.sqlite'),
-    roots = [resolve(project, 'dist-dev'), resolve(project, 'dist')], shareOrigin } = {}) {
+    roots = [resolve(project, 'dist-dev'), resolve(project, 'dist')], shareOrigin, smsFrom = null, clock = Date.now } = {}) {
     if (filename !== ':memory:') mkdirSync(dirname(filename), { recursive: true, mode: 0o700 });
-    const store = openStore(filename);
+    const store = openStore(filename, clock, smsFrom);
     let policy;
     let helperPolicy;
     const helper = createServer(requestLimits, async (req, res) => {
@@ -131,7 +159,7 @@ export async function start({ host = '0.0.0.0', port = 8000, filename = resolve(
             const path = routePath(req.url);
             const inboxPath = /^\/(?:api\/)?inbox(?:\/|$)/.test(path);
             if (inboxPath && !context.local) throw new HttpError(403, '테스트 수신함은 이 Mac에서만 열 수 있어요.');
-            if (path.startsWith('/api/')) json(res, 200, await api(req, path, store));
+            if (path.startsWith('/api/')) json(res, 200, await api(req, res, path, store));
             else if (req.method === 'GET' || req.method === 'HEAD') await servePublic(req, res, path, context, roots);
             else throw new HttpError(405, '지원하지 않는 요청이에요.');
         } catch (error) {
@@ -163,6 +191,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
     try {
         const app = await start({
             host: process.env.HOST || '0.0.0.0', port: Number(process.env.PORT || 8000),
+            smsFrom: process.env.POSTCARD_SMS_FROM || null,
             filename: process.env.POSTCARD_DB || undefined, shareOrigin: process.env.POSTCARD_SHARE_ORIGIN || undefined,
         });
         console.log('Local mock server listening on port ' + app.port + (app.share ? ' · LAN ' + app.share : ''));

@@ -11,7 +11,7 @@ const messages = {
 const previews = ['reminder', 'resend', 'shipped'];
 
 // This provider only records SQLite rows. Changing order state and recording its event commit together.
-export function openInbox(db) {
+export function openInbox(db, smsFrom) {
     // SQLite CHECK constraints require a table rebuild. The store holds BEGIN IMMEDIATE
     // until every original message and both event triggers are in place again.
     const table = db.prepare("SELECT sql FROM sqlite_schema WHERE type='table' AND name='inbox_messages'").get();
@@ -34,6 +34,9 @@ export function openInbox(db) {
             SELECT id,orderId,type,createdAt FROM inbox_messages_before_saved;
         DROP TABLE inbox_messages_before_saved;
     `);
+    if (!db.prepare("SELECT 1 FROM pragma_table_info('inbox_messages') WHERE name='fromPhone'").get()) {
+        db.exec('ALTER TABLE inbox_messages ADD COLUMN fromPhone TEXT');
+    }
     db.exec(`
         CREATE TRIGGER IF NOT EXISTS inbox_on_paid AFTER UPDATE OF status ON orders
             WHEN OLD.status <> 'paid' AND NEW.status = 'paid'
@@ -52,20 +55,24 @@ export function openInbox(db) {
         INSERT INTO inbox_messages(orderId,type) SELECT orderId,'address' FROM addresses WHERE true
             ON CONFLICT(orderId,type) DO NOTHING;
     `);
-    const list = db.prepare(`SELECT m.id,m.orderId,m.type,o.senderPhone AS phone,o.ownerToken,m.createdAt
+    const list = db.prepare(`SELECT m.id,m.orderId,m.type,o.senderPhone AS phone,o.ownerToken,m.createdAt,m.fromPhone
         FROM inbox_messages m JOIN orders o ON m.orderId=o.orderId ORDER BY m.id DESC`);
-    const insert = db.prepare('INSERT INTO inbox_messages(orderId,type) VALUES (?,?) ON CONFLICT(orderId,type) DO NOTHING');
+    const insert = db.prepare('INSERT INTO inbox_messages(orderId,type,fromPhone) VALUES (?,?,?) ON CONFLICT(orderId,type) DO NOTHING');
     const orderStatus = db.prepare(`SELECT o.status, a.orderId IS NOT NULL AS registered
         FROM orders o LEFT JOIN addresses a ON a.orderId=o.orderId WHERE o.orderId=?`);
     function record(orderId, type) {
-        return { created: insert.run(orderId, type).changes === 1 };
+        return { created: insert.run(orderId, type, type === 'saved' ? smsFrom : null).changes === 1 };
     }
     return {
         saveLink(orderId) {
             return record(orderId, 'saved');
         },
-        list() {
-            return { messages: list.all().map(row => ({ ...row, text: messages[row.type] })) };
+        list(verificationMessages) {
+            const rows = list.all().map(({ fromPhone, ...row }) => ({
+                ...row, ...(row.type === 'saved' && { fromPhone: fromPhone ?? smsFrom }), text: messages[row.type],
+            }));
+            if (!verificationMessages.length) return { messages: rows };
+            return { messages: [...verificationMessages, ...rows].sort((a, b) => b.createdAt.localeCompare(a.createdAt)) };
         },
         preview(body) {
             fields(body, ['orderId', 'type']);
