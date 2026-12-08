@@ -57,33 +57,39 @@ function AddressDialog({ onClose, busy, triggerRef, children }) {
 function AddressForm({ token, onRegistered, draft, onClose, triggerRef }) {
     const sender = Boolean(draft);
     const initial = draft?.current;
-    const initialMode = initial?.mode ?? (sender ? 'search' : 'start');
-    const unavailable = initialMode === 'search' && (!helperURL || !navigator.onLine);
-    const [mode, setMode] = useState(unavailable ? 'manual' : initialMode);
-    const fields = mode === 'manual' || mode === 'selected';
+    const [mode, setMode] = useState(initial?.mode ?? 'start');
+    const fields = mode !== 'search' && (sender || mode !== 'start');
     const [postcode, setPostcode] = useState(initial?.postcode ?? '');
     const [base, setBase] = useState(initial?.base ?? '');
     const [detail, setDetail] = useState(initial?.detail ?? '');
-    const [notice, setNotice] = useState(unavailable ? searchUnavailable : '');
+    const [notice, setNotice] = useState('');
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState('');
     const ready = fields && /^\d{5}$/.test(postcode) && Boolean(base.trim());
     const frame = useRef(null);
     const first = useRef(null);
     const detailField = useRef(null);
+    const searchButton = useRef(null);
+    const backButton = useRef(null);
+    const beforeSearch = useRef(mode);
     const submitLock = useRef(false);
     const nextFocus = useRef('');
 
     function manual(message = '') {
+        setError('');
         setNotice(message);
+        if (mode === 'manual') { first.current?.focus(); return; }
         nextFocus.current = 'postcode';
         setMode('manual');
     }
 
-    useEffect(() => {
-        if (nextFocus.current === 'detail') detailField.current?.focus();
-        if (nextFocus.current === 'postcode') first.current?.focus();
+    useLayoutEffect(() => {
+        const targets = { postcode: first, detail: detailField, search: searchButton, back: backButton };
+        targets[nextFocus.current]?.current?.focus();
         nextFocus.current = '';
+    }, [mode]);
+
+    useEffect(() => {
         if (mode !== 'search') return;
         const timer = setTimeout(() => manual(searchUnavailable), 12000);
         function receive(event) {
@@ -143,12 +149,19 @@ function AddressForm({ token, onRegistered, draft, onClose, triggerRef }) {
     function toggleSearch() {
         setError('');
         setNotice('');
+        if (mode === 'search') {
+            nextFocus.current = sender ? 'search' : '';
+            setMode(sender ? beforeSearch.current : (base ? 'selected' : 'start'));
+            return;
+        }
         if (!helperURL || (sender && !navigator.onLine)) { manual(searchUnavailable); return; }
-        setMode(mode === 'search' ? (base ? 'selected' : 'start') : 'search');
+        beforeSearch.current = mode;
+        nextFocus.current = sender ? 'back' : '';
+        setMode('search');
     }
     function close() {
         if (submitLock.current) return;
-        draft.current = { mode, postcode, base, detail };
+        draft.current = { mode: mode === 'search' ? beforeSearch.current : mode, postcode, base, detail };
         onClose();
     }
 
@@ -157,33 +170,41 @@ function AddressForm({ token, onRegistered, draft, onClose, triggerRef }) {
     const submit = <button type="submit" disabled={busy || (sender && !ready)} className="postcard-cta action">
         {busy ? '등록 중…' : '주소 등록하기'}
     </button>;
+    const postcodeInput = <input ref={first} id="postcode" name="postcode" autoComplete="postal-code" value={postcode}
+        readOnly={mode !== 'manual'} required inputMode="numeric" maxLength={5} pattern="[0-9]{5}"
+        title="우편번호 숫자 5자리" onChange={e => setPostcode(e.target.value)} />;
     const form = <form className="address-form" onSubmit={register} autoComplete="off">
         <div className={sender ? 'address-dialog-body' : undefined}>
             <fieldset disabled={busy} aria-labelledby={sender ? 'address-dialog-title' : undefined}>
                 {!sender && <legend>받을 주소</legend>}
-                {(!sender || mode !== 'search') && <button className={sender ? 'text-button' : 'search-address'}
+                {!sender && <button className="search-address"
                     type="button" aria-expanded={mode === 'search'} onClick={toggleSearch}>
-                    {!sender && <span aria-hidden="true" className="lens" />}
+                    <span aria-hidden="true" className="lens" />
                     {mode === 'search' ? '주소 검색 닫기' : base ? '주소 다시 검색' : '우편번호 · 주소 검색'}
                 </button>}
-                {sender && manualButton}
+                {sender && mode === 'search' && <button ref={backButton} type="button" className="text-button"
+                    onClick={toggleSearch}>뒤로</button>}
                 {mode === 'search' && <iframe title="카카오 우편번호 검색" className="postcode-frame" ref={frame}
                     referrerPolicy="no-referrer" sandbox="allow-same-origin allow-scripts allow-forms" src={helperURL.href} />}
                 {!sender && manualButton}
                 {notice && <p role="status" className="field-help">{notice}</p>}
                 {fields && <div className="address-fields">
                     <label htmlFor="postcode">우편번호</label>
-                    <input ref={first} id="postcode" name="postcode" autoComplete="postal-code" value={postcode}
-                        readOnly={mode === 'selected'} required inputMode="numeric" maxLength={5} pattern="[0-9]{5}"
-                        title="우편번호 숫자 5자리" onChange={e => setPostcode(e.target.value)} />
+                    {sender ? <div className="postcode-search-row">
+                        {postcodeInput}
+                        <button ref={searchButton} type="button" className="postcode-search-button" onClick={toggleSearch}>
+                            <span className="lens" aria-hidden="true" />주소 검색
+                        </button>
+                    </div> : postcodeInput}
                     <label htmlFor="baseAddress">기본주소</label>
                     <input id="baseAddress" name="baseAddress" autoComplete="address-line1" value={base} required maxLength={200}
-                        readOnly={mode === 'selected'} onChange={e => setBase(e.target.value)} />
+                        readOnly={mode !== 'manual'} onChange={e => setBase(e.target.value)} />
                     <label htmlFor="detailAddress">상세주소 <span>(선택)</span></label>
                     <input ref={detailField} id="detailAddress" name="detailAddress" autoComplete="address-line2" value={detail}
                         maxLength={160} placeholder="동·호수 등" onChange={e => setDetail(e.target.value)} />
                     {!sender && submit}
                 </div>}
+                {sender && fields && manualButton}
             </fieldset>
             {error && <p role="alert" className="error">{error}</p>}
         </div>

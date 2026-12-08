@@ -137,6 +137,12 @@ html:has(.address-dialog[open]), body:has(.address-dialog[open]) { overflow: hid
 .address-dialog .panel-heading h2 { font-size: 22px; font-weight: 750; color: var(--ink); }
 .address-dialog .address-form { min-height: 0; margin: 0; }
 .address-dialog-body { min-height: 0; padding: 0 var(--address-gutter) 12px; overflow-y: auto; overscroll-behavior: contain; }
+.address-dialog-body .address-fields { grid-template-columns: minmax(0, 1fr); }
+.postcode-search-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; }
+.postcode-search-button {
+    display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; padding: 0 12px;
+    border: 1px solid #bcb5ac; border-radius: 4px; background: white; color: var(--ink); font-size: 14px; font-weight: 600; white-space: nowrap;
+}
 .address-dialog-body .postcode-frame {
     width: calc(100% + 2 * var(--address-gutter));
     height: clamp(280px, 52dvh, 420px);

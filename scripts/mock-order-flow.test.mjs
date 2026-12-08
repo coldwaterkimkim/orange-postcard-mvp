@@ -267,7 +267,6 @@ test('공유 주소 링크는 독립적인 모바일 브라우저에서 등록�
     await expect(address.locator('body')).not.toContainText(draft.message);
     await expect(address.locator('body')).not.toContainText(/3,900|010-0000/);
     const editing = await sender.newPage();
-    await editing.route('**/build/mock-postcode.html*', route => route.fulfill({ contentType: 'text/html', body: '<title>주소 검색</title>' }));
     await editing.goto(ownerLink);
     await editing.getByRole('button', { name: '우편번호 · 주소 검색하기' }).click();
     const activeDialog = editing.getByRole('dialog', { name: '엽서 받을 주소' });
@@ -356,7 +355,6 @@ test('발신인의 주문에서 직접 등록하고 샘플 알림은 로컬 메�
     await preview('reminder', '주소 입력 안내');
     await preview('resend', '주문 링크 다시 받기');
     await expect(owner.getByRole('button', { name: '주소 직접 입력' })).toHaveCount(0);
-    await owner.route('**/build/mock-postcode.html*', route => route.fulfill({ contentType: 'text/html', body: '<title>주소 검색</title>' }));
     await owner.getByRole('button', { name: '우편번호 · 주소 검색하기' }).click();
     const addressDialog = owner.getByRole('dialog', { name: '엽서 받을 주소' });
     await expect(addressDialog.getByRole('button', { name: '주소 등록하기' })).toBeDisabled();
@@ -441,7 +439,7 @@ test('공유 취소 후 다시 시도할 수 있고 공유하거나 복사한 �
   });
 });
 
-test('주소 검색창에서 선택한 결과를 입력하고 검색 연결이 끊기면 직접 입력한다', async () => {
+test('발신인은 주소 폼에서 검색을 시작하고 검색을 취소해도 입력한 값을 보존한다', async () => {
   await withMockShop(chromium, async ({ origin, device }) => {
     const context = await device();
     const page = await context.newPage();
@@ -454,6 +452,12 @@ test('주소 검색창에서 선택한 결과를 입력하고 검색 연결이 �
     // Exercise the real helper and postMessage boundary with an offline replacement for the public SDK.
     await page.route(helper + '/build/mock-postcode.*', route => route.continue());
     const sdk = 'https://t1.kakaocdn.net/mapjsapi/bundle/postcode/prod/postcode.v2.js';
+    const searchRequests = [];
+    page.on('request', request => {
+      if (request.url().startsWith(helper + '/build/mock-postcode.html') || request.url() === sdk) {
+        searchRequests.push(request.url());
+      }
+    });
     await page.route(sdk, route => route.fulfill({ contentType: 'text/javascript', body: `
       window.kakao = { Postcode: class {
         constructor(options) { this.options = options; }
@@ -472,33 +476,72 @@ test('주소 검색창에서 선택한 결과를 입력하고 검색 연결이 �
     const orderUrl = page.url();
     await open.click();
     const dialog = page.getByRole('dialog', { name: '엽서 받을 주소' });
-    await expect(dialog).toBeVisible();
+    const postcode = dialog.getByLabel('우편번호', { exact: true });
+    const base = dialog.getByLabel('기본주소', { exact: true });
+    const detail = dialog.getByLabel(/상세주소/);
+    const search = dialog.getByRole('button', { name: /^주소 (?:다시 )?검색$/ });
     const register = dialog.getByRole('button', { name: '주소 등록하기' });
+    await expect(dialog.getByRole('heading', { name: '엽서 받을 주소' })).toBeFocused();
+    for (const input of [postcode, base, detail]) await expect(input).toBeVisible();
+    await expect(postcode).not.toBeEditable();
+    await expect(base).not.toBeEditable();
     await expect(register).toBeDisabled();
-    const frame = dialog.frameLocator('iframe[title="카카오 우편번호 검색"]');
-    await frame.frameLocator('iframe').getByRole('button', { name: '테스트 주소 선택' }).click();
-    await expect(page.getByLabel('우편번호', { exact: true })).toHaveValue('04524');
-    await expect(page.getByLabel('기본주소')).toHaveValue('서울 중구 세종대로 110');
-    await expect(page.getByLabel(/상세주소/)).toBeFocused();
-    await dialog.getByLabel(/상세주소/).fill('202호');
+    await dialog.getByRole('button', { name: '주소 직접 입력' }).click();
+    await expect(postcode).toBeFocused();
+    await postcode.fill('04500');
+    await base.fill('미제출 테스트 주소');
+    await detail.fill('101호');
+    await expect(register).toBeEnabled();
+    assert.deepEqual(searchRequests, []);
+
+    const result = dialog.frameLocator('iframe[title="카카오 우편번호 검색"]')
+      .frameLocator('iframe').getByRole('button', { name: '테스트 주소 선택' });
+    await search.click();
+    await expect(result).toBeVisible();
+    await dialog.getByRole('button', { name: /뒤로/ }).click();
+    await expect(search).toBeFocused();
+    await expect(base).toBeEditable();
+    await expect(base).toHaveValue('미제출 테스트 주소');
+    await expect(postcode).toHaveValue('04500');
+    await expect(detail).toHaveValue('101호');
+
+    await search.click();
+    await expect(result).toBeVisible();
+    await dialog.getByRole('button', { name: '닫기', exact: true }).click();
+    const requestsBeforeReopen = searchRequests.length;
+    await open.click();
+    await expect(dialog.locator('iframe')).toHaveCount(0);
+    await expect(base).toHaveValue('미제출 테스트 주소');
+    await expect(detail).toHaveValue('101호');
+    assert.equal(searchRequests.length, requestsBeforeReopen);
+
+    await search.click();
+    await result.click();
+    await expect(postcode).toHaveValue('04524');
+    await expect(base).toHaveValue('서울 중구 세종대로 110');
+    await expect(base).not.toBeEditable();
+    await expect(detail).toBeFocused();
+    await detail.fill('202호');
     await dialog.getByRole('button', { name: '닫기' }).click();
     await expect(dialog).toHaveCount(0);
     await expect(open).toBeFocused();
     await expect(page).toHaveURL(orderUrl);
     await open.click();
-    await expect(dialog.getByLabel(/상세주소/)).toHaveValue('202호');
+    await expect(detail).toHaveValue('202호');
     await expect(register).toBeEnabled();
     await page.route(sdk, route => route.abort());
-    await page.getByRole('button', { name: '주소 다시 검색' }).click();
+    await search.click();
     await expect(page.getByText('주소 검색을 불러오지 못했어요. 주소를 직접 입력해 주세요.')).toBeVisible();
-    await expect(page.getByLabel('기본주소')).toBeEditable();
-    await dialog.getByLabel('우편번호', { exact: true }).fill('12');
+    await expect(base).toBeEditable();
+    await expect(base).toHaveValue('서울 중구 세종대로 110');
+    await expect(detail).toHaveValue('202호');
+    await postcode.fill('12');
     await expect(register).toBeDisabled();
-    await dialog.getByLabel('우편번호', { exact: true }).press('Escape');
+    await postcode.press('Escape');
     await expect(dialog).toHaveCount(0);
     await expect(open).toBeFocused();
     await open.click();
-    await expect(dialog.getByLabel('우편번호', { exact: true })).toHaveValue('12');
+    await expect(postcode).toHaveValue('12');
     await expect(register).toBeDisabled();
   });
 });
