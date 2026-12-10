@@ -226,6 +226,7 @@ test('인증한 발신인은 주소 등록 여부와 관계없이 결제 최신�
     await page.getByRole('button', { name: '우편번호 · 주소 검색하기' }).click();
     await fillSyntheticAddress(page);
     await expectAddressProgress(page, true);
+    await expect(page.getByRole('heading', { name: '최근받는분께 엽서를 전달해드릴게요.' })).toBeVisible();
     await page.getByRole('link', { name: /목록으로/ }).click();
     await expect(listRows.nth(0)).toContainText('최근받는분');
     await expect(listRows.nth(0)).toContainText('제작 단계');
@@ -523,7 +524,7 @@ test('결제 문자 한 건으로 돌아온 발신인은 나중 입력 안내를
     await expect(address.locator('body')).not.toContainText('엽서동 101호');
     assert.equal((await receiver.request.get(shareOrigin + '/api/lookup/orders')).status(), 401);
     await ownerPage.bringToFront();
-    await expect(ownerPage.getByRole('heading', { name: '엽서를 보낼 준비가 됐어요' })).toBeVisible({ timeout: 12000 });
+    await expect(ownerPage.getByRole('heading', { name: '받는분께 엽서를 전달해드릴게요.' })).toBeVisible({ timeout: 12000 });
     await expectAddressProgress(ownerPage, true);
     await expect(ownerPage.locator('body')).not.toContainText('테스트로 42');
     await ownerPage.goto(origin + '/inbox/');
@@ -595,13 +596,15 @@ test('발신인의 주문에서 직접 등록하고 샘플 알림은 로컬 메�
     await expect(owner).toHaveURL(orderUrl);
     await fillSyntheticAddress(owner);
     await expect(addressDialog).toHaveCount(0);
-    await expect(owner.getByRole('heading', { name: '엽서를 보낼 준비가 됐어요' })).toBeVisible();
+    await expect(owner.getByText('모든 단계가 끝났어요!', { exact: true })).toBeVisible();
+    await expect(owner.getByRole('heading', { name: '받는분께 엽서를 전달해드릴게요.' })).toBeVisible();
     await expect(owner).toHaveURL(orderUrl);
     await expectAddressProgress(owner, true);
     assert.equal(await originalHome.evaluate(node => node.isConnected), true);
     await expect(receipt).toBeVisible();
     await expect(owner.locator('body')).not.toContainText('모의시 테스트로');
-    await expect(owner.getByText('손글씨로 옮겨 적어 보내드릴게요.')).toBeVisible();
+    assert.equal(await owner.locator('.paid-description').innerText(),
+      '제작 후 전달 완료까지 2~3일이 걸릴 예정이에요.\n완료 시 안내 문자를 보내드릴게요.');
     await owner.getByRole('link', { name: '홈으로 가기' }).click();
     await expect(owner.getByRole('button', { name: /메뉴/ })).toBeVisible();
     await inbox.getByRole('button', { name: '새로고침' }).click();

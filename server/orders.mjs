@@ -104,9 +104,9 @@ export function openStore(filename, clock = Date.now, smsFrom = null) {
         order(token) {
             return transaction(() => {
                 settleDue();
-                const { orderId, amount, status } = byOwner(token);
+                const { orderId, amount, status, receiverName } = byOwner(token);
                 if (status !== 'paid') return { orderId, amount, status, addressRegistered: false };
-                const order = { orderId, amount, status, ...addresses.info(orderId) };
+                const order = { orderId, amount, status, receiverName, ...addresses.info(orderId) };
                 const number = numbers.get(orderId);
                 if (number) order.postcardNumber = { ...number };
                 return order;

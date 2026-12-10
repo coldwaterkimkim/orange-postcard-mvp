@@ -170,13 +170,15 @@ function PaidOrder({ token, order, error, refresh, backLink, rememberGiftMessage
             <p className="paid-receipt"><span>결제 완료 · 엽서 1장</span><strong>{won(order.amount)}</strong></p>
         </header>
         <div className="paid-intro">
-            <p className="paid-step">{address.registered ? '주소 등록 완료 · 제작 단계' : '결제는 끝! 주소 입력만 남았어요.'}</p>
+            <p className="paid-step">{address.registered ? '모든 단계가 끝났어요!' : '결제는 끝! 주소 입력만 남았어요.'}</p>
             <h1 className={address.registered ? undefined : 'paid-entry-title'}
                 ref={address.registered ? focusTarget : undefined} tabIndex={-1}>
-                {address.registered ? '엽서를 보낼 준비가 됐어요' : <>엽서를 받을 주소만 <br />입력해주세요</>}
+                {address.registered ? <>{order.receiverName}께 엽서를 전달해드릴게요.</> : <>엽서를 받을 주소만 <br />입력해주세요</>}
             </h1>
             <OrderProgress addressRegistered={address.registered} />
-            <p className="paid-description">{address.registered ? '손글씨로 옮겨 적어 보내드릴게요.' : '주소가 등록되면 바로 보내드릴게요.'}</p>
+            <p className="paid-description">{address.registered
+                ? <>제작 후 전달 완료까지 2~3일이 걸릴 예정이에요.<br />완료 시 안내 문자를 보내드릴게요.</>
+                : '주소가 등록되면 바로 보내드릴게요.'}</p>
         </div>
         {!address.registered && issue && <OrderIssue error={issue} retry={retry} />}
         {address.registered === false && <>
