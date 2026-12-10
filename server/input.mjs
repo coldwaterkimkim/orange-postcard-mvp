@@ -41,24 +41,40 @@ export function lookupInput(body) {
     return senderContact(body, true);
 }
 
-function giftText(value, allowLineBreaks = false) {
+function plainText(value, allowLineBreaks, errorMessage) {
     const normalized = typeof value === 'string' ? value.replaceAll('\r\n', '\n') : '';
     const text = normalized.trim();
     const checked = allowLineBreaks ? normalized.replaceAll('\n', '') : normalized;
     if (!text || !text.isWellFormed() || /[\p{Cc}\p{Zl}\p{Zp}]/u.test(checked)) {
-        throw new HttpError(400, '깜짝 문구의 내용을 확인해 주세요.');
+        throw new HttpError(400, errorMessage);
     }
     return text;
 }
 
 export function giftMessageInput(body) {
     fields(body, ['title', 'description']);
-    return { title: giftText(body.title), description: giftText(body.description, true) };
+    const error = '깜짝 문구의 내용을 확인해 주세요.';
+    return { title: plainText(body.title, false, error), description: plainText(body.description, true, error) };
+}
+
+function validRequestId(value) {
+    return typeof value === 'string' && /^[a-zA-Z0-9_-]{16,128}$/.test(value);
+}
+
+export function inquiryInput(input) {
+    fields(input, ['requestId', 'orderId', 'body']);
+    if (!validRequestId(input.requestId)) throw new HttpError(400, '문의 요청 번호를 확인해 주세요.');
+    if (input.orderId !== null && (typeof input.orderId !== 'string' ||
+        !/^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(input.orderId))) {
+        throw new HttpError(400, '관련 주문을 확인해 주세요.');
+    }
+    return { requestId: input.requestId, orderId: input.orderId === null ? null : input.orderId.toLowerCase(),
+        body: plainText(input.body, true, '문의 내용을 확인해 주세요.') };
 }
 
 export function orderInput(body) {
     fields(body, ['requestId', 'message', 'receiverName', 'receiverPhone', 'senderName', 'senderPhone']);
-    if (typeof body.requestId !== 'string' || !/^[a-zA-Z0-9_-]{16,128}$/.test(body.requestId)) {
+    if (!validRequestId(body.requestId)) {
         throw new HttpError(400, '주문 요청 번호를 확인해 주세요.');
     }
     const message = body.message;

@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { api } from './client.js';
-import { orderFields, prepareAttempt, saveAttempt } from './draft.js';
+import { orderFields, prepareAttempt, readAttempt, saveAttempt } from './draft.js';
 import { NameField, PhoneField, contactReady, displayPhone } from '../write/phone-field.jsx';
 import { useMessageInput } from '../write/message-input.js';
 
@@ -82,6 +82,7 @@ export default function OrderReview({ formData, review, setReview, onClose, onSa
     const working = useRef(false);
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState('');
+    const [retryOrderId] = useState(() => retry ? readAttempt()?.orderId : null);
     const editing = review.mode !== 'summary';
     const editingMessage = review.mode === 'message';
 
@@ -117,7 +118,7 @@ export default function OrderReview({ formData, review, setReview, onClose, onSa
 
     function keepFocus(event) {
         if (event.key !== 'Tab') return;
-        const controls = dialog.current.querySelectorAll('button:enabled, input:enabled, textarea:enabled');
+        const controls = dialog.current.querySelectorAll('button:enabled, input:enabled, textarea:enabled, a[href]');
         const first = controls[0], last = controls[controls.length - 1];
         if (!first || (event.shiftKey && [first, title.current].includes(document.activeElement)) ||
             (!event.shiftKey && document.activeElement === last)) {
@@ -154,6 +155,8 @@ export default function OrderReview({ formData, review, setReview, onClose, onSa
             <button type="button" disabled={busy} className="text-button" onClick={onClose}>닫기</button></div>
         <p className="intro">엽서 1장</p>
         {retry && <p role="status" className="status-line">{retry}</p>}
+        {retryOrderId && !busy && !editing && <a className="text-link"
+            href={'/inquiries/?order=' + encodeURIComponent(retryOrderId) + '#new'}>이 엽서 문의하기</a>}
         <section className="review-row"><div><h3>엽서 내용</h3>
             {!editingMessage && <button ref={messageEdit} type="button" disabled={busy || editing}
                 onClick={() => setReview({ mode: 'message', message: formData.message, selectedTemplate: formData.selectedTemplate })}>

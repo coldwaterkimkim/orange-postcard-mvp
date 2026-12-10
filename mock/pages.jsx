@@ -5,9 +5,10 @@ import { Inbox } from './inbox.jsx';
 import { SharedAddress } from './address.jsx';
 import { MyPostcards } from './my-postcards.jsx';
 import { Admin } from './admin.jsx';
+import { Inquiries } from './inquiries.jsx';
 import { tokenFromLink } from './client.js';
 
-const routes = { pay: Pay, complete: Complete, address: SharedAddress, 'gift-address': SharedAddress, inbox: Inbox, 'my-postcards': MyPostcards, admin: Admin };
+const routes = { pay: Pay, complete: Complete, address: SharedAddress, 'gift-address': SharedAddress, inbox: Inbox, 'my-postcards': MyPostcards, inquiries: Inquiries, admin: Admin };
 function render() {
     const page = location.pathname.split('/')[1];
     const Page = routes[page];

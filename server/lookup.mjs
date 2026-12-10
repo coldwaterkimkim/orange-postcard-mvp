@@ -1,6 +1,7 @@
 import { createHash, randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
 import { fields, HttpError, lookupInput } from './input.mjs';
 import { fulfillmentStatus } from './fulfillment.mjs';
+import { openInquiries } from './inquiries.mjs';
 
 const MINUTE = 60_000;
 const CODE_TTL = 3 * MINUTE;
@@ -51,7 +52,17 @@ export function openLookup(db, clock, transaction, settleDue, smsFrom) {
     function logout(token) {
         if (token) removeSession.run(sessionHash(token));
     }
+    function requireSender(token) {
+        const sender = token && identity.get(sessionHash(token), clock());
+        if (!sender) throw new HttpError(401, '휴대전화 인증이 필요해요.');
+        return sender;
+    }
+    function withSender(token, action) {
+        return transaction(() => action(requireSender(token)));
+    }
     return {
+        requireSender,
+        inquiries: openInquiries(db, clock, withSender, settleDue),
         start(body, peer) {
             const { senderName, senderPhone } = lookupInput(body);
             return transaction(() => {
@@ -99,10 +110,7 @@ export function openLookup(db, clock, transaction, settleDue, smsFrom) {
             return session;
         },
         orders(token) {
-            if (!token) throw new HttpError(401, '휴대전화 인증이 필요해요.');
-            return transaction(() => {
-                const sender = identity.get(sessionHash(token), clock());
-                if (!sender) throw new HttpError(401, '휴대전화 인증이 필요해요.');
+            return withSender(token, sender => {
                 settleDue();
                 const orders = paidOrders.all(sender.senderPhone, sender.senderName)
                     .map(({ day, sequence, addressRegistered, producedAt, shippedAt, ...order }) => ({

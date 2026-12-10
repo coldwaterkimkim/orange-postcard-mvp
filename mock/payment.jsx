@@ -82,6 +82,10 @@ export function OrderIssue({ error, retry }) {
         {error && <button className="secondary" onClick={retry}>다시 확인하기</button>}</>;
 }
 
+function OrderInquiryLink({ orderId }) {
+    return <a className="text-link" href={'/inquiries/?order=' + encodeURIComponent(orderId) + '#new'}>이 엽서 문의하기</a>;
+}
+
 export function Pay({ token }) {
     const { order, error, refresh } = useOrder(token);
     const [busy, setBusy] = useState(false);
@@ -127,6 +131,7 @@ export function Pay({ token }) {
                     <button className="secondary" disabled={locked} onClick={() => submit('fail')}>결제 실패</button></div>
             </div>
             {!locked && <a className="text-link" href="/write/">작성 화면으로 돌아가기</a>}
+            <div><OrderInquiryLink orderId={order.orderId} /></div>
         </>}
     </>;
 }
@@ -262,6 +267,7 @@ function PaidOrder({ token, order, error, refresh, backLink, rememberGiftMessage
             <ShareOptions ownerToken={token} shareToken={order.shareToken} giftMessage={order.giftMessage}
                 onSaved={rememberGiftMessage} onCopied={markCopied} />
         </>}
+        <OrderInquiryLink orderId={order.orderId} />
         {registered && <div className="paid-result">
             <a className="postcard-cta action paid-home" href="/">홈으로 가기</a>
         </div>}
@@ -275,7 +281,9 @@ export function Complete({ token }) {
         <span>{fromList ? '목록으로 돌아가기' : '홈으로'}</span>
     </a>;
     if (!order) return <>{fromList && backLink}<h1>내 주문</h1><OrderIssue error={error} retry={refresh} /></>;
-    if (order.status !== 'paid') return <>{fromList && backLink}<h1>{statuses[order.status]}</h1><a className="secondary" href={orderPath('pay', token)}>결제창 열기</a></>;
+    if (order.status !== 'paid') return <>{fromList && backLink}<h1>{statuses[order.status]}</h1>
+        <a className="secondary" href={orderPath('pay', token)}>결제창 열기</a>
+        <OrderInquiryLink orderId={order.orderId} /></>;
     return <PaidOrder key={order.orderId} token={token} order={order} error={error} refresh={refresh} backLink={backLink}
         rememberGiftMessage={rememberGiftMessage} markAddressRegistered={markAddressRegistered} />;
 }

@@ -5,7 +5,7 @@ import { randomBytes } from 'node:crypto';
 import { postcodeFrame, postcodeScript, postcodeFramePolicy } from './postcode.mjs';
 import { HttpError } from './input.mjs';
 
-const pages = ['/', '/write/', '/pay/', '/complete/', '/address/', '/gift-address/', '/my-postcards/', '/inbox/', '/admin/'];
+const pages = ['/', '/write/', '/pay/', '/complete/', '/address/', '/gift-address/', '/my-postcards/', '/inquiries/', '/inbox/', '/admin/'];
 const rootAssets = ['favicon.ico', 'style.css', 'marquee.css', 'main.js', 'marquee.js', 'carousel.js', 'tracking.js'];
 const types = {
     '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',

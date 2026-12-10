@@ -1,12 +1,11 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { contactReady, displayPhone, NameField, PhoneField } from '../write/phone-field.jsx';
+import { VerifySender } from './verify-sender.jsx';
 import { api, orderPath } from './client.js';
 import { orderNumberLabel, recipientLabel } from './order-label.js';
 import { customerStageLabels, fulfillmentState } from './fulfillment.js';
 import { useVisibleRefresh } from './visible-refresh.js';
 
 const scrollKey = 'postcard.lookup.scroll';
-const digitCode = /^\d{6}$/;
 
 function rememberPosition(event) {
     if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
@@ -19,93 +18,6 @@ function takePosition() {
         sessionStorage.removeItem(scrollKey);
         return value === null ? null : Number(value);
     } catch { return null; }
-}
-
-function VerifySender({ onVerified }) {
-    const [contact, setContact] = useState({ senderName: '', senderPhone: '' });
-    const [challenge, setChallenge] = useState('');
-    const [code, setCode] = useState('');
-    const [busy, setBusy] = useState(false);
-    const [error, setError] = useState('');
-    const input = useRef(null);
-    const request = useRef(null);
-    const codeReady = digitCode.test(code);
-    const contactValid = contactReady('sender', contact.senderName, contact.senderPhone);
-    const localInbox = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
-
-    useEffect(() => () => request.current?.abort(), []);
-    useEffect(() => { if (challenge) input.current?.focus(); }, [challenge]);
-
-    function updateContact(name, value) {
-        setContact(current => ({ ...current, [name]: value }));
-        setError('');
-    }
-
-    function editContact() {
-        setChallenge('');
-        setCode('');
-        setError('');
-        requestAnimationFrame(() => document.getElementById('lookup-name')?.focus());
-    }
-
-    async function authenticate(verify) {
-        if (request.current || !contactValid || (verify && !codeReady)) return;
-        const current = new AbortController();
-        request.current = current;
-        setBusy(true);
-        setError('');
-        try {
-            if (verify) {
-                await api('lookup/verify', { body: { challengeId: challenge, code }, signal: current.signal, readResponse: false });
-                if (!current.signal.aborted) await onVerified();
-            } else {
-                const result = await api('lookup/start', { body: {
-                    senderName: contact.senderName.trim(), senderPhone: contact.senderPhone,
-                }, signal: current.signal });
-                if (!current.signal.aborted) {
-                    setCode('');
-                    setChallenge(result.challengeId);
-                }
-            }
-        } catch (e) {
-            if (current.signal.aborted) return;
-            if (e.status === 429) setError('요청이 많아요. 잠시 후 다시 시도해 주세요.');
-            else if (verify && [400, 401, 403, 404, 410].includes(e.status)) {
-                setError('인증번호를 확인해 주세요. 번호가 만료됐다면 다시 받아 주세요.');
-                requestAnimationFrame(() => { input.current?.focus(); input.current?.select(); });
-            } else setError(e.message);
-        } finally {
-            if (!current.signal.aborted) setBusy(false);
-            request.current = null;
-        }
-    }
-
-    return <form className="lookup-form" onSubmit={event => { event.preventDefault(); authenticate(Boolean(challenge)); }}>
-        <p className="lookup-intro">{challenge
-            ? displayPhone(contact.senderPhone) + '로 보낸 모의 문자의 인증번호 6자리를 입력해 주세요.'
-            : '주문할 때 입력한 보내는 사람 이름과 휴대전화 번호로 확인할 수 있어요.'}</p>
-        <fieldset disabled={busy} aria-label={challenge ? '인증번호 확인' : '보내는 사람 확인'}>
-            {challenge ? <label className="lookup-code" htmlFor="lookup-code">인증번호
-                <input ref={input} id="lookup-code" type="text" inputMode="numeric" autoComplete="one-time-code"
-                    required maxLength={6} pattern="[0-9]{6}" placeholder="숫자 6자리" value={code}
-                    onChange={event => { setCode(event.target.value.replace(/\D/g, '')); setError(''); }} />
-            </label> : <>
-                <NameField role="sender" id="lookup-name" value={contact.senderName} onChange={updateContact} />
-                <PhoneField name="senderPhone" id="lookup-phone" value={contact.senderPhone} onChange={updateContact} />
-            </>}
-            {error && <p role="alert" className="error">{error}</p>}
-            <button type="submit" className="postcard-cta action" disabled={busy || (challenge ? !codeReady : !contactValid)}>
-                {busy ? '확인 중…' : challenge ? '인증하고 내 엽서 보기' : '인증번호 받기'}
-            </button>
-            {challenge && <div className="lookup-tools">
-                <button type="button" className="text-button" onClick={() => authenticate(false)}>인증번호 다시 받기</button>
-                <button type="button" className="text-button" onClick={editContact}>이름·번호 수정</button>
-            </div>}
-        </fieldset>
-        {challenge && <p className="lookup-help">{localInbox
-            ? <a className="text-link" href="/inbox/" target="_blank" rel="noreferrer">개발 메시지함 열기 (새 창)</a>
-            : '서버를 실행한 Mac의 개발 메시지함에서 모의 문자를 확인해 주세요.'}</p>}
-    </form>;
 }
 
 function OrderList({ orders, onEdit, loggingOut }) {
@@ -240,6 +152,7 @@ export function MyPostcards() {
                 </button>
             </div>
             <OrderList orders={orders} onEdit={logout} loggingOut={loggingOut} />
+            <a className="text-link" href="/inquiries/">문의하기</a>
         </>}
     </article>;
 }

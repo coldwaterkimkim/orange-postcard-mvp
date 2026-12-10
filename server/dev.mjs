@@ -107,6 +107,17 @@ async function api(req, res, path, store, auth) {
         return { ok: true };
     }
     if (req.method === 'GET' && path === '/api/lookup/orders') return store.lookup.orders(sessionToken(req));
+    if (req.method === 'GET' && path === '/api/lookup/inquiry-orders') return store.lookup.inquiries.orders(sessionToken(req));
+    if (path === '/api/lookup/inquiries') {
+        const token = sessionToken(req);
+        if (req.method === 'GET') return store.lookup.inquiries.list(token);
+        if (req.method === 'POST') {
+            store.lookup.requireSender(token);
+            return store.lookup.inquiries.create(token, await readJson(req));
+        }
+    }
+    const inquiry = /^\/api\/lookup\/inquiries\/([^/]+)$/.exec(path);
+    if (req.method === 'GET' && inquiry) return store.lookup.inquiries.detail(sessionToken(req), inquiry[1]);
     if (req.method === 'POST' && path === '/api/lookup/logout') {
         store.lookup.logout(sessionToken(req));
         setSession(res);

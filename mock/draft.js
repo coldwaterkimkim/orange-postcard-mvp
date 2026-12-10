@@ -14,7 +14,7 @@ function read(storage, key) {
     catch { return null; }
 }
 
-function uniqueId() {
+export function uniqueId() {
     // getRandomValues works on HTTP LAN origins as well.
     return Array.from(crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2, '0')).join('');
 }

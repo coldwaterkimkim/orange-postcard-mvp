@@ -19,6 +19,7 @@ await cp('mock/postcode.html', out + '/build/mock-postcode.html');
 await cp('mock/home.css', out + '/build/mock-home.css');
 await cp('mock/lookup.css', out + '/build/mock-lookup.css');
 await cp('mock/admin.css', out + '/build/mock-admin.css');
+await cp('mock/inquiries.css', out + '/build/mock-inquiries.css');
 
 // Reuse the landing markup. Only its local UI scripts run on the development home.
 const homeScripts = new Set(['marquee.js', 'carousel.js', 'main.js']);
@@ -37,13 +38,13 @@ const home = (await readFile('index.html', 'utf8'))
     <button id="home-menu-toggle" class="home-menu-circle" type="button" aria-label="메뉴 열기" aria-expanded="false" aria-haspopup="dialog" aria-controls="home-menu-panel"><span aria-hidden="true"></span></button>
     <dialog id="home-menu-panel" aria-label="주 메뉴">
         <header><button id="home-menu-close" class="home-menu-circle" type="button" aria-label="메뉴 닫기" autofocus><span aria-hidden="true"></span></button></header>
-        <nav id="home-menu-links" aria-label="주 메뉴"><a href="/my-postcards/">내 엽서 확인하기</a></nav>
+        <nav id="home-menu-links" aria-label="주 메뉴"><a href="/my-postcards/">내 엽서 확인하기</a><a href="/inquiries/">1:1 문의</a></nav>
     </dialog>
 </div>`);
 await writeFile(out + '/index.html', home);
 const writer = await readFile('write/index.html', 'utf8');
 const writerStyles = writer.match(/<style>[\s\S]*?<\/style>/)[0];
-const routes = { write: '편지 쓰기', pay: '개발용 결제창', complete: '내 주문', inbox: '개발 메시지함', 'my-postcards': '내 엽서 확인하기', admin: '관리자' };
+const routes = { write: '편지 쓰기', pay: '개발용 결제창', complete: '내 주문', inbox: '개발 메시지함', 'my-postcards': '내 엽서 확인하기', inquiries: '1:1 문의', admin: '관리자' };
 await mkdir(out + '/mock', { recursive: true });
 for (const [page, preview] of Object.entries(recipientLinks)) {
     routes[page] = preview.title;
@@ -70,8 +71,9 @@ ${isWrite ? '<link rel="stylesheet" referrerpolicy="no-referrer" href="https://f
 <link rel="stylesheet" href="/build/tailwind.css">
 ${isWrite ? writerStyles : ''}
 <link rel="stylesheet" href="/build/mock.css">
-${page === 'my-postcards' ? '<link rel="stylesheet" href="/build/mock-lookup.css">' : ''}
+${['my-postcards', 'inquiries'].includes(page) ? '<link rel="stylesheet" href="/build/mock-lookup.css">' : ''}
 ${page === 'admin' ? '<link rel="stylesheet" href="/build/mock-admin.css">' : ''}
+${page === 'inquiries' ? '<link rel="stylesheet" href="/build/mock-inquiries.css">' : ''}
 </head><body class="antialiased"><div id="root"></div>
 <script defer src="/build/mock-${isWrite ? 'write' : 'pages'}.js"></script>
 </body></html>`;
