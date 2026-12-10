@@ -6,6 +6,7 @@ import { resolve, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { sendOwnerTest, solapiRelayOrigin, solapiTransport } from './solapi-client.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const OTP_TTL = 180_000;
@@ -46,9 +47,10 @@ export function relayConfig(env) {
         throw Error('Set POSTCARD_PUBLIC_ORIGIN to the public HTTPS origin.');
     }
     const service = env.POSTCARD_MESSAGES_SERVICE || 'iMessage';
-    if (!['SMS', 'iMessage'].includes(service)) throw Error('POSTCARD_MESSAGES_SERVICE must be SMS or iMessage.');
+    if (!['SMS', 'iMessage', 'SOLAPI'].includes(service)) throw Error('POSTCARD_MESSAGES_SERVICE must be SMS, iMessage or SOLAPI.');
     return {
         to, domestic: '0' + to.slice(3), origin: url.origin, service,
+        ...(service === 'SOLAPI' ? { solapiOrigin: solapiRelayOrigin(env.POSTCARD_SOLAPI_RELAY_URL) } : {}),
         source: resolve(env.POSTCARD_DB || join(root, '.postcard-local/orders.sqlite')),
         state: resolve(env.POSTCARD_RELAY_STATE || join(root, '.postcard-local/sms-relay')),
     };
@@ -109,8 +111,14 @@ const orderCopy = {
     shipped: '관리자가 테스트 엽서를 발송 처리했어요.',
 };
 
-export function openRelay(config, { clock = Date.now, check = () => messagesAction('check', config.service),
-    send = text => messagesAction('send', config.service, { to: config.to, text }) } = {}) {
+function transportFor(config) {
+    if (config.service === 'SOLAPI') return solapiTransport(config);
+    return { check: () => messagesAction('check', config.service),
+        send: text => messagesAction('send', config.service, { to: config.to, text }) };
+}
+
+export function openRelay(config, options = {}) {
+    const { clock = Date.now, check, send } = { ...transportFor(config), ...options };
     const source = new DatabaseSync(config.source, { readOnly: true });
     let journal;
     try {
@@ -191,11 +199,13 @@ export function openRelay(config, { clock = Date.now, check = () => messagesActi
                         preflightFailed.run(now, kind, ref, now);
                         continue;
                     }
-                    // Commit before calling Messages. Even two concurrent agents, a timeout, or a
+                    // Commit before calling the transport. Even two concurrent agents, a timeout, or a
                     // crash after a successful send cannot automatically dispatch the same event twice.
                     if (!reserve.run(kind, ref).changes) continue;
-                    const accepted = send(text);
-                    if (accepted) finish.run('accepted', kind, ref, 'unknown');
+                    const id = createHash('sha256').update(kind + '\n' + ref).digest('hex');
+                    const result = send(text, id);
+                    if (result === true || result?.state === 'accepted') finish.run('accepted', kind, ref, 'unknown');
+                    else if (result?.state === 'failed') finish.run('rejected', kind, ref, 'unknown');
                     else uncertain++;
                     processed++;
                 }
@@ -221,13 +231,20 @@ export function openRelay(config, { clock = Date.now, check = () => messagesActi
 async function main() {
     process.umask(0o077);
     const mode = process.argv[2];
-    if (process.argv.length > 3 || (mode && !['--check', '--once', '--init', '--status', '--retry-unavailable'].includes(mode))) {
-        throw Error('Use --init, --check, --once, --status, --retry-unavailable, or no argument for continuous polling.');
+    if (process.argv.length > 3 || (mode && !['--check', '--test-sms', '--once', '--init', '--status', '--retry-unavailable'].includes(mode))) {
+        throw Error('Use --init, --check, --test-sms, --once, --status, --retry-unavailable, or no argument for continuous polling.');
     }
     const config = relayConfig(process.env);
+    if (mode === '--test-sms') {
+        if (config.service !== 'SOLAPI') throw Error('--test-sms requires the SOLAPI transport.');
+        const result = sendOwnerTest(transportFor(config));
+        console.log(JSON.stringify(result));
+        if (result.state !== 'accepted') process.exitCode = 1;
+        return;
+    }
     if (mode === '--check') {
-        if (!messagesAction('check', config.service)) throw Error('Messages account unavailable or Automation permission pending. No send was attempted.');
-        console.log('Messages account available. No send was attempted.');
+        if (!transportFor(config).check()) throw Error('Message transport unavailable. No send was attempted.');
+        console.log('Message transport available. No send was attempted.');
         return;
     }
     const relay = openRelay(config);

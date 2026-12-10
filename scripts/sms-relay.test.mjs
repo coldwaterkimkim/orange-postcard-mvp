@@ -1,12 +1,15 @@
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { mkdtempSync, rmSync, statSync } from 'node:fs';
+import { once } from 'node:events';
+import { chmodSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import { openStore } from '../server/orders.mjs';
 import { openRelay, relayConfig } from './sms-relay.mjs';
+import { readRelayToken, sendOwnerTest, solapiRelayOrigin, solapiTransport } from './solapi-client.mjs';
 
 function demo(t) {
     const dir = mkdtempSync(join(tmpdir(), 'postcard-relay-test-'));
@@ -136,4 +139,64 @@ test('configuration requires a single Korean test phone and a canonical public H
     for (const phone of ['010-0000-4567,010-1111-1111', 'admin', '+8210123']) {
         assert.throws(() => relayConfig({ ...env, POSTCARD_SMS_TEST_TO: phone }));
     }
+});
+
+test('SOLAPI uses an explicit private relay address and a single private dotenv credential', t => {
+    for (const url of ['http://100.64.0.1:9304', 'http://100.127.255.1:9304', 'http://127.0.0.1:9304/']) {
+        assert.equal(solapiRelayOrigin(url), new URL(url).origin);
+    }
+    for (const url of ['http://100.63.0.1', 'http://100.128.0.1', 'http://example.org',
+        'http://127.0.0.1/path', 'http://user@127.0.0.1', 'http://127.0.0.1/?a=b']) {
+        assert.throws(() => solapiRelayOrigin(url));
+    }
+    const dir = mkdtempSync(join(tmpdir(), 'postcard-credential-test-'));
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    const file = join(dir, 'credentials.env');
+    const token = 'synthetic-only-abcdefghijklmnopqrstuvwxyz';
+    writeFileSync(file, 'UNRELATED=unused\nexport POSTCARD_SOLAPI_RELAY_TOKEN="' + token + '" # test\n', { mode: 0o600 });
+    assert.equal(readRelayToken(file), token);
+    chmodSync(file, 0o644);
+    assert.throws(() => readRelayToken(file), /owner-only/);
+});
+
+test('SOLAPI sends the exact owner test and a new paid order through the loopback transport', async t => {
+    const x = demo(t);
+    const fixture = spawn(process.execPath, ['--input-type=module', '-e', `
+        import { createServer } from 'node:http';
+        const ids = new Map();
+        const server = createServer(async (req, res) => {
+            if (req.headers.authorization !== 'Bearer fixture-token') { res.writeHead(403).end(); return; }
+            if (req.url === '/health' && req.method === 'GET') { res.end('ready'); return; }
+            if (req.url !== '/send' || req.method !== 'POST') {
+                res.end(JSON.stringify({state:'accepted', messageId:'redirect-followed'})); return;
+            }
+            const chunks = [];
+            for await (const chunk of req) chunks.push(chunk);
+            const { id, text, to } = JSON.parse(Buffer.concat(chunks));
+            if (id === 'redirect') { res.writeHead(307, { Location:'/other' }).end(); return; }
+            const validSmoke = id === 'solapi-owner-smoke-v1' && text === '문자 수신 테스트';
+            const validOrder = /^[a-f0-9]{64}$/.test(id) && text.startsWith('[오렌지포스트카드 리허설]') &&
+                text.includes('\\nhttps://postcard.example/complete/#');
+            if (to !== '01000004567' || (!validSmoke && !validOrder)) {
+                res.writeHead(422).end(JSON.stringify({state:'failed'})); return;
+            }
+            if (!ids.has(id)) ids.set(id,'message-' + (ids.size + 1));
+            res.end(JSON.stringify({state:'accepted',messageId:ids.get(id)}));
+        });
+        server.listen(0, '127.0.0.1', () => process.send(server.address().port));
+    `], { stdio: ['ignore', 'ignore', 'ignore', 'ipc'] });
+    t.after(() => fixture.kill());
+    const [port] = await once(fixture, 'message');
+    const config = { ...x.config, service: 'SOLAPI', solapiOrigin: 'http://127.0.0.1:' + port };
+    const transport = solapiTransport(config, () => 'fixture-token');
+    assert.equal(solapiTransport(config, () => 'wrong').check(), false);
+    assert.deepEqual(sendOwnerTest(transport), { state: 'accepted', messageId: 'message-1' });
+    assert.deepEqual(sendOwnerTest(transport), { state: 'accepted', messageId: 'message-1' });
+    assert.deepEqual(transport.send('invalid', 'redirect'), { state: 'unknown' });
+    assert.deepEqual(transport.send('invalid', 'invalid'), { state: 'failed' });
+    const worker = x.relay(transport);
+    x.paid();
+    assert.equal(worker.tick().processed, 1);
+    assert.deepEqual(worker.status(), { accepted: 1 });
+    assert.deepEqual(worker.tick(), { processed: 0 });
 });

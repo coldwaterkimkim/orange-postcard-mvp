@@ -109,7 +109,14 @@ Vercel은 정적 빌드와 개발용 주문 화면을 조합한 뒤 `scripts/pre
 
 Mac의 주문 서버, 브리지, 메시지 릴레이는 사용자 로그인 서비스 `kr.orangepostcard.preview.orders`, `.bridge`, `.messages`입니다. Vercel의 설정은 `POSTCARD_GATE_PASSWORD`, `POSTCARD_BRIDGE_ORIGIN`, `POSTCARD_BRIDGE_TOKEN`입니다. Mac의 설정은 Git에서 제외한 `.postcard-local/`에 보관합니다. 테스트 연결을 끌 때는 `tailscale funnel --https=8443 off`를 실행합니다.
 
-모의 결제 승인, 주소 등록, 실제 관리자 발송 등록, 조회 인증번호, 문의 답변은 설정된 본인 번호의 새 이벤트만 Mac 메시지 앱에 전달합니다. 이 Mac에서는 iMessage를 사용합니다. 과거 이벤트와 개발 메시지함의 발송 예시는 건너뜁니다. `node --env-file=.postcard-local/messages.env scripts/sms-relay.mjs --status`로 집계만 확인할 수 있습니다. `accepted`는 메시지 앱이 전송 요청을 받았다는 뜻입니다. macOS 자동화 권한을 허용한 뒤 같은 명령에서 `--status`를 `--retry-unavailable`로 바꾸면, 메시지 앱에 전달하기 전에 실패한 알림만 다시 대기시킵니다.
+모의 결제 승인, 주소 등록, 관리자의 발송 등록, 조회 인증번호, 문의 답변이 생기면 맥북의 주문 릴레이가 집 아이맥의 솔라피 발송 서비스에 전달합니다. 아이맥은 솔라피에 등록된 공인 IP로 문자를 보냅니다. 테스트 수신처는 `POSTCARD_SMS_TEST_TO` 한 개이며 기존 주문 기록과 개발 메시지함의 예시는 발송 대상에서 제외합니다. 주문 DB는 맥북에 있으므로 사이트에서 주문을 처리하고 알림을 보내려면 두 Mac이 모두 실행 중이어야 합니다.
+
+### 솔라피 발송 설정
+
+- 맥북의 `.postcard-local/messages.env`에서 `POSTCARD_MESSAGES_SERVICE=SOLAPI`와 `POSTCARD_SOLAPI_RELAY_URL=http://<아이맥의 Tailscale IPv4>:18126`을 설정합니다. 메시지 앱을 사용하는 기존 개발 모드는 `iMessage`와 `SMS`입니다.
+- 아이맥의 사용자 로그인 서비스 `kr.orangepostcard.solapi.sender`는 `scripts/solapi_sender.py`를 실행합니다. `POSTCARD_SOLAPI_BIND`는 아이맥의 Tailscale IPv4, `POSTCARD_SOLAPI_SOURCE`는 주문 서버의 Tailscale IPv4, `POSTCARD_SMS_TEST_TO`는 등록한 본인 휴대전화 번호입니다. 이 아이맥의 시스템 Python은 `SSL_CERT_FILE=/etc/ssl/cert.pem`을 사용해 솔라피 서버 인증서를 검증합니다. 아이맥이 인터넷에 접속하는 공인 IP가 바뀌면 솔라피 콘솔의 허용 IP도 갱신합니다.
+- 각 Mac의 전용 파일 `~/.config/codex-secrets/credentials.env`에는 같은 `POSTCARD_SOLAPI_RELAY_TOKEN`이 필요합니다. 아이맥은 이 파일에서 `SOLAPI_API_KEY`와 `SOLAPI_API_SECRET`도 읽습니다. 디렉터리는 `0700`, 파일은 `0600`으로 둡니다.
+- 맥북에서 `node --env-file=.postcard-local/messages.env scripts/sms-relay.mjs --check`로 연결을 확인하고, `--status`로 주문 릴레이의 처리 상태를 집계합니다. `accepted`는 발송 요청이 접수된 상태입니다. 수신 완료는 솔라피 발송 내역의 코드 `4000`으로 확인합니다. 결과가 불확실한 전송은 자동으로 다시 보내지 않습니다.
 
 ## 현재 범위
 
