@@ -1,6 +1,58 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "installCommand": "npm ci --include=dev",
-  "buildCommand": "npm run build",
-  "outputDirectory": "dist"
+  "buildCommand": "npm run build && npm run build:dev && node scripts/prepare-preview.mjs",
+  "outputDirectory": "dist",
+  "regions": [
+    "icn1"
+  ],
+  "rewrites": [
+    {
+      "source": "/((?!build/mock-postcode\\.(?:html|js)$).*)",
+      "has": [
+        {
+          "type": "host",
+          "value": "orangepostcard-postcode.vercel.app"
+        }
+      ],
+      "destination": "/unavailable"
+    },
+    {
+      "source": "/api/:route*",
+      "destination": "/api/bridge?route=:route*"
+    }
+  ],
+  "headers": [
+    {
+      "source": "/(.*)",
+      "headers": [
+        {
+          "key": "Referrer-Policy",
+          "value": "no-referrer"
+        },
+        {
+          "key": "X-Content-Type-Options",
+          "value": "nosniff"
+        }
+      ]
+    },
+    {
+      "source": "/build/mock-postcode.html",
+      "headers": [
+        {
+          "key": "Content-Security-Policy",
+          "value": "default-src 'none'; base-uri 'none'; object-src 'none'; connect-src 'none'; frame-ancestors https://orangepostcard.vercel.app; sandbox allow-scripts allow-same-origin allow-forms; form-action https://postcode.map.kakao.com; script-src https://orangepostcard-postcode.vercel.app/build/mock-postcode.js https://t1.kakaocdn.net; style-src 'unsafe-inline'; frame-src about: https://postcode.map.kakao.com"
+        }
+      ]
+    },
+    {
+      "source": "/((?!build/mock-postcode\\.html$).*)",
+      "headers": [
+        {
+          "key": "Content-Security-Policy",
+          "value": "default-src 'self'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://fonts.googleapis.com; font-src 'self' https://cdn.jsdelivr.net https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; frame-src https://orangepostcard-postcode.vercel.app/build/mock-postcode.html"
+        }
+      ]
+    }
+  ]
 }
