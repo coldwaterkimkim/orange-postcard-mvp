@@ -116,7 +116,10 @@ export function Pay({ token }) {
     }
 
     const locked = busy || ['paid', 'processing'].includes(order?.status);
-    return <><h1>개발용 결제창</h1><p className="intro">모의 결제 결과를 선택해 주세요.</p>
+    const preview = window.__POSTCARD_PREVIEW__ === true;
+    return <><h1>{preview ? '모의 결제' : '개발용 결제창'}</h1><p className="intro">{preview
+        ? '리허설용 결제입니다. 실제 금액은 청구되지 않아요. 모의 결제 결과를 선택해 주세요.'
+        : '모의 결제 결과를 선택해 주세요.'}</p>
         {(!order || error) && <OrderIssue error={error} retry={refresh} />}
         {order && !error && <>
             <div className="receipt"><p>손글씨 엽서 1장</p><strong>{won(order.amount)}</strong><small>주문번호 {order.orderId}</small></div>

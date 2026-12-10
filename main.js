@@ -1,4 +1,4 @@
-document.addEventListener('DOMContentLoaded', () => {
+function setupLanding() {
     // ─── Original CTA Button Logic ────────────────────────────────
     const nextBtn = document.querySelector('.primary-btn');
     if (nextBtn) {
@@ -20,4 +20,7 @@ document.addEventListener('DOMContentLoaded', () => {
     window.addEventListener('scroll', updateOffer, { passive: true });
     window.addEventListener('pageshow', updateOffer);
     updateOffer();
-});
+}
+
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', setupLanding, { once: true });
+else setupLanding();

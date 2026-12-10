@@ -8,7 +8,8 @@ import { Admin } from './admin.jsx';
 import { Inquiries } from './inquiries.jsx';
 import { tokenFromLink } from './client.js';
 
-const routes = { pay: Pay, complete: Complete, address: SharedAddress, 'gift-address': SharedAddress, inbox: Inbox, 'my-postcards': MyPostcards, inquiries: Inquiries, admin: Admin };
+const routes = { pay: Pay, complete: Complete, address: SharedAddress, 'gift-address': SharedAddress, 'my-postcards': MyPostcards, inquiries: Inquiries, admin: Admin };
+if (typeof __POSTCARD_INCLUDE_INBOX__ === 'undefined' || __POSTCARD_INCLUDE_INBOX__) routes.inbox = Inbox;
 function render() {
     const page = location.pathname.split('/')[1];
     const Page = routes[page];

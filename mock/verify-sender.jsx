@@ -18,6 +18,7 @@ export function VerifySender({
     const request = useRef(null);
     const codeReady = digitCode.test(code);
     const contactValid = contactReady('sender', contact.senderName, contact.senderPhone);
+    const preview = window.__POSTCARD_PREVIEW__ === true;
     const localInbox = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
 
     useEffect(() => () => request.current?.abort(), []);
@@ -57,6 +58,7 @@ export function VerifySender({
         } catch (e) {
             if (current.signal.aborted) return;
             if (e.status === 429) setError('요청이 많아요. 잠시 후 다시 시도해 주세요.');
+            else if (preview && !verify && e.status === 403) setError('리허설용으로 안내받은 휴대전화 번호인지 확인해 주세요.');
             else if (verify && [400, 401, 403, 404, 410].includes(e.status)) {
                 setError('인증번호를 확인해 주세요. 번호가 만료됐다면 다시 받아 주세요.');
                 requestAnimationFrame(() => { input.current?.focus(); input.current?.select(); });
@@ -69,7 +71,9 @@ export function VerifySender({
 
     return <form className="lookup-form" onSubmit={event => { event.preventDefault(); authenticate(Boolean(challenge)); }}>
         <p className="lookup-intro">{challenge
-            ? displayPhone(contact.senderPhone) + '로 보낸 모의 문자의 인증번호 6자리를 입력해 주세요.'
+            ? displayPhone(contact.senderPhone) + (preview
+                ? '의 문자 메시지에서 인증번호 6자리를 확인해 입력해 주세요.'
+                : '로 보낸 모의 문자의 인증번호 6자리를 입력해 주세요.')
             : intro}</p>
         <fieldset disabled={busy} aria-label={challenge ? '인증번호 확인' : '보내는 사람 확인'}>
             {challenge ? <label className="lookup-code" htmlFor="lookup-code">인증번호
@@ -78,7 +82,8 @@ export function VerifySender({
                     onChange={event => { setCode(event.target.value.replace(/\D/g, '')); setError(''); }} />
             </label> : <>
                 <NameField role="sender" id="lookup-name" value={contact.senderName} onChange={updateContact} />
-                <PhoneField name="senderPhone" id="lookup-phone" value={contact.senderPhone} onChange={updateContact} />
+                <PhoneField name="senderPhone" id="lookup-phone" value={contact.senderPhone} onChange={updateContact}
+                    description={preview ? '리허설용으로 안내받은 휴대전화 번호를 입력해 주세요.' : undefined} />
             </>}
             {error && <p role="alert" className="error">{error}</p>}
             <button type="submit" className="postcard-cta action" disabled={busy || (challenge ? !codeReady : !contactValid)}>
@@ -89,7 +94,7 @@ export function VerifySender({
                 <button type="button" className="text-button" onClick={editContact}>이름·번호 수정</button>
             </div>}
         </fieldset>
-        {challenge && <p className="lookup-help">{localInbox
+        {challenge && !preview && <p className="lookup-help">{localInbox
             ? <a className="text-link" href="/inbox/" target="_blank" rel="noreferrer">개발 메시지함 열기 (새 창)</a>
             : '서버를 실행한 Mac의 개발 메시지함에서 모의 문자를 확인해 주세요.'}</p>}
     </form>;

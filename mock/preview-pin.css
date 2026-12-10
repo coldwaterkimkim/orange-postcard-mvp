@@ -1,0 +1,35 @@
+#preview-lock {
+    box-sizing: border-box;
+    display: grid;
+    align-content: center;
+    width: 100%;
+    min-height: 100vh;
+    min-height: 100dvh;
+    padding: max(24px, env(safe-area-inset-top)) 24px max(24px, env(safe-area-inset-bottom));
+    background: #f9f8f6;
+    color: #1a1a1a;
+    font: 16px/1.5 Pretendard, -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", sans-serif;
+    word-break: keep-all;
+    overflow-wrap: anywhere;
+}
+#preview-lock[hidden] { display: none; }
+#preview-lock > * { box-sizing: border-box; width: min(100%, 327px); min-width: 0; margin-inline: auto; }
+#preview-lock h1 { margin-block: 0 8px; font-size: 28px; font-weight: 750; line-height: 1.25; letter-spacing: -.04em; }
+#preview-lock #preview-note { margin-block: 0 24px; color: #635e58; }
+#preview-lock form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+#preview-lock label { font-size: 14px; font-weight: 650; }
+#preview-lock input, #preview-lock button {
+    box-sizing: border-box;
+    width: 100%;
+    min-width: 0;
+    min-height: 48px;
+    border-radius: 4px;
+    font: inherit;
+}
+#preview-lock input { border: 1px solid #918980; background: #fff; color: #1a1a1a; padding: 10px 14px; letter-spacing: .2em; }
+#preview-lock input[aria-invalid=true] { border-color: #a23822; }
+#preview-lock button { margin-top: 8px; border: 0; background: #1a1a1a; color: #fff; padding: 11px 16px; font-weight: 650; cursor: pointer; }
+#preview-lock button:disabled { opacity: .55; cursor: default; }
+#preview-lock :is(input, button):focus-visible { outline: 2px solid #a83b14; outline-offset: 3px; }
+#preview-lock #preview-error { margin: 0; color: #963821; font-size: 14px; }
+#preview-lock #preview-error:empty { display: none; }

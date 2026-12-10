@@ -31,5 +31,6 @@ function openSearch(parentOrigin) {
     document.head.appendChild(script);
 }
 
-const parentOrigin = pairedOrigin(new URL(location.href).searchParams.get('parentOrigin'));
-if (parentOrigin && window.parent !== window) openSearch(parentOrigin);
+const parentOrigin = pairedOrigin(new URL(location.href).searchParams.get('parentOrigin'), 'helper');
+const embeddingOrigin = location.ancestorOrigins?.[0];
+if (parentOrigin && window.parent !== window && (!embeddingOrigin || embeddingOrigin === parentOrigin)) openSearch(parentOrigin);

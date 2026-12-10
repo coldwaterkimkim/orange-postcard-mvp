@@ -170,6 +170,7 @@ export default function OrderReview({ formData, review, setReview, onClose, onSa
         {['receiver', 'sender'].map(role => <ContactRow key={role} role={role} formData={formData}
             review={review} setReview={setReview} onSave={onSaveFields} locked={busy || editing} />)}
         <div className="order-total"><span>총 결제 금액</span><strong>3,900원</strong></div>
+        {window.__POSTCARD_PREVIEW__ && <p className="field-help">미리보기용 모의 결제이며 실제로 청구되지 않아요.</p>}
         {error && <p role="alert" className="error">{error}</p>}
         <button type="button" className="postcard-cta action" disabled={busy || editing || !canPay} onClick={pay}>{busy ? '주문 확인 중…' : '3,900원 결제하기'}</button>
     </dialog>;
