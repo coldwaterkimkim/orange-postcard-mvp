@@ -180,26 +180,19 @@ function ShareDialog({ shareToken, giftMessage, saving, onSave, triggerRef, onCl
         {screen === 'preview' && <>
             <RecipientPreview page={page} message={gift ? message : undefined}
                 editButton={gift && <div className="gift-edit-tools">
-                    <div className="gift-edit-buttons">
-                        {editing && <button type="button" disabled={locked} onClick={() => {
-                            setGiftDraft(beforeEdit.current);
-                            setSaveError('');
-                            setEditing(false);
-                        }}>취소</button>}
-                        <button ref={editButton} type="button" disabled={locked || (editing && !valid)} onClick={() => {
-                            if (!editing) {
-                                beforeEdit.current = { title: message.title, description: message.description };
-                                setGiftDraft(beforeEdit.current);
-                            }
-                            setSaveError('');
-                            setEditing(!editing);
-                        }}>{editing ? '완료' : '문구 바꾸기'}</button>
-                    </div>
-                    {editing && <button type="button" className="text-button gift-reset" disabled={locked} onClick={() => {
-                        const defaults = recipientLinks['gift-address'];
-                        setGiftDraft({ title: defaults.title, description: defaults.description });
+                    {editing && <button type="button" disabled={locked} onClick={() => {
+                        setGiftDraft(beforeEdit.current);
                         setSaveError('');
-                    }}>기본 문구로 되돌리기</button>}
+                        setEditing(false);
+                    }}><span>취소</span></button>}
+                    <button ref={editButton} type="button" disabled={locked || (editing && !valid)} onClick={() => {
+                        if (!editing) {
+                            beforeEdit.current = { title: message.title, description: message.description };
+                            setGiftDraft(beforeEdit.current);
+                        }
+                        setSaveError('');
+                        setEditing(!editing);
+                    }}><span>{editing ? '완료' : '문구 변경'}</span></button>
                 </div>}>
                 {gift && editing && <GiftMessageFields value={message} disabled={locked} onChange={next => {
                     setGiftDraft(next);

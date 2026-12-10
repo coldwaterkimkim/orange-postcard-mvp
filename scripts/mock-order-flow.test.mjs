@@ -766,7 +766,7 @@ test('두 수신인 화면을 미리 본 뒤 고른 링크만 복사하고 HTTP�
       await expect(preview.getByText(recipientTitle, { exact: true })).toBeVisible();
       await expect(preview.locator('figcaption')).toHaveText('받는 분이 링크를 열면, 아래 화면으로 보여요.');
       await expect(preview.getByRole('button')).toHaveCount(editable ? 1 : 0);
-      if (editable) await expect(preview.getByRole('button', { name: '문구 바꾸기' })).toBeVisible();
+      if (editable) await expect(preview.getByRole('button', { name: '문구 변경', exact: true })).toBeVisible();
       await expect(copyButton).toBeVisible();
       await expect(chooseAgain).toBeVisible();
       const copyBounds = await copyButton.boundingBox();
@@ -934,15 +934,33 @@ test('깜짝 문구는 복사 확정 때 해당 주문에만 저장되고 받는
     const title = dialog.getByRole('textbox', { name: /제목/ });
     const description = dialog.getByRole('textbox', { name: /설명/ });
     const preview = dialog.getByRole('figure');
-    const editButton = preview.getByRole('button', { name: '문구 바꾸기' });
+    const editButton = preview.getByRole('button', { name: '문구 변경', exact: true });
     const done = preview.getByRole('button', { name: '완료', exact: true });
     const cancel = preview.getByRole('button', { name: '취소', exact: true });
+    async function expectGiftControl(button) {
+      const box = await button.boundingBox();
+      assert.ok(box.width >= 44 && box.height >= 44);
+      const frame = await button.locator('span').evaluate(span => {
+        const rect = span.getBoundingClientRect();
+        const scale = rect.height / span.offsetHeight;
+        const css = getComputedStyle(span);
+        return {
+          padding: [css.paddingTop, css.paddingRight, css.paddingBottom, css.paddingLeft].map(p => parseFloat(p) * scale),
+          bottom: rect.bottom,
+        };
+      });
+      for (const [i, expected] of [6, 12, 6, 12].entries()) assert.ok(Math.abs(frame.padding[i] - expected) < 0.4);
+      const touchPoint = { x: box.x + box.width / 2, y: box.y + box.height - 2 };
+      assert.ok(touchPoint.y > frame.bottom);
+      assert.ok(await button.evaluate((el, { x, y }) => el.contains(document.elementFromPoint(x, y)), touchPoint));
+    }
     await share.click();
     await dialog.getByRole('button', { name: '엽서라고 알려주기' }).click();
     await expect(title).toHaveCount(0);
     await dialog.getByRole('button', { name: '다른 방식 고르기' }).click();
     await gift.click();
     const imageBox = await preview.locator('img').boundingBox();
+    await expectGiftControl(editButton);
     const editBox = await editButton.boundingBox();
     assert.ok(editBox.x >= imageBox.x + imageBox.width && Math.abs(editBox.y - imageBox.y) < 1);
     const readTitle = await preview.locator('h1').boundingBox();
@@ -958,7 +976,9 @@ test('깜짝 문구는 복사 확정 때 해당 주문에만 저장되고 받는
     }
     const cancelBox = await cancel.boundingBox();
     const doneBox = await done.boundingBox();
-    assert.ok(cancelBox.x >= imageBox.x + imageBox.width && doneBox.x >= cancelBox.x + cancelBox.width);
+    await expectGiftControl(cancel);
+    await expectGiftControl(done);
+    assert.ok(cancelBox.x >= imageBox.x + imageBox.width && doneBox.x - (cancelBox.x + cancelBox.width) >= 8);
     assert.ok(Math.abs(cancelBox.y - imageBox.y) < 1 && Math.abs(doneBox.y - imageBox.y) < 1);
     await title.fill('가나다');
     await title.press('End');
@@ -973,13 +993,11 @@ test('깜짝 문구는 복사 확정 때 해당 주문에만 저장되고 받는
     await title.fill('');
     await expect(confirm).toBeDisabled();
     await description.fill('미리 바꾼 설명');
-    await dialog.getByRole('button', { name: '기본 문구로 되돌리기' }).click();
-    await expect(title).toHaveValue('보내고 싶은 선물이 있어요.');
-    await expect(description).toHaveValue('깜짝 선물을 받을 주소를 입력해 주세요.');
-    await title.fill('수정 취소 확인');
+    await expect(preview.getByRole('button', { name: '기본 문구로 되돌리기' })).toHaveCount(0);
     await cancel.click();
     await expect(editButton).toBeFocused();
     await expect(preview.getByText('보내고 싶은 선물이 있어요.', { exact: true })).toBeVisible();
+    await expect(preview.locator('.recipient-description')).toHaveText('깜짝 선물을 받을 주소를 입력해 주세요.');
     await editButton.click();
     await title.fill(edit.title);
     await description.fill(edit.description);
@@ -992,9 +1010,11 @@ test('깜짝 문구는 복사 확정 때 해당 주문에만 저장되고 받는
     await expect(preview.getByText(edit.title, { exact: true })).toBeVisible();
     assert.equal(await preview.locator('.recipient-description').textContent(), edit.description);
     await editButton.click();
-    await title.fill('취소할 문구');
+    await title.fill('취소할 제목');
+    await description.fill('취소할 설명');
     await cancel.click();
     await expect(preview.getByText(edit.title, { exact: true })).toBeVisible();
+    assert.equal(await preview.locator('.recipient-description').textContent(), edit.description);
     assert.ok(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth));
     assert.deepEqual(writes, []);
     assert.deepEqual(await page.evaluate(() => window.writtenLinks), []);
@@ -1055,6 +1075,15 @@ test('깜짝 문구는 복사 확정 때 해당 주문에만 저장되고 받는
     await editButton.click();
     await expect(title).toHaveValue(edit.title);
     await expect(description).toHaveValue(edit.description);
+    const writesBeforeCancel = writes.length;
+    await title.fill('재방문 후 취소할 제목');
+    await description.fill('재방문 후 취소할 설명');
+    await cancel.click();
+    await expect(editButton).toBeFocused();
+    await expect(preview.getByText(edit.title, { exact: true })).toBeVisible();
+    assert.equal(await preview.locator('.recipient-description').textContent(), edit.description);
+    assert.equal(writes.length, writesBeforeCancel);
+    await editButton.click();
     const revised = { title: '어제 준비한 선물이야.', description: '지금 받고 싶은 주소를 적어 줘.' };
     await title.fill(revised.title);
     await description.fill(revised.description);

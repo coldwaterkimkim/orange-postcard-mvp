@@ -112,11 +112,13 @@ body { margin: 0; background: var(--paper); color: var(--ink); font-family: Pret
 .share-choice strong + span { display: block; margin-top: 3px; color: var(--muted); font-size: 13px; }
 .share-dialog .link-field { margin-top: 12px; }
 .share-dialog .link-field input { box-sizing: border-box; }
-/* The preview uses 75% zoom. Keep each control at least 44px on screen. */
-.gift-edit-tools { display: grid; justify-items: end; align-self: start; min-width: 0; }
-.gift-edit-buttons { display: flex; gap: 6px; }
-.gift-edit-buttons button { min-width: 59px; min-height: 59px; padding: 0 10px; border: 1px solid #b6b0a9; border-radius: 4px; background: white; color: var(--ink); font-size: 18px; font-weight: 600; line-height: 1.2; }
-.gift-edit-tools .gift-reset { min-height: 36px; font-size: 16px; line-height: 1.25; }
+/* At 75% preview zoom, the frame has 6px by 12px padding and the target is at least 44px. */
+.gift-edit-tools { display: flex; align-self: start; gap: 12px; }
+.gift-edit-tools button {
+    display: grid; place-items: start end; min-width: 59px; min-height: 59px; padding: 0; border: 0;
+    background: transparent; color: var(--ink); font-size: 18px; font-weight: 600; line-height: 1.2;
+}
+.gift-edit-tools button > span { padding: 8px 16px; border: 1px solid #b6b0a9; border-radius: 4px; background: white; white-space: nowrap; }
 .gift-edit-tools button:disabled { opacity: .5; }
 .gift-inline-field { position: relative; min-width: 0; }
 .gift-inline-field::before { content: attr(data-sizing-text) "\200b"; display: block; visibility: hidden; }
