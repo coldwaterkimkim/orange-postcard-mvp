@@ -18,6 +18,7 @@ await cp('mock/style.css', out + '/build/mock.css');
 await cp('mock/postcode.html', out + '/build/mock-postcode.html');
 await cp('mock/home.css', out + '/build/mock-home.css');
 await cp('mock/lookup.css', out + '/build/mock-lookup.css');
+await cp('mock/admin.css', out + '/build/mock-admin.css');
 
 // Reuse the landing markup. Only its local UI scripts run on the development home.
 const homeScripts = new Set(['marquee.js', 'carousel.js', 'main.js']);
@@ -42,7 +43,7 @@ const home = (await readFile('index.html', 'utf8'))
 await writeFile(out + '/index.html', home);
 const writer = await readFile('write/index.html', 'utf8');
 const writerStyles = writer.match(/<style>[\s\S]*?<\/style>/)[0];
-const routes = { write: '편지 쓰기', pay: '개발용 결제창', complete: '내 주문', inbox: '개발 메시지함', 'my-postcards': '내 엽서 확인하기' };
+const routes = { write: '편지 쓰기', pay: '개발용 결제창', complete: '내 주문', inbox: '개발 메시지함', 'my-postcards': '내 엽서 확인하기', admin: '관리자' };
 await mkdir(out + '/mock', { recursive: true });
 for (const [page, preview] of Object.entries(recipientLinks)) {
     routes[page] = preview.title;
@@ -70,6 +71,7 @@ ${isWrite ? '<link rel="stylesheet" referrerpolicy="no-referrer" href="https://f
 ${isWrite ? writerStyles : ''}
 <link rel="stylesheet" href="/build/mock.css">
 ${page === 'my-postcards' ? '<link rel="stylesheet" href="/build/mock-lookup.css">' : ''}
+${page === 'admin' ? '<link rel="stylesheet" href="/build/mock-admin.css">' : ''}
 </head><body class="antialiased"><div id="root"></div>
 <script defer src="/build/mock-${isWrite ? 'write' : 'pages'}.js"></script>
 </body></html>`;

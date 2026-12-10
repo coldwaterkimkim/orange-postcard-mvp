@@ -68,7 +68,8 @@ test('legacy links retain their data; copies before or after address registratio
     assert.deepEqual(registered, { status: 200, body: { registered: true } });
     assert.deepEqual(acknowledged, copied);
     assert.deepEqual(await copy(app, buyer.ownerToken), copied);
-    assert.deepEqual(await order(app, buyer.ownerToken), { ...before, addressRegistered: true, recipientLinkCopied: true });
+    assert.deepEqual(await order(app, buyer.ownerToken), { ...before, addressRegistered: true,
+        fulfillmentStatus: 'ready_to_produce', recipientLinkCopied: true });
     for (const path of ['/api/address', '/api/gift-address']) {
         assert.deepEqual(await app.call(path, { token: before.shareToken }), registered);
     }

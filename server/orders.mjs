@@ -1,6 +1,7 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { openLookup } from './lookup.mjs';
+import { openFulfillment } from './fulfillment.mjs';
 import { openInbox } from './inbox.mjs';
 import { openPostcardNumbers } from './postcard-numbers.mjs';
 import { openAddresses } from './addresses.mjs';
@@ -24,9 +25,10 @@ export function openStore(filename, clock = Date.now, smsFrom = null) {
         ) STRICT;
         CREATE INDEX IF NOT EXISTS orders_due ON orders(dueAt) WHERE dueAt IS NOT NULL;
     `);
-    const { numbers, addresses, inbox, lookup } = transaction(() => ({
+    const { numbers, addresses, inbox, fulfillment, lookup } = transaction(() => ({
         numbers: openPostcardNumbers(db, clock),
-        addresses: openAddresses(db),
+        addresses: openAddresses(db, clock),
+        fulfillment: openFulfillment(db, clock, transaction),
         inbox: openInbox(db, smsFrom),
         lookup: openLookup(db, clock, transaction, settleDue, smsFrom),
     }));
@@ -51,7 +53,7 @@ export function openStore(filename, clock = Date.now, smsFrom = null) {
     }
     function markPaid(orderId) {
         const approvedAt = clock();
-        db.prepare("UPDATE orders SET status='paid', dueAt=NULL WHERE orderId=?").run(orderId);
+        db.prepare("UPDATE orders SET status='paid', dueAt=NULL, paymentUpdatedAt=? WHERE orderId=?").run(approvedAt, orderId);
         inbox.capturePaidSender(orderId);
         db.prepare('INSERT INTO order_approvals(orderId,approvedAt) VALUES (?,?)').run(orderId, approvedAt);
         numbers.issue(orderId, approvedAt);
@@ -78,6 +80,7 @@ export function openStore(filename, clock = Date.now, smsFrom = null) {
 
     return {
         lookup,
+        fulfillment,
         create(body) {
             const input = orderInput(body);
             return transaction(() => {
@@ -92,10 +95,10 @@ export function openStore(filename, clock = Date.now, smsFrom = null) {
                     const orderId = randomUUID();
                     const ownerToken = randomBytes(32).toString('hex');
                     db.prepare(`INSERT INTO orders
-                        (orderId,ownerToken,requestId,message,receiverName,receiverPhone,senderName,senderPhone,amount,status)
-                        VALUES (?,?,?,?,?,?,?,?,?,'pending')`)
+                        (orderId,ownerToken,requestId,message,receiverName,receiverPhone,senderName,senderPhone,amount,status,createdAt)
+                        VALUES (?,?,?,?,?,?,?,?,?,'pending',?)`)
                         .run(orderId, ownerToken, input.requestId, input.message, input.receiverName,
-                            input.receiverPhone, input.senderName, input.senderPhone, AMOUNT);
+                            input.receiverPhone, input.senderName, input.senderPhone, AMOUNT, clock());
                     row = byOwner(ownerToken);
                 }
                 return { orderId: row.orderId, ownerToken: row.ownerToken, status: row.status, amount: row.amount };
@@ -105,7 +108,7 @@ export function openStore(filename, clock = Date.now, smsFrom = null) {
             return transaction(() => {
                 settleDue();
                 const { orderId, amount, status, receiverName } = byOwner(token);
-                if (status !== 'paid') return { orderId, amount, status, addressRegistered: false };
+                if (status !== 'paid') return { orderId, amount, status, addressRegistered: false, fulfillmentStatus: null };
                 const order = { orderId, amount, status, receiverName, ...addresses.info(orderId) };
                 const number = numbers.get(orderId);
                 if (number) order.postcardNumber = { ...number };
@@ -157,8 +160,9 @@ export function openStore(filename, clock = Date.now, smsFrom = null) {
                 const row = byOwner(token);
                 if (row.status === 'paid' || row.status === 'processing') return { status: row.status };
                 if (status === 'paid') markPaid(row.orderId);
-                else {
-                    db.prepare('UPDATE orders SET status=?, dueAt=? WHERE orderId=?').run(status, dueAt, row.orderId);
+                else if (row.status !== status) {
+                    db.prepare('UPDATE orders SET status=?, dueAt=?, paymentUpdatedAt=? WHERE orderId=?')
+                        .run(status, dueAt, clock(), row.orderId);
                 }
                 return { status };
             });

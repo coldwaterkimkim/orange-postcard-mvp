@@ -1,5 +1,6 @@
 import { createHash, randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
 import { fields, HttpError, lookupInput } from './input.mjs';
+import { fulfillmentStatus } from './fulfillment.mjs';
 
 const MINUTE = 60_000;
 const CODE_TTL = 3 * MINUTE;
@@ -33,7 +34,8 @@ export function openLookup(db, clock, transaction, settleDue, smsFrom) {
     const removeSession = db.prepare('DELETE FROM lookup_sessions WHERE digest=?');
     const identity = db.prepare('SELECT senderName,senderPhone FROM lookup_sessions WHERE digest=? AND expiresAt>?');
     const paidOrders = db.prepare(`
-        SELECT o.receiverName,o.orderId,o.ownerToken,p.day,p.sequence,a.orderId IS NOT NULL AS addressRegistered
+        SELECT o.receiverName,o.orderId,o.ownerToken,p.day,p.sequence,a.orderId IS NOT NULL AS addressRegistered,
+            a.producedAt,a.shippedAt
         FROM orders o LEFT JOIN order_approvals approval ON approval.orderId=o.orderId
         LEFT JOIN postcard_numbers p ON p.orderId=o.orderId LEFT JOIN addresses a ON a.orderId=o.orderId
         WHERE o.status='paid' AND o.senderPhone=? AND o.senderName=?
@@ -103,8 +105,9 @@ export function openLookup(db, clock, transaction, settleDue, smsFrom) {
                 if (!sender) throw new HttpError(401, '휴대전화 인증이 필요해요.');
                 settleDue();
                 const orders = paidOrders.all(sender.senderPhone, sender.senderName)
-                    .map(({ day, sequence, addressRegistered, ...order }) => ({
+                    .map(({ day, sequence, addressRegistered, producedAt, shippedAt, ...order }) => ({
                         ...order, ...(day && { postcardNumber: { day, sequence } }), addressRegistered: !!addressRegistered,
+                        fulfillmentStatus: fulfillmentStatus('paid', addressRegistered, producedAt, shippedAt),
                     }));
                 return { orders };
             });

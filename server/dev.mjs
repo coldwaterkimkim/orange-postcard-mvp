@@ -3,7 +3,8 @@ import { mkdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { SESSION_SECONDS } from './lookup.mjs';
-import { HttpError } from './input.mjs';
+import { fields, HttpError } from './input.mjs';
+import { adminAuth, ADMIN_SESSION_SECONDS, cliAdminPassword } from './admin-auth.mjs';
 import { networkPolicy } from './network.mjs';
 import { mockPayment } from './mock-payment.mjs';
 import { openStore } from './orders.mjs';
@@ -56,24 +57,47 @@ function routePath(raw) {
     return decoded;
 }
 
-const sessionCookie = 'postcard_lookup';
+const lookupSession = { cookie: 'postcard_lookup', path: '/api/lookup', seconds: SESSION_SECONDS };
+const adminSession = { cookie: 'postcard_admin', path: '/api/admin', seconds: ADMIN_SESSION_SECONDS };
 
-function sessionToken(req) {
+function sessionToken(req, { cookie } = lookupSession) {
     const match = (req.headers.cookie || '').split(';').map(part => part.trim())
-        .find(part => part.startsWith(sessionCookie + '='))?.slice(sessionCookie.length + 1);
+        .find(part => part.startsWith(cookie + '='))?.slice(cookie.length + 1);
     return match && /^[a-f0-9]{64}$/.test(match) ? match : undefined;
 }
 
-function setSession(res, token) {
-    res.setHeader('Set-Cookie', sessionCookie + '=' + (token || '') +
-        '; Path=/api/lookup; HttpOnly; SameSite=Strict; Max-Age=' + (token ? SESSION_SECONDS : 0));
+function setSession(res, token, { cookie, path, seconds } = lookupSession) {
+    res.setHeader('Set-Cookie', cookie + '=' + (token || '') +
+        '; Path=' + path + '; HttpOnly; SameSite=Strict; Max-Age=' + (token ? seconds : 0));
 }
 
-async function api(req, res, path, store) {
+async function adminApi(req, res, path, fulfillment, auth) {
+    const token = sessionToken(req, adminSession);
+    if (req.method === 'POST' && path === '/api/admin/login') {
+        setSession(res, auth.login(await readJson(req), token), adminSession);
+        return { ok: true };
+    }
+    const body = req.method === 'POST' ? await readJson(req) : undefined;
+    auth.requireSession(token);
+    if (req.method === 'POST' && path === '/api/admin/logout') {
+        fields(body, []);
+        auth.logout(token);
+        setSession(res, null, adminSession);
+        return { ok: true };
+    }
+    if (req.method === 'GET' && path === '/api/admin/orders') return fulfillment.list();
+    const match = /^\/api\/admin\/orders\/([^/]+)(?:\/(produce|ship))?$/.exec(path);
+    if (match && !match[2] && req.method === 'GET') return fulfillment.detail(match[1]);
+    if (match && match[2] && req.method === 'POST') return fulfillment.advance(match[1], match[2], body);
+    throw new HttpError(404, '요청 경로를 확인해 주세요.');
+}
+
+async function api(req, res, path, store, auth) {
     if (req.url.includes('?')) throw new HttpError(400, '요청 경로를 확인해 주세요.');
     if (req.headers['sec-fetch-site'] && !['same-origin', 'none'].includes(req.headers['sec-fetch-site'])) {
         throw new HttpError(403, '같은 사이트에서 요청해 주세요.');
     }
+    if (path.startsWith('/api/admin/')) return adminApi(req, res, path, store.fulfillment, auth);
     if (req.method === 'POST' && path === '/api/lookup/start') {
         return store.lookup.start(await readJson(req), req.socket.remoteAddress);
     }
@@ -141,9 +165,10 @@ function stop(server) {
 }
 
 export async function start({ host = '0.0.0.0', port = 8000, filename = resolve(project, '.postcard-local/orders.sqlite'),
-    roots = [resolve(project, 'dist-dev'), resolve(project, 'dist')], shareOrigin, smsFrom = null, clock = Date.now } = {}) {
+    roots = [resolve(project, 'dist-dev'), resolve(project, 'dist')], shareOrigin, smsFrom = null, adminPassword, clock = Date.now } = {}) {
     if (filename !== ':memory:') mkdirSync(dirname(filename), { recursive: true, mode: 0o700 });
     const store = openStore(filename, clock, smsFrom);
+    const auth = adminAuth(adminPassword, clock);
     let policy;
     let helperPolicy;
     const helper = createServer(requestLimits, async (req, res) => {
@@ -164,7 +189,10 @@ export async function start({ host = '0.0.0.0', port = 8000, filename = resolve(
             const path = routePath(req.url);
             const inboxPath = /^\/(?:api\/)?inbox(?:\/|$)/.test(path);
             if (inboxPath && !context.local) throw new HttpError(403, '테스트 수신함은 이 Mac에서만 열 수 있어요.');
-            if (path.startsWith('/api/')) json(res, 200, await api(req, res, path, store));
+            if (/^\/(?:api\/)?admin(?:\/|$)/.test(path) && !context.local) {
+                throw new HttpError(403, '관리자 화면은 이 Mac에서만 열 수 있어요.');
+            }
+            if (path.startsWith('/api/')) json(res, 200, await api(req, res, path, store, auth));
             else if (req.method === 'GET' || req.method === 'HEAD') await servePublic(req, res, path, context, roots);
             else throw new HttpError(405, '지원하지 않는 요청이에요.');
         } catch (error) {
@@ -196,6 +224,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
     try {
         const app = await start({
             host: process.env.HOST || '0.0.0.0', port: Number(process.env.PORT || 8000),
+            adminPassword: cliAdminPassword(resolve(project, '.postcard-local/admin-password'), process.env.POSTCARD_ADMIN_PASSWORD),
             smsFrom: process.env.POSTCARD_SMS_FROM || null,
             filename: process.env.POSTCARD_DB || undefined, shareOrigin: process.env.POSTCARD_SHARE_ORIGIN || undefined,
         });

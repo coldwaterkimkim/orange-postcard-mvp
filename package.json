@@ -9,7 +9,7 @@
     "preview": "python3 -m http.server 8000 --bind 127.0.0.1 --directory dist",
     "dev": "npm run build && npm run build:dev --if-present && node --env-file-if-exists=.postcard-local/sms.env server/dev.mjs",
     "test:server": "node --test server/tests/*.test.mjs",
-    "test:mock": "npm run build && npm run build:dev && npm run test:server && node --test scripts/mock-order-flow.test.mjs"
+    "test:mock": "npm run build && npm run build:dev && npm run test:server && node --test scripts/*.test.mjs"
   },
   "dependencies": {
     "emoji-regex": "10.6.0",

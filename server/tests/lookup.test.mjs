@@ -73,7 +73,8 @@ test('localhost delivers the mock code; the lookup session lists only this sende
         const expected = i === 0 ? recent : first;
         assert.deepEqual(order, {
             orderId: expected.orderId, ownerToken: expected.ownerToken, receiverName: i === 0 ? '최근' : '먼저',
-            addressRegistered: i !== 0, postcardNumber: (await app.call('/api/order', { token: expected.ownerToken })).body.postcardNumber,
+            addressRegistered: i !== 0, fulfillmentStatus: i === 0 ? 'awaiting_address' : 'ready_to_produce',
+            postcardNumber: (await app.call('/api/order', { token: expected.ownerToken })).body.postcardNumber,
         });
     }
     assert.equal((await app.call('/api/lookup/orders', { token: shareToken })).status, 401);
@@ -91,6 +92,26 @@ test('localhost delivers the mock code; the lookup session lists only this sende
     assert.equal(logout.status, 200);
     assert.match(logout.headers.get('set-cookie'), /Max-Age=0/);
     assert.equal((await list(app, other.cookie)).status, 401);
+});
+
+test('authenticated sender lookup follows actual production and shipment without exposing operator details', async t => {
+    const password = 'synthetic-operator-password';
+    const app = await fixture(t, { smsFrom, adminPassword: password });
+    const buyer = await app.create();
+    await app.pay(buyer.ownerToken, 'approve');
+    await app.call('/api/address', { token: buyer.ownerToken, body: { postcode: '00000', baseAddress: '시험로', detailAddress: '' } });
+    const { cookie } = await verify(app, await getCode(app));
+    const login = await fetch(app.origin + '/api/admin/login', { method: 'POST',
+        headers: { Origin: app.origin, 'Content-Type': 'application/json' }, body: JSON.stringify({ password }) });
+    const headers = { Cookie: login.headers.get('set-cookie').split(';')[0] };
+    const path = '/api/admin/orders/' + buyer.orderId;
+    assert.equal((await app.call(path, { headers: { Cookie: cookie } })).status, 401);
+    const before = (await list(app, cookie)).body.orders[0];
+    assert.equal(before.fulfillmentStatus, 'ready_to_produce');
+    for (const [action, fulfillmentStatus] of [['produce', 'ready_to_ship'], ['ship', 'shipped']]) {
+        assert.equal((await app.call(path + '/' + action, { headers, body: {} })).status, 200);
+        assert.deepEqual((await list(app, cookie)).body, { orders: [{ ...before, fulfillmentStatus }] });
+    }
 });
 
 test('resend and guessing limits survive restarts; expiry and consumption use the server clock', async t => {

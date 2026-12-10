@@ -65,7 +65,7 @@ test('simultaneous owner and shared submissions save only the first address and 
         assert.ok(competing.some(value => value.detailAddress === stored[0].detailAddress));
     } finally { db.close(); }
     const state = (await app.call('/api/order', { token: ownerToken })).body;
-    assert.deepEqual(Object.keys(state).sort(), ['addressRegistered', 'amount', 'orderId', 'postcardNumber', 'receiverName', 'shareToken', 'status']);
+    assert.deepEqual(Object.keys(state).sort(), ['addressRegistered', 'amount', 'fulfillmentStatus', 'orderId', 'postcardNumber', 'receiverName', 'shareToken', 'status']);
     assert.match(state.postcardNumber.day, /^\d{4}-\d{2}-\d{2}$/);
     assert.equal(state.postcardNumber.sequence, 1);
     assert.equal(state.addressRegistered, true);

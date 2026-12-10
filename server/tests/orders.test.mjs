@@ -27,7 +27,7 @@ test('concurrent checkout retries share one durable order and the server owns pr
     const db = new DatabaseSync(app.filename, { readOnly: true });
     try { assert.equal(db.prepare('SELECT COUNT(*) AS n FROM orders').get().n, 1); } finally { db.close(); }
     assert.deepEqual((await app.call('/api/order', { token: order.ownerToken })).body,
-        { orderId: order.orderId, status: 'pending', amount: 3900, addressRegistered: false });
+        { orderId: order.orderId, status: 'pending', amount: 3900, addressRegistered: false, fulfillmentStatus: null });
 });
 
 test('validates handwriting, contacts, body size, request ID and owner before payment', async t => {
@@ -90,7 +90,8 @@ test('rejects foreign origins, hosts, cross-site browser requests and non-JSON w
 test('a second CLI exits with a concise occupied-port error', async t => {
     const app = await fixture(t);
     const child = spawnSync(process.execPath, ['server/dev.mjs'], {
-        env: { ...process.env, HOST: '127.0.0.1', PORT: String(app.port), POSTCARD_DB: join(app.root, 'second.sqlite') },
+        env: { ...process.env, HOST: '127.0.0.1', PORT: String(app.port), POSTCARD_DB: join(app.root, 'second.sqlite'),
+            POSTCARD_ADMIN_PASSWORD: 'synthetic-test-password' },
         encoding: 'utf8', timeout: 3000,
     });
     assert.equal(child.status, 1);

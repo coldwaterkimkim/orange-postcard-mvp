@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { api, orderPath, won } from './client.js';
-import { SenderAddress, useAddressStatus } from './address.jsx';
+import { SenderAddress } from './address.jsx';
+import { fulfillmentState, fulfillmentStates } from './fulfillment.js';
+import { useVisibleRefresh } from './visible-refresh.js';
 import { ShareOptions } from './share.jsx';
 import { forgetPendingOrder } from './pending-orders.js';
 import { finishPaidDraft, rememberRetry } from './draft.js';
@@ -11,11 +13,14 @@ const statuses = {
     failed: '결제 실패', cancelled: '결제 취소',
 };
 
-export function useOrder(token) {
+export function useOrder(token, watchPaid = false) {
     const [order, setOrder] = useState(null);
     const [error, setError] = useState('');
     const controller = useRef(null);
-    const refresh = useCallback(async () => {
+    const finalizedDraft = useRef(null);
+    const cancelRead = useCallback(() => controller.current?.abort(), []);
+    const refresh = useCallback(async (background = false) => {
+        if (background === true && (document.hidden || (controller.current && !controller.current.signal.aborted))) return;
         controller.current?.abort();
         if (!token) {
             setError('링크의 뒷부분이 빠졌어요. 받은 링크 전체를 다시 열어 주세요.');
@@ -26,43 +31,50 @@ export function useOrder(token) {
         try {
             const next = await api('order', { token, signal: request.signal });
             if (request.signal.aborted) return;
-            setOrder(current => current?.orderId === next.orderId && current.addressRegistered && next.status === 'paid'
-                ? { ...next, addressRegistered: true } : next);
+            setOrder(current => {
+                if (current?.orderId === next.orderId && next.status === 'paid') {
+                    const previous = fulfillmentState(current);
+                    if (fulfillmentStates.indexOf(previous) > fulfillmentStates.indexOf(fulfillmentState(next))) {
+                        return { ...next, addressRegistered: true, fulfillmentStatus: previous };
+                    }
+                }
+                return next;
+            });
             setError('');
-            if (next.status === 'paid') finishPaidDraft(token, next.orderId);
+            if (next.status === 'paid' && finalizedDraft.current !== next.orderId) {
+                finishPaidDraft(token, next.orderId);
+                finalizedDraft.current = next.orderId;
+            }
             return next;
         } catch (e) {
             if (!request.signal.aborted) {
                 if ([401, 403, 404].includes(e.status)) setOrder(null);
                 setError(e.message);
             }
+        } finally {
+            if (controller.current === request) controller.current = null;
         }
     }, [token]);
 
     useEffect(() => {
-        refresh();
-        function visible() { if (!document.hidden) refresh(); }
-        document.addEventListener('visibilitychange', visible);
-        window.addEventListener('pageshow', refresh);
-        return () => {
-            controller.current?.abort();
-            document.removeEventListener('visibilitychange', visible);
-            window.removeEventListener('pageshow', refresh);
-        };
-    }, [refresh]);
+        if (!document.hidden) refresh();
+        return cancelRead;
+    }, [refresh, cancelRead]);
 
-    useEffect(() => {
-        if (order?.status !== 'processing' || error) return;
-        const timer = setTimeout(refresh, 1000);
-        return () => clearTimeout(timer);
-    }, [order, refresh, error]);
+    const interval = order?.status === 'processing' ? 1000 : watchPaid && order?.status === 'paid' ? 3000 : null;
+    useVisibleRefresh(refresh, cancelRead, interval);
 
     function rememberGiftMessage(giftMessage) {
         // A GET started before the confirmed edit must not restore the older wording.
         controller.current?.abort();
         setOrder(current => current && { ...current, giftMessage });
     }
-    return { order, error, refresh, rememberGiftMessage };
+    function markAddressRegistered() {
+        setOrder(current => current && { ...current, addressRegistered: true,
+            fulfillmentStatus: fulfillmentState(current) === 'awaiting_address' ? 'ready_to_produce' : fulfillmentState(current),
+        });
+    }
+    return { order, error, refresh, rememberGiftMessage, markAddressRegistered };
 }
 
 export function OrderIssue({ error, retry }) {
@@ -119,23 +131,19 @@ export function Pay({ token }) {
     </>;
 }
 
-function OrderProgress({ addressRegistered }) {
-    const steps = [
-        ['작성', '완료'],
-        ['결제', '완료'],
-        ['주소 등록', addressRegistered ? '완료' : '현재'],
-        ['제작', addressRegistered ? '현재' : '예정'],
-        ['발송', '예정'],
-    ];
+function OrderProgress({ stage }) {
+    const completed = 2 + fulfillmentStates.indexOf(stage);
+    const current = stage === 'awaiting_address' || stage === 'ready_to_produce' ? completed : null;
     return <ol className="paid-progress" role="list" aria-label="엽서 진행 상황">
-        {steps.map(([label, status]) => (
-            <li key={label} aria-label={`${label} ${status}`}
+        {['작성', '결제', '주소 등록', '제작', '발송'].map((label, index) => {
+            const status = index < completed ? '완료' : index === current ? '현재' : '예정';
+            return <li key={label} aria-label={`${label} ${status}`}
                 aria-current={status === '현재' ? 'step' : undefined}
                 className={status === '완료' ? 'is-complete' : undefined}>
                 <span className="progress-marker" aria-hidden="true">{status === '완료' && '✓'}</span>
                 <span className="progress-label">{label}</span>
-            </li>
-        ))}
+            </li>;
+        })}
     </ol>;
 }
 
@@ -187,27 +195,45 @@ function useRecipientLinkCopied(token, orderId, recorded) {
     return { copied: recorded || status !== 'initial', markCopied };
 }
 
-function PaidOrder({ token, order, error, refresh, backLink, rememberGiftMessage }) {
-    const address = useAddressStatus(token, order.addressRegistered);
+function PaidOrder({ token, order, error, refresh, backLink, rememberGiftMessage, markAddressRegistered }) {
+    const stage = fulfillmentState(order);
+    const registered = stage !== 'awaiting_address';
+    const shipping = stage === 'ready_to_ship';
+    const shipped = stage === 'shipped';
     const { copied, markCopied } = useRecipientLinkCopied(token, order.orderId, order.recipientLinkCopied === true);
     const focusTarget = useRef(null);
-    const wasRegistered = useRef(address.registered);
+    const wasRegistered = useRef(registered);
     const addressDraft = useRef(null);
 
     useEffect(() => {
-        if (address.registered && !wasRegistered.current) focusTarget.current?.focus();
-        wasRegistered.current = address.registered;
-    }, [address.registered]);
+        if (registered && !wasRegistered.current) focusTarget.current?.focus();
+        wasRegistered.current = registered;
+    }, [registered]);
 
     useEffect(() => {
-        if (address.registered === true) {
+        if (registered) {
             addressDraft.current = null;
             forgetPendingOrder(token);
         }
-    }, [address.registered, token]);
+    }, [registered, token]);
 
-    const issue = error || address.error;
-    const retry = error ? refresh : address.refresh;
+    let step = '결제는 끝! 주소 입력만 남았어요.';
+    let heading = copied ? <>{recipientLabel(order.receiverName, '의')} 주소 입력을 <br />기다리고 있어요.</>
+        : <>{recipientLabel(order.receiverName)} 엽서를 전달할 주소를 <br />입력해 주세요.</>;
+    let description = '주소가 등록되면 바로 보내드릴게요.';
+    if (shipped) {
+        step = '발송 완료';
+        heading = '엽서를 발송했어요';
+        description = <>{recipientLabel(order.receiverName)} 우편으로 전달될 예정이에요.</>;
+    } else if (shipping) {
+        step = '제작 완료 · 발송 대기';
+        heading = '엽서 제작을 마쳤어요';
+        description = '우편으로 발송할 준비를 하고 있어요.';
+    } else if (registered) {
+        step = '모든 단계가 끝났어요!';
+        heading = <>{recipientLabel(order.receiverName)} 엽서를 전달해드릴게요.</>;
+        description = <>제작 후 전달 완료까지 2~3일이 걸릴 예정이에요.<br />완료 시 안내 문자를 보내드릴게요.</>;
+    }
     return <article className="paid-order">
         <header>
             <div className="paid-topline">
@@ -220,37 +246,30 @@ function PaidOrder({ token, order, error, refresh, backLink, rememberGiftMessage
             <p className="paid-receipt"><span>결제 완료 · 엽서 1장</span><strong>{won(order.amount)}</strong></p>
         </header>
         <div className="paid-intro">
-            <p className="paid-step">{address.registered ? '모든 단계가 끝났어요!' : '결제는 끝! 주소 입력만 남았어요.'}</p>
-            <h1 className={address.registered ? undefined : 'paid-entry-title'}
-                ref={address.registered ? focusTarget : undefined} tabIndex={-1}>
-                {address.registered
-                    ? <>{recipientLabel(order.receiverName)} 엽서를 전달해드릴게요.</>
-                    : copied ? <>{recipientLabel(order.receiverName, '의')} 주소 입력을 <br />기다리고 있어요.</>
-                        : <>{recipientLabel(order.receiverName)} 엽서를 전달할 주소를 <br />입력해 주세요.</>}
-            </h1>
-            <OrderProgress addressRegistered={address.registered} />
-            <p className="paid-description">{address.registered
-                ? <>제작 후 전달 완료까지 2~3일이 걸릴 예정이에요.<br />완료 시 안내 문자를 보내드릴게요.</>
-                : '주소가 등록되면 바로 보내드릴게요.'}</p>
+            <p className="paid-step">{step}</p>
+            <h1 className={registered ? undefined : 'paid-entry-title'}
+                ref={registered ? focusTarget : undefined} tabIndex={-1}>{heading}</h1>
+            <OrderProgress stage={stage} />
+            <p className="paid-description">{description}</p>
         </div>
-        {!address.registered && issue && <OrderIssue error={issue} retry={retry} />}
-        {address.registered === false && <>
+        {error && <OrderIssue error={error} retry={refresh} />}
+        {!registered && <>
             <section className="paid-address" aria-labelledby="paid-address-title">
                 <h2 id="paid-address-title">주소를 아시나요? 바로 입력해주세요!</h2>
-                <SenderAddress token={token} onRegistered={address.markRegistered}
+                <SenderAddress token={token} onRegistered={markAddressRegistered}
                     draft={addressDraft} triggerRef={focusTarget} />
             </section>
             <ShareOptions ownerToken={token} shareToken={order.shareToken} giftMessage={order.giftMessage}
                 onSaved={rememberGiftMessage} onCopied={markCopied} />
         </>}
-        {address.registered && <div className="paid-result">
+        {registered && <div className="paid-result">
             <a className="postcard-cta action paid-home" href="/">홈으로 가기</a>
         </div>}
     </article>;
 }
 
 export function Complete({ token }) {
-    const { order, error, refresh, rememberGiftMessage } = useOrder(token);
+    const { order, error, refresh, rememberGiftMessage, markAddressRegistered } = useOrder(token, true);
     const fromList = new URLSearchParams(location.search).get('from') === 'my-postcards';
     const backLink = <a className="paid-back" href={fromList ? '/my-postcards/' : '/'}>
         <span>{fromList ? '목록으로 돌아가기' : '홈으로'}</span>
@@ -258,5 +277,5 @@ export function Complete({ token }) {
     if (!order) return <>{fromList && backLink}<h1>내 주문</h1><OrderIssue error={error} retry={refresh} /></>;
     if (order.status !== 'paid') return <>{fromList && backLink}<h1>{statuses[order.status]}</h1><a className="secondary" href={orderPath('pay', token)}>결제창 열기</a></>;
     return <PaidOrder key={order.orderId} token={token} order={order} error={error} refresh={refresh} backLink={backLink}
-        rememberGiftMessage={rememberGiftMessage} />;
+        rememberGiftMessage={rememberGiftMessage} markAddressRegistered={markAddressRegistered} />;
 }

@@ -2,6 +2,8 @@ import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from
 import { contactReady, displayPhone, NameField, PhoneField } from '../write/phone-field.jsx';
 import { api, orderPath } from './client.js';
 import { orderNumberLabel, recipientLabel } from './order-label.js';
+import { customerStageLabels, fulfillmentState } from './fulfillment.js';
+import { useVisibleRefresh } from './visible-refresh.js';
 
 const scrollKey = 'postcard.lookup.scroll';
 const digitCode = /^\d{6}$/;
@@ -114,11 +116,12 @@ function OrderList({ orders, onEdit, loggingOut }) {
     return <ul className="lookup-orders" aria-label="보낸 엽서" role="list">
         {orders.map(order => {
             const url = new URL(orderPath('complete', order.ownerToken), location.origin);
+            const stage = fulfillmentState(order);
             url.searchParams.set('from', 'my-postcards');
             return <li key={order.orderId}><a href={url.pathname + url.search + url.hash} onClick={rememberPosition}>
                 <strong>{recipientLabel(order.receiverName)}</strong>
-                <span className={order.addressRegistered ? 'lookup-status' : 'lookup-status needs-address'}>
-                    <span className="lookup-state">{order.addressRegistered ? '제작 단계' : '주소 입력 필요'}</span>
+                <span className={stage === 'awaiting_address' ? 'lookup-status needs-address' : 'lookup-status'}>
+                    <span className="lookup-state">{customerStageLabels[stage]}</span>
                     <span className="lookup-arrow" aria-hidden="true" />
                 </span>
                 <span className="lookup-date">{orderNumberLabel(order)}</span>
@@ -139,27 +142,29 @@ export function MyPostcards() {
     const moveFocus = useRef(false);
     const returnPosition = useRef(null);
 
-    const refresh = useCallback(async () => {
-        if (logoutRequest.current) return;
+    const cancelRead = useCallback(() => read.current?.abort(), []);
+    const refresh = useCallback(async (background = false) => {
+        if (logoutRequest.current || (background === true && (document.hidden || (read.current && !read.current.signal.aborted)))) return;
         read.current?.abort();
         const current = new AbortController();
         read.current = current;
-        setRefreshing(true);
-        setError('');
+        if (background !== true) setRefreshing(true);
         try {
             const result = await api('lookup/orders', { signal: current.signal });
             if (current.signal.aborted) return;
             setOrders(result.orders);
+            setError('');
             setScreen('orders');
         } catch (e) {
             if (current.signal.aborted) return;
-            setOrders([]);
             if (e.status === 401) {
                 returnPosition.current = null;
+                setOrders([]);
+                setError('');
                 setScreen('verify');
             } else {
                 setError(e.message);
-                setScreen('error');
+                setScreen(current => current === 'orders' ? current : 'error');
             }
         } finally {
             if (read.current === current) { read.current = null; setRefreshing(false); }
@@ -168,11 +173,10 @@ export function MyPostcards() {
 
     useEffect(() => {
         returnPosition.current = takePosition();
-        refresh();
+        if (!document.hidden) refresh();
         function resume(event) {
             if (!event.persisted) return;
             returnPosition.current = takePosition();
-            refresh();
         }
         window.addEventListener('pageshow', resume);
         return () => {
@@ -182,13 +186,7 @@ export function MyPostcards() {
         };
     }, [refresh]);
 
-    useEffect(() => {
-        if (screen !== 'orders') return;
-        function visible() { if (!document.hidden) refresh(); }
-        // Coming back from order details or another tab can change the address or the session.
-        document.addEventListener('visibilitychange', visible);
-        return () => document.removeEventListener('visibilitychange', visible);
-    }, [screen, refresh]);
+    useVisibleRefresh(refresh, cancelRead, screen === 'orders' ? 3000 : null, screen !== 'verify' && !loggingOut);
 
     useLayoutEffect(() => {
         if (moveFocus.current) {

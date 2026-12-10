@@ -1,11 +1,12 @@
 import { recipientLinks } from '../mock/recipient-links.mjs';
+import { fulfillmentStatus } from './fulfillment.mjs';
 import { HttpError, fields, giftMessageInput, singleLine } from './input.mjs';
 
 function customMessage({ title, description }) {
     return title === null ? {} : { giftMessage: { title, description } };
 }
 
-export function openAddresses(db) {
+export function openAddresses(db, clock) {
     db.exec(`
         CREATE TABLE IF NOT EXISTS address_links (
             orderId TEXT PRIMARY KEY REFERENCES orders(orderId), shareToken TEXT NOT NULL UNIQUE
@@ -26,7 +27,15 @@ export function openAddresses(db) {
     if (!db.prepare("SELECT 1 FROM pragma_table_info('address_links') WHERE name='recipientLinkCopied'").get()) {
         db.exec('ALTER TABLE address_links ADD COLUMN recipientLinkCopied INTEGER NOT NULL DEFAULT 0 CHECK(recipientLinkCopied IN (0,1))');
     }
-    const link = db.prepare(`SELECT l.shareToken,l.recipientLinkCopied,g.title,g.description FROM address_links l
+    // Imported addresses are ready for production; their original registration time can be unknown.
+    if (!db.prepare("SELECT 1 FROM pragma_table_info('addresses') WHERE name='readyAt'").get()) {
+        db.exec(`ALTER TABLE addresses ADD COLUMN readyAt INTEGER;
+            ALTER TABLE addresses ADD COLUMN producedAt INTEGER;
+            ALTER TABLE addresses ADD COLUMN shippedAt INTEGER CHECK(shippedAt IS NULL OR producedAt IS NOT NULL)`);
+    }
+    const link = db.prepare(`SELECT l.shareToken,l.recipientLinkCopied,g.title,g.description,
+        a.orderId IS NOT NULL AS registered,a.producedAt,a.shippedAt FROM address_links l
+        LEFT JOIN addresses a ON a.orderId=l.orderId
         LEFT JOIN gift_messages g ON g.orderId=l.orderId WHERE l.orderId=?`);
     const markCopied = db.prepare('UPDATE address_links SET recipientLinkCopied=1 WHERE orderId=? AND recipientLinkCopied=0');
     const giftState = db.prepare(`SELECT a.orderId IS NOT NULL AS registered,g.title,g.description
@@ -57,7 +66,8 @@ export function openAddresses(db) {
         },
         info(orderId) {
             const row = link.get(orderId);
-            const info = { shareToken: row.shareToken, addressRegistered: isRegistered(orderId), ...customMessage(row) };
+            const info = { shareToken: row.shareToken, addressRegistered: !!row.registered,
+                fulfillmentStatus: fulfillmentStatus('paid', row.registered, row.producedAt, row.shippedAt), ...customMessage(row) };
             if (row.recipientLinkCopied) info.recipientLinkCopied = true;
             return info;
         },
@@ -92,8 +102,8 @@ export function openAddresses(db) {
             const detailAddress = singleLine(body.detailAddress, 160, false);
             if (!/^\d{5}$/.test(postcode)) throw new HttpError(400, '우편번호 5자리를 확인해 주세요.');
             // Both links can submit concurrently. Once saved, even a retry with different data reveals only registration.
-            db.prepare(`INSERT INTO addresses (orderId,postcode,baseAddress,detailAddress)
-                VALUES (?,?,?,?) ON CONFLICT(orderId) DO NOTHING`).run(orderId, postcode, baseAddress, detailAddress);
+            db.prepare(`INSERT INTO addresses (orderId,postcode,baseAddress,detailAddress,readyAt)
+                VALUES (?,?,?,?,?) ON CONFLICT(orderId) DO NOTHING`).run(orderId, postcode, baseAddress, detailAddress, clock());
             return { registered: true };
         },
     };
