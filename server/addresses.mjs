@@ -23,8 +23,12 @@ export function openAddresses(db) {
             SELECT orderId,lower(hex(randomblob(32))) FROM orders
             WHERE status='paid' AND orderId NOT IN (SELECT orderId FROM address_links);
     `);
-    const link = db.prepare(`SELECT l.shareToken,g.title,g.description FROM address_links l
+    if (!db.prepare("SELECT 1 FROM pragma_table_info('address_links') WHERE name='recipientLinkCopied'").get()) {
+        db.exec('ALTER TABLE address_links ADD COLUMN recipientLinkCopied INTEGER NOT NULL DEFAULT 0 CHECK(recipientLinkCopied IN (0,1))');
+    }
+    const link = db.prepare(`SELECT l.shareToken,l.recipientLinkCopied,g.title,g.description FROM address_links l
         LEFT JOIN gift_messages g ON g.orderId=l.orderId WHERE l.orderId=?`);
+    const markCopied = db.prepare('UPDATE address_links SET recipientLinkCopied=1 WHERE orderId=? AND recipientLinkCopied=0');
     const giftState = db.prepare(`SELECT a.orderId IS NOT NULL AS registered,g.title,g.description
         FROM address_links l JOIN orders o ON o.orderId=l.orderId AND o.status='paid'
         LEFT JOIN addresses a ON a.orderId=l.orderId
@@ -53,7 +57,13 @@ export function openAddresses(db) {
         },
         info(orderId) {
             const row = link.get(orderId);
-            return { shareToken: row.shareToken, addressRegistered: isRegistered(orderId), ...customMessage(row) };
+            const info = { shareToken: row.shareToken, addressRegistered: isRegistered(orderId), ...customMessage(row) };
+            if (row.recipientLinkCopied) info.recipientLinkCopied = true;
+            return info;
+        },
+        markRecipientLinkCopied(orderId) {
+            markCopied.run(orderId);
+            return { recipientLinkCopied: true };
         },
         giftAddress(token) {
             const row = giftState.get(token);

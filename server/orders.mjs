@@ -113,6 +113,14 @@ export function openStore(filename, clock = Date.now, smsFrom = null) {
             });
         },
         giftAddress: addresses.giftAddress,
+        markRecipientLinkCopied(token, body) {
+            fields(body, []);
+            return transaction(() => {
+                const { orderId, status } = byOwner(token);
+                if (status !== 'paid') throw new HttpError(409, '결제 완료 후 링크 복사를 기록할 수 있어요.');
+                return addresses.markRecipientLinkCopied(orderId);
+            });
+        },
         saveGiftMessage(token, body) {
             return transaction(() => {
                 const { orderId, status } = byOwner(token);
