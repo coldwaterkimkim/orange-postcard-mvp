@@ -277,23 +277,26 @@ export function AddressFinish({ title, description, children }) {
     </section>;
 }
 
-function RecipientScreen({ page, message, showForm, token, onRegistered }) {
+function RecipientScreen({ page, message, showForm, token, onRegistered, preview, editButton, children }) {
     const { title, description } = message;
+    const form = showForm && <AddressForm token={token} onRegistered={onRegistered} />;
     return <div className="recipient-screen">
         <header className="recipient-intro">
-            <img src={recipientLinks[page].image} alt="" />
-            <h1>{title}</h1>
-            <p className="intro">{description}</p>
+            <div className="recipient-intro-top"><img src={recipientLinks[page].image} alt="" />{editButton}</div>
+            {children || <>
+                <h1 className="recipient-title">{title}</h1>
+                <p className="intro recipient-description">{description}</p>
+            </>}
         </header>
-        {showForm && <AddressForm token={token} onRegistered={onRegistered} />}
+        {preview ? <div inert="" aria-hidden="true">{form}</div> : form}
     </div>;
 }
 
-export function RecipientPreview({ page, message = recipientLinks[page] }) {
+export function RecipientPreview({ page, message = recipientLinks[page], editButton, children }) {
     return <figure className="recipient-preview">
-        <figcaption>받는 분이 링크를 열면</figcaption>
-        <div className="recipient-preview-frame" role="img" aria-label={message.title + ' ' + message.description}>
-            <div inert="" aria-hidden="true"><RecipientScreen page={page} message={message} showForm /></div>
+        <figcaption>받는 분이 링크를 열면, 아래 화면으로 보여요.</figcaption>
+        <div className="recipient-preview-frame">
+            <RecipientScreen page={page} message={message} showForm preview editButton={editButton}>{children}</RecipientScreen>
         </div>
     </figure>;
 }

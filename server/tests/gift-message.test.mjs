@@ -84,20 +84,32 @@ test('only the paid owner can edit and only its gift link reads the text; other 
     assert.deepEqual(await app.call('/api/inbox'), mailbox);
 });
 
-test('gift fields are single-line trimmed text with UTF-16 limits; rejected edits keep the previous message', async t => {
+test('long gift titles and multiline descriptions round-trip with LF; invalid edits preserve the saved text', async t => {
     const app = await fixture(t);
     const { ownerToken, shareToken } = await paid(app);
-    const limit = { title: '🍊'.repeat(20), description: '🍊'.repeat(60) };
-    assert.deepEqual(await edit(app, ownerToken, { title: ' ' + limit.title, description: limit.description + ' ' }),
-        { status: 200, body: { giftMessage: limit } });
-    for (const bad of [null, [], {}, { title: '', description: '유효' }, { ...limit, description: '  ' },
-        { ...limit, title: 3 }, { title: '제목' }, { ...limit, description: limit.description + '가' },
-        { ...limit, title: limit.title + 'a' }, { ...limit, title: '두\n줄' }, { ...limit, description: '끝\r' },
-        { ...limit, title: '칸\t사이' }, { ...limit, description: '별도\u2028줄' }, { ...limit, title: '새\u2029단락' },
-        { ...limit, title: '\ud83c' }]) {
+    const title = '깜짝 선물 🍊 '.repeat(30).trim();
+    const paragraph = '손글씨 엽서에 담아 보낼 이야기. '.repeat(40).trim();
+    const saved = { title, description: paragraph + '\n\n  둘째 문단\n마지막 줄' };
+    const input = { title: '  ' + title, description: paragraph + '\r\n\r\n  둘째 문단\n마지막 줄  ' };
+    assert.deepEqual(await edit(app, ownerToken, input), { status: 200, body: { giftMessage: saved } });
+    assert.deepEqual((await order(app, ownerToken)).body.giftMessage, saved);
+    for (const bad of [null, [], {}, { title: '', description: '유효' }, { ...message, description: ' \r\n ' },
+        { ...message, title: 3 }, { title: '제목' }, { ...message, title: '두\n줄' }, { ...message, title: '끝\r\n' },
+        { ...message, description: '끝\r' }, { ...message, description: '문자\u0000사이' }, { ...message, title: '칸\t사이' },
+        { ...message, description: '별도\u2028줄' }, { ...message, title: '새\u2029단락' }, { ...message, title: '\ud83c' }]) {
         assert.equal((await edit(app, ownerToken, bad)).status, 400);
     }
-    assert.deepEqual((await gift(app, shareToken)).body, { registered: false, giftMessage: limit });
+    assert.deepEqual((await gift(app, shareToken)).body, { registered: false, giftMessage: saved });
+});
+
+test('gift writes accept an 8192-byte JSON body and reject the next byte without changing the message', async t => {
+    const app = await fixture(t);
+    const { ownerToken, shareToken } = await paid(app);
+    const body = { title: '🍊', description: '편지\n'.repeat(600) };
+    body.description += 'a'.repeat(8192 - Buffer.byteLength(JSON.stringify(body)));
+    assert.deepEqual(await edit(app, ownerToken, body), { status: 200, body: { giftMessage: body } });
+    assert.equal((await edit(app, ownerToken, { ...body, description: body.description + 'b' })).status, 413);
+    assert.deepEqual((await gift(app, shareToken)).body, { registered: false, giftMessage: body });
 });
 
 test('a database predating custom messages keeps its links and default OG; replacements survive a restart', async t => {

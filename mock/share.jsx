@@ -71,6 +71,8 @@ function ShareDialog({ shareToken, giftMessage, saving, onSave, triggerRef, onCl
     const [giftDraft, setGiftDraft] = useState(null);
     const [editing, setEditing] = useState(false);
     const beforeEdit = useRef(null);
+    const editButton = useRef(null);
+    const wasEditing = useRef(false);
     const [saveError, setSaveError] = useState('');
     const gift = page === 'gift-address';
     const message = giftDraft ?? giftMessage ?? recipientLinks['gift-address'];
@@ -97,10 +99,17 @@ function ShareDialog({ shareToken, giftMessage, saving, onSave, triggerRef, onCl
             field.setSelectionRange(0, field.value.length);
         } else if (screen === 'choices' && page) {
             dialog.current.querySelector('button[value="' + page + '"]').focus();
+        } else if (screen === 'preview' && editing) {
+            const field = dialog.current.querySelector('textarea[name="title"]');
+            field.focus();
+            field.setSelectionRange(field.value.length, field.value.length);
+        } else if (screen === 'preview' && wasEditing.current) {
+            editButton.current.focus();
         } else {
             title.current.focus({ preventScroll: true });
         }
-    }, [page, screen]);
+        wasEditing.current = editing;
+    }, [page, screen, editing]);
 
     async function copy() {
         const el = dialog.current;
@@ -116,8 +125,10 @@ function ShareDialog({ shareToken, giftMessage, saving, onSave, triggerRef, onCl
             const save = gift ? onSave({ title: message.title.trim(), description: message.description.trim() }) : null;
             const copied = await copyRecipientLink(el, url, save, isCurrent);
             if (isCurrent()) setScreen(copied ? 'copied' : 'manual');
-        } catch {
-            if (isCurrent()) setSaveError('깜짝 문구를 저장하지 못했어요. 다시 시도해 주세요.');
+        } catch (error) {
+            if (isCurrent()) setSaveError(error.status === 413
+                ? '문구가 너무 길어 저장할 수 없어요. 제목이나 설명을 줄여 주세요.'
+                : '깜짝 문구를 저장하지 못했어요. 다시 시도해 주세요.');
         } finally {
             if (isCurrent()) { activeCopy.current = null; setBusy(false); }
         }
@@ -155,7 +166,6 @@ function ShareDialog({ shareToken, giftMessage, saving, onSave, triggerRef, onCl
                     aria-labelledby={page + '-choice'} aria-describedby={page + '-explanation'}
                     onClick={() => {
                         if (page === 'gift-address' && !validGiftMessage(message)) {
-                            beforeEdit.current = null;
                             setEditing(true);
                         }
                         setPage(page);
@@ -168,19 +178,34 @@ function ShareDialog({ shareToken, giftMessage, saving, onSave, triggerRef, onCl
             ))}
         </div>}
         {screen === 'preview' && <>
-            {gift && <div className="gift-edit">
-                <button className="text-button" type="button" aria-expanded={editing} disabled={locked} onClick={() => {
-                    if (editing) setGiftDraft(beforeEdit.current);
-                    else beforeEdit.current = giftDraft;
-                    setSaveError('');
-                    setEditing(!editing);
-                }}>{editing ? '수정 취소' : '문구 바꾸기'}</button>
-                {editing && <GiftMessageFields value={message} disabled={locked} onChange={next => {
+            <RecipientPreview page={page} message={gift ? message : undefined}
+                editButton={gift && <div className="gift-edit-tools">
+                    <div className="gift-edit-buttons">
+                        {editing && <button type="button" disabled={locked} onClick={() => {
+                            setGiftDraft(beforeEdit.current);
+                            setSaveError('');
+                            setEditing(false);
+                        }}>취소</button>}
+                        <button ref={editButton} type="button" disabled={locked || (editing && !valid)} onClick={() => {
+                            if (!editing) {
+                                beforeEdit.current = { title: message.title, description: message.description };
+                                setGiftDraft(beforeEdit.current);
+                            }
+                            setSaveError('');
+                            setEditing(!editing);
+                        }}>{editing ? '완료' : '문구 바꾸기'}</button>
+                    </div>
+                    {editing && <button type="button" className="text-button gift-reset" disabled={locked} onClick={() => {
+                        const defaults = recipientLinks['gift-address'];
+                        setGiftDraft({ title: defaults.title, description: defaults.description });
+                        setSaveError('');
+                    }}>기본 문구로 되돌리기</button>}
+                </div>}>
+                {gift && editing && <GiftMessageFields value={message} disabled={locked} onChange={next => {
                     setGiftDraft(next);
                     setSaveError('');
                 }} />}
-            </div>}
-            <RecipientPreview page={page} message={gift ? message : undefined} />
+            </RecipientPreview>
             {saveError && <p className="error" role="alert">{saveError}</p>}
             <button type="button" className="postcard-cta action" disabled={!valid || locked}
                 onClick={copy}>이 링크 복사하기</button>

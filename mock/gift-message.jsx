@@ -1,40 +1,45 @@
 import React from 'react';
-import { recipientLinks } from './recipient-links.mjs';
 
-const fields = [
-    { key: 'title', label: '제목', limit: 40 },
-    { key: 'description', label: '설명', limit: 120 },
-];
-const defaults = recipientLinks['gift-address'];
-
-function fieldIssue(value, label, limit) {
-    if (!value.trim()) return label + '을 입력해 주세요.';
-    if (value.length > limit) return limit + '자 이내로 입력해 주세요.';
-    if (/[\p{Cc}\p{Cs}\p{Zl}\p{Zp}]/u.test(value)) return '줄바꿈 없이 한 줄로 입력해 주세요.';
+function fieldIssue(name, value) {
+    if (!value.trim()) return name === 'title' ? '제목을 입력해 주세요.' : '설명을 입력해 주세요.';
+    const text = name === 'title' ? value : value.replaceAll('\n', '');
+    if (/[\p{Cc}\p{Cs}\p{Zl}\p{Zp}]/u.test(text)) return '사용할 수 없는 문자가 있어요.';
     return '';
 }
 
 export function validGiftMessage(message) {
-    return fields.every(({ key, label, limit }) => !fieldIssue(message[key], label, limit));
+    return !fieldIssue('title', message.title) && !fieldIssue('description', message.description);
+}
+
+function GiftField({ name, value, disabled, onChange }) {
+    const title = name === 'title';
+    const issue = fieldIssue(name, value);
+    const label = title ? '제목' : '설명';
+    return <div className={title ? 'recipient-title' : 'intro recipient-description'}>
+        <div className="gift-inline-field" data-sizing-text={value}>
+            <textarea name={name} rows={1} wrap="soft" required disabled={disabled} value={value}
+                aria-label={label} aria-invalid={issue ? true : undefined}
+                aria-describedby={issue ? 'gift-' + name + '-issue' : undefined}
+                onKeyDown={event => {
+                    if (title && event.key === 'Enter' && !event.nativeEvent.isComposing && event.keyCode !== 229) {
+                        event.preventDefault();
+                    }
+                }}
+                onChange={event => {
+                    const input = event.target.value;
+                    // A pasted title stays on one logical line. Description line breaks are part of its text.
+                    const next = title ? input.replace(/[\n\r\u2028\u2029]+/g, ' ') : input.replace(/[\u2028\u2029]/g, '\n');
+                    onChange(name, next);
+                }} />
+        </div>
+        {issue && <p className="gift-field-error" id={'gift-' + name + '-issue'}>{issue}</p>}
+    </div>;
 }
 
 export function GiftMessageFields({ value, onChange, disabled }) {
-    return <fieldset className="gift-message-fields" aria-label="깜짝 선물 문구" disabled={disabled}>
-        {fields.map(({ key, label, limit }, index) => {
-            const id = 'gift-' + key;
-            const issue = fieldIssue(value[key], label, limit);
-            return <div key={key}>
-                <label htmlFor={id}>{label}</label>
-                <input id={id} name={key} type="text" autoFocus={index === 0} required maxLength={limit}
-                    autoComplete="off" aria-invalid={issue ? true : undefined}
-                    aria-describedby={id + '-help' + (issue ? ' ' + id + '-issue' : '')}
-                    value={value[key]} onChange={e => onChange({ ...value, [key]: e.target.value })} />
-                <p className="field-help" id={id + '-help'}>원래 문구 · {defaults[key]} <span>({value[key].length}/{limit})</span></p>
-                {issue && <p className="error" id={id + '-issue'}>{issue}</p>}
-            </div>;
-        })}
-        <button className="text-button" type="button" onClick={() => onChange({
-            title: defaults.title, description: defaults.description,
-        })}>기본 문구로 되돌리기</button>
-    </fieldset>;
+    function update(name, next) { onChange({ ...value, [name]: next }); }
+    return <>
+        <GiftField name="title" value={value.title} disabled={disabled} onChange={update} />
+        <GiftField name="description" value={value.description} disabled={disabled} onChange={update} />
+    </>;
 }

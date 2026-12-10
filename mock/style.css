@@ -112,24 +112,34 @@ body { margin: 0; background: var(--paper); color: var(--ink); font-family: Pret
 .share-choice strong + span { display: block; margin-top: 3px; color: var(--muted); font-size: 13px; }
 .share-dialog .link-field { margin-top: 12px; }
 .share-dialog .link-field input { box-sizing: border-box; }
-.gift-edit > .text-button { margin-inline-start: auto; display: flex; }
-.gift-edit + .recipient-preview { margin-top: 8px; }
-.gift-message-fields { display: grid; gap: 12px; min-width: 0; margin: 0; padding: 12px; border: 1px solid var(--line); }
-.gift-message-fields > div { min-width: 0; }
-.gift-message-fields label { display: block; font-size: 14px; font-weight: 650; }
-.gift-message-fields input { box-sizing: border-box; width: 100%; min-width: 0; padding: 9px 2px; border: 0; border-bottom: 1px solid #aaa39b; border-radius: 0; background: transparent; color: var(--ink); font: inherit; font-size: 16px; }
-.gift-message-fields .field-help, .gift-message-fields .error { margin: 4px 0 0; font-size: 13px; }
-.gift-message-fields .field-help span { white-space: nowrap; }
-.gift-message-fields .text-button { justify-self: start; }
+/* The preview uses 75% zoom. Keep each control at least 44px on screen. */
+.gift-edit-tools { display: grid; justify-items: end; align-self: start; min-width: 0; }
+.gift-edit-buttons { display: flex; gap: 6px; }
+.gift-edit-buttons button { min-width: 59px; min-height: 59px; padding: 0 10px; border: 1px solid #b6b0a9; border-radius: 4px; background: white; color: var(--ink); font-size: 18px; font-weight: 600; line-height: 1.2; }
+.gift-edit-tools .gift-reset { min-height: 36px; font-size: 16px; line-height: 1.25; }
+.gift-edit-tools button:disabled { opacity: .5; }
+.gift-inline-field { position: relative; min-width: 0; }
+.gift-inline-field::before { content: attr(data-sizing-text) "\200b"; display: block; visibility: hidden; }
+.gift-inline-field textarea {
+    position: absolute; inset: 0; display: block; box-sizing: border-box; width: 100%; height: 100%;
+    min-width: 0; padding: 0; margin: 0; border: 0; border-radius: 0; outline: 1px dashed #81796e; outline-offset: 2px;
+    resize: none; overflow: hidden; appearance: none; background: transparent; color: inherit; font: inherit;
+    letter-spacing: inherit; word-spacing: inherit; white-space: inherit; word-break: inherit; overflow-wrap: inherit;
+}
+.gift-inline-field textarea:focus-visible { outline: 2px dashed var(--orange); outline-offset: 2px; }
+.gift-field-error { margin: 6px 0 0; color: #982716; font-size: 16px; font-weight: 400; line-height: 1.4; letter-spacing: normal; }
 .share-choose-again { margin-top: 8px; }
 .share-instruction { margin: 8px 0 0; color: var(--muted); }
 .clipboard-selection { position: absolute; inset: 0 auto auto 0; width: 1px; height: 1px; padding: 0; border: 0; opacity: 0; pointer-events: none; font-size: 16px; }
-.recipient-intro img { width: 96px; margin-bottom: 18px; }
+.recipient-intro-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; margin-bottom: 18px; }
+.recipient-intro img { width: 96px; max-width: 40%; height: auto; flex: none; }
+.recipient-intro .recipient-title { margin: 0; font-size: clamp(26px, 7vw, 32px); font-weight: 800; letter-spacing: -.045em; line-height: 1.24; }
+.recipient-title, .recipient-description { min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .recipient-preview { margin: 20px 0 16px; }
 .recipient-preview figcaption { margin-bottom: 8px; font-size: 14px; font-weight: 650; }
 .recipient-preview-frame { padding: 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--paper); }
-.recipient-preview .recipient-screen { zoom: .75; pointer-events: none; }
-.recipient-preview button:disabled { opacity: 1; }
+.recipient-preview .recipient-screen { zoom: .75; }
+.recipient-preview [inert] button:disabled { opacity: 1; }
 .paid-result { border-top: 1px solid var(--line); padding-top: 18px; }
 @media (hover: hover) { .paid-home:hover { background-color: #ff4500; } }
 .paid-home:active { background-color: #ff4500; transition-duration: 0s; }
