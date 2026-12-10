@@ -105,18 +105,23 @@ npm run test:mock
 
 Vercel은 정적 빌드와 개발용 주문 화면을 조합한 뒤 `scripts/prepare-preview.mjs`로 임시 PIN 화면을 추가합니다. PIN은 브라우저 탭에서 확인합니다. 주문과 문의에는 기존 주문 링크·휴대전화 인증, 관리자에는 별도 로그인을 사용합니다. 로컬 개발 메시지함은 Mac의 `http://127.0.0.1:8000/inbox/`에서만 엽니다.
 
-휴대폰은 운영 주소를 LTE·5G에서 열 수 있습니다. 주문 요청은 Vercel의 `api/bridge.mjs`에서 Tailscale Funnel을 통해 Mac의 `scripts/mac-preview.mjs`(8124)와 기존 Node 서버(8000)로 전달됩니다. Mac이 켜져 있고 로그인·인터넷 연결이 유지되어야 합니다. 주소 검색 프레임은 `orangepostcard-postcode.vercel.app`에서 열립니다.
+운영 미리보기 `orangepostcard.vercel.app`은 Vercel이 제공하고, `api/bridge.mjs`가 같은 출처의 요청을 서울 Supabase 프로젝트 `orage_postcard`의 주문 RPC로 전달합니다. 주문 생성과 모의 승인, 주소 등록, 제작·발송, 고객 인증, 문의·답변은 PostgreSQL 안에서 처리합니다. 지연 모의 승인은 처리할 주문이 있을 때만 임시 예약 작업을 실행합니다. 우편번호 검색용 도메인은 기존 `orangepostcard-postcode.vercel.app`입니다.
 
-Mac의 주문 서버, 브리지, 메시지 릴레이는 사용자 로그인 서비스 `kr.orangepostcard.preview.orders`, `.bridge`, `.messages`입니다. Vercel의 설정은 `POSTCARD_GATE_PASSWORD`, `POSTCARD_BRIDGE_ORIGIN`, `POSTCARD_BRIDGE_TOKEN`입니다. Mac의 설정은 Git에서 제외한 `.postcard-local/`에 보관합니다. 테스트 연결을 끌 때는 `tailscale funnel --https=8443 off`를 실행합니다.
+개발용 `npm run dev`와 `/inbox/`는 별도의 로컬 SQLite 환경입니다. 운영 고객 목록과 관리자 화면은 Vercel 도메인에서 엽니다. 관리자 비밀번호 파일은 초기 클라우드 설정 시 해시로 등록합니다. 운영 리허설의 주문과 인증번호 발급은 설정한 발신인 테스트 번호로 제한합니다.
 
-모의 결제 승인, 주소 등록, 관리자의 발송 등록, 조회 인증번호, 문의 답변이 생기면 맥북의 주문 릴레이가 집 아이맥의 솔라피 발송 서비스에 전달합니다. 아이맥은 솔라피에 등록된 공인 IP로 문자를 보냅니다. 테스트 수신처는 `POSTCARD_SMS_TEST_TO` 한 개이며 기존 주문 기록과 개발 메시지함의 예시는 발송 대상에서 제외합니다. 주문 DB는 맥북에 있으므로 사이트에서 주문을 처리하고 알림을 보내려면 두 Mac이 모두 실행 중이어야 합니다.
+### 집 아이맥 문자 발송
 
-### 솔라피 발송 설정
+주문 서버가 새 알림을 주문 변경과 같은 트랜잭션에서 저장합니다. 집 아이맥의 로그인 서비스 `kr.orangepostcard.solapi.cloud-worker`가 HTTPS로 대기 목록을 가져와 솔라피로 보내고 전달 결과를 기록합니다. 두 번 수신한 작업은 같은 아이맥 journal의 발송 기록을 사용합니다. 아이맥이 꺼져도 클라우드는 주문·주소를 저장합니다. 일반 안내는 다음 실행 때 처리하고 만료된 인증번호는 폐기합니다.
 
-- 맥북의 `.postcard-local/messages.env`에서 `POSTCARD_MESSAGES_SERVICE=SOLAPI`와 `POSTCARD_SOLAPI_RELAY_URL=http://<아이맥의 Tailscale IPv4>:18126`을 설정합니다. 메시지 앱을 사용하는 기존 개발 모드는 `iMessage`와 `SMS`입니다.
-- 아이맥의 사용자 로그인 서비스 `kr.orangepostcard.solapi.sender`는 `scripts/solapi_sender.py`를 실행합니다. `POSTCARD_SOLAPI_BIND`는 아이맥의 Tailscale IPv4, `POSTCARD_SOLAPI_SOURCE`는 주문 서버의 Tailscale IPv4, `POSTCARD_SMS_TEST_TO`는 등록한 본인 휴대전화 번호입니다. 이 아이맥의 시스템 Python은 `SSL_CERT_FILE=/etc/ssl/cert.pem`을 사용해 솔라피 서버 인증서를 검증합니다. 아이맥이 인터넷에 접속하는 공인 IP가 바뀌면 솔라피 콘솔의 허용 IP도 갱신합니다.
-- 각 Mac의 전용 파일 `~/.config/codex-secrets/credentials.env`에는 같은 `POSTCARD_SOLAPI_RELAY_TOKEN`이 필요합니다. 아이맥은 이 파일에서 `SOLAPI_API_KEY`와 `SOLAPI_API_SECRET`도 읽습니다. 디렉터리는 `0700`, 파일은 `0600`으로 둡니다.
-- 맥북에서 `node --env-file=.postcard-local/messages.env scripts/sms-relay.mjs --check`로 연결을 확인하고, `--status`로 주문 릴레이의 처리 상태를 집계합니다. `accepted`는 발송 요청이 접수된 상태입니다. 수신 완료는 솔라피 발송 내역의 코드 `4000`으로 확인합니다. 결과가 불확실한 전송은 자동으로 다시 보내지 않습니다.
+- 아이맥의 등록된 공인 IP와 전용 `~/.config/codex-secrets/credentials.env`를 사용합니다. 디렉터리는 0700, 파일은 0600입니다. 공개 Supabase URL·publishable key, 테스트 수신번호, `SSL_CERT_FILE=/etc/ssl/cert.pem`은 LaunchAgent 환경에 둡니다. 서버 권한 키는 아이맥에 배포하지 않습니다.
+- Vercel 서버에는 `POSTCARD_SUPABASE_URL`, `POSTCARD_SUPABASE_PUBLISHABLE_KEY`, `POSTCARD_BRIDGE_TOKEN`이 필요합니다. 사이트 PIN은 `POSTCARD_GATE_PASSWORD`로 설정합니다. 수신인 링크는 주소 등록에만 쓰이고 관리자·발신인 조회는 별도로 인증합니다.
+- 솔라피 수신 결과는 전용 스키마의 `sms_outbox`에서 확인합니다. `delivered`와 공급자 코드 `4000`은 전달 완료를 뜻합니다. 결과가 불명확한 발송은 자동으로 다시 보내지 않습니다.
+
+### DB 이관과 복구
+
+`supabase/migrations/`가 원본 스키마입니다. 무료 프로젝트에 연결한 뒤 마이그레이션을 적용하고 `scripts/configure-cloud.mjs`로 기존 브리지·관리자·문자 워커 자격정보의 해시를 등록합니다. 원본 SQLite는 기존 주문 링크와 문의·발송 기록을 포함하므로 소유자 전용으로 보관합니다. Supabase 무료 플랜은 비활성 프로젝트를 일시 정지할 수 있고 자동 백업을 포함하지 않습니다.
+
+SQLite를 최초 이관할 때만 `scripts/import-cloud-orders.sql`을 설치합니다. `scripts/import-cloud-orders.mjs`는 서버 자격정보를 표준 입력으로 받아 `--trial`, `--import`, `--verify`를 지원합니다. 쓰기를 멈춘 원본에서 이관한 뒤 14개 테이블의 행·값을 대조하고 임시 RPC를 제거해야 합니다. 새 주문을 받기 전에만 빈 DB로 이관할 수 있습니다. 클라우드에서 새 주문을 받은 뒤 이전 SQLite로 곧바로 되돌리면 새 주문이 빠지므로, 장애 시 먼저 클라우드 데이터를 보존합니다.
 
 ## 현재 범위
 

@@ -1,0 +1,61 @@
+"""Isolated queue, credential and sender-journal regression tests."""
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import Mock
+
+from cloud_sms_worker import SupabaseQueue, process_one, worker_token
+from solapi_sender import Sender
+
+
+class WorkerTests(unittest.TestCase):
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.provider = Mock()
+        self.sender = Sender(Path(self.directory.name) / 'journal.sqlite', '01000000000', self.provider)
+        self.mid = 'M123456789'
+        self.provider.send.return_value = {'state': 'accepted', 'messageId': self.mid}
+        self.job = {'action': 'send', 'id': 'a' * 64, 'lease': 'sample', 'text': '테스트', 'to': '01000000000'}
+        self.queue = Mock()
+
+    def test_lost_cloud_ack_resumes_without_duplicate_provider_send(self):
+        self.queue.call.side_effect = [self.job, TimeoutError(), dict(self.job, lease='again'), {'ok': True}]
+        with self.assertRaises(TimeoutError):
+            process_one(self.queue, self.sender)
+        self.assertTrue(process_one(self.queue, self.sender))
+        self.provider.send.assert_called_once_with('01000000000', '테스트', 'SMS')
+
+    def test_uncertain_provider_result_never_resent(self):
+        self.provider.send.side_effect = TimeoutError()
+        self.queue.call.side_effect = [self.job, TimeoutError(), self.job, {'ok': True}]
+        with self.assertRaises(TimeoutError):
+            process_one(self.queue, self.sender)
+        process_one(self.queue, self.sender)
+        self.assertEqual(self.provider.send.call_count, 1)
+        self.assertEqual(self.queue.call.call_args[1]['p_state'], 'unknown')
+
+    def test_receipt_is_read_only(self):
+        self.provider.delivery.return_value = {'delivery': 'delivered', 'statusCode': '4000'}
+        self.queue.call.side_effect = [dict(self.job, action='receipt', messageId=self.mid), {'ok': True}]
+        process_one(self.queue, self.sender)
+        self.provider.send.assert_not_called()
+        self.assertEqual(self.queue.call.call_args[1]['p_status_code'], '4000')
+
+    def test_queue_empty_and_unexpected_phone(self):
+        self.queue.call.side_effect = [None, dict(self.job, to='01022222222'), {'ok': True}]
+        self.assertFalse(process_one(self.queue, self.sender))
+        self.assertTrue(process_one(self.queue, self.sender))
+        self.provider.send.assert_not_called()
+        self.assertEqual(self.queue.call.call_args[1]['p_state'], 'failed')
+
+    def test_rejects_private_key_and_arbitrary_host(self):
+        self.assertRegex(worker_token('seed'), r'^[a-f0-9]{64}$')
+        with self.assertRaises(ValueError):
+            SupabaseQueue('https://abcdefghijklmnopqrst.supabase.co', 'sb_secret_private', 'token')
+        with self.assertRaises(ValueError):
+            SupabaseQueue('https://example.org', 'sb_publishable_test', 'token')
+
+
+if __name__ == '__main__':
+    unittest.main()

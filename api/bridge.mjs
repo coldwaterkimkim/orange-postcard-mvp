@@ -1,43 +1,79 @@
+import { fields, giftMessageInput, HttpError, inquiryInput, inquiryReplyInput, lookupInput, orderInput } from '../server/input.mjs';
+
 const site = 'https://orangepostcard.vercel.app';
-const readCookies = new Set(['postcard_lookup', 'postcard_admin']);
+const uuid = '[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}';
+const gets = new Set(['order','address','gift-address','lookup/orders','lookup/inquiry-orders','lookup/inquiries','admin/orders','admin/inquiries']);
+const posts = new Set(['orders','mock-payment','address','order/save-link','order/recipient-link-copied','order/gift-message','lookup/start','lookup/verify','lookup/logout','lookup/inquiries','admin/login','admin/logout']);
+const detail = new RegExp('^(?:lookup/inquiries|admin/(?:orders|inquiries))/' + uuid + '$');
+const action = new RegExp('^admin/(?:orders/' + uuid + '/(?:produce|ship)|inquiries/' + uuid + '/(?:answer|notify))$');
+const token = /^[a-f0-9]{64}$/;
+const sessions = {
+    lookup: {name:'postcard_lookup', path:'/api/lookup', seconds:1800},
+    admin: {name:'postcard_admin', path:'/api/admin', seconds:3600},
+};
+
+function payloadFor(route, body) {
+    if (route === 'orders') return orderInput(body);
+    if (route === 'lookup/start') return lookupInput(body);
+    if (route === 'lookup/inquiries') return inquiryInput(body);
+    if (route === 'order/gift-message') return giftMessageInput(body);
+    if (route.endsWith('/answer')) return {body: inquiryReplyInput(body)};
+    if (route === 'address') fields(body, ['postcode','baseAddress','detailAddress']);
+    else if (route === 'mock-payment') fields(body,['outcome']);
+    else if (route === 'admin/login') fields(body,['password']);
+    else if (route === 'lookup/verify') fields(body,['challengeId','code']);
+    else fields(body,[]);
+    return body;
+}
 
 export default async function bridge(req, res) {
-    res.setHeader('Cache-Control', 'private, no-store');
-    const fail = (status, error) => res.status(status).json({ error });
-    if (req.headers.host === 'orangepostcard-postcode.vercel.app') return fail(404, '페이지를 찾을 수 없어요.');
-    const { route } = req.query;
-    if (typeof route !== 'string' || !/^[a-z0-9-]+(?:\/[a-z0-9-]+)*$/.test(route) ||
-        route === 'bridge' || route.split('/')[0] === 'inbox') return fail(404, '페이지를 찾을 수 없어요.');
-    if (!['GET', 'POST'].includes(req.method)) return fail(405, '지원하지 않는 요청이에요.');
+    res.setHeader('Cache-Control','private, no-store');
+    const fail = (code,error) => res.status(code).json({error});
+    const {route} = req.query;
+    if (typeof route !== 'string' || req.headers.host === 'orangepostcard-postcode.vercel.app') return fail(404,'페이지를 찾을 수 없어요.');
+    if (req.method !== 'GET' && req.method !== 'POST') return fail(405,'지원하지 않는 요청이에요.');
+    const isPost = req.method === 'POST';
+    if (!(isPost ? posts.has(route) || action.test(route) : gets.has(route) || detail.test(route))) return fail(404,'페이지를 찾을 수 없어요.');
     if ((req.headers.origin && req.headers.origin !== site) ||
-        (req.headers['sec-fetch-site'] && !['same-origin', 'none'].includes(req.headers['sec-fetch-site']))) {
-        return fail(403, '같은 사이트에서 다시 시도해 주세요.');
+        (req.headers['sec-fetch-site'] && !['same-origin','none'].includes(req.headers['sec-fetch-site']))) {
+        return fail(403,'같은 사이트에서 다시 시도해 주세요.');
     }
-    const origin = process.env.POSTCARD_BRIDGE_ORIGIN;
-    const token = process.env.POSTCARD_BRIDGE_TOKEN;
-    if (!origin || !token) return fail(503, '주문 서버에 연결할 수 없어요.');
-    const headers = { 'x-postcard-bridge': token, origin: site };
-    if (req.headers.authorization) headers.authorization = req.headers.authorization;
-    const cookies = (req.headers.cookie || '').split(';').map(part => part.trim())
-        .filter(part => readCookies.has(part.split('=')[0]));
-    if (cookies.length) headers.cookie = cookies.join('; ');
-    let body;
-    if (req.method === 'POST') {
-        if (!/^application\/json(?:\s*;|$)/i.test(req.headers['content-type'] || '')) return fail(415, 'JSON 형식으로 요청해 주세요.');
-        headers['content-type'] = 'application/json';
-        body = typeof req.body === 'string' ? req.body : JSON.stringify(req.body ?? {});
-        if (Buffer.byteLength(body) > 8192) return fail(413, '입력 내용이 너무 길어요.');
+    let payload = {};
+    if (isPost) {
+        if (!/^application\/json(?:\s*;|$)/i.test(req.headers['content-type'] || '')) return fail(415,'JSON 형식으로 요청해 주세요.');
+        try {
+            const raw = typeof req.body === 'string' ? req.body : JSON.stringify(req.body ?? {});
+            if (Buffer.byteLength(raw)>8192) return fail(413,'입력 내용이 너무 길어요.');
+            payload = payloadFor(route,JSON.parse(raw));
+        } catch (err) { return fail(400, err instanceof HttpError ? err.message : '요청 형식을 확인해 주세요.'); }
     }
+    const session = route.startsWith('lookup/') ? sessions.lookup : route.startsWith('admin/') ? sessions.admin : null;
+    const cookie = session && (req.headers.cookie || '').split(';').map(s=>s.trim()).find(s=>s.startsWith(session.name+'='))?.slice(session.name.length+1);
+    const bearer = /^Bearer ([a-f0-9]{64})$/.exec(req.headers.authorization || '')?.[1] || null;
+    const priv = process.env.POSTCARD_BRIDGE_TOKEN;
+    const url = process.env.POSTCARD_SUPABASE_URL;
+    const key = process.env.POSTCARD_SUPABASE_PUBLISHABLE_KEY;
+    if (!priv || !key || !url) return fail(503,'주문 서버 설정을 확인해 주세요.');
     try {
-        const upstream = await fetch(new URL('/api/' + route, origin), {
-            method: req.method, headers, body, redirect: 'error', signal: AbortSignal.timeout(10000),
+        const response = await fetch(new URL('/rest/v1/rpc/postcard_request',url),{
+            method:'POST', headers:{apikey:key,'Content-Type':'application/json'}, redirect:'error', signal:AbortSignal.timeout(12000),
+            body:JSON.stringify({p_bridge:priv,p_method:req.method,p_route:'/api/'+route,p_payload:payload,
+                p_bearer:bearer,p_session:cookie && token.test(cookie) ? cookie : null,
+                p_peer:String(req.headers['x-vercel-forwarded-for'] || 'public-preview').split(',')[0].trim().slice(0,100)})
         });
-        if (!upstream.headers.get('content-type')?.includes('application/json')) return fail(503, 'Mac 주문 서버에 연결할 수 없어요.');
-        const session = upstream.headers.getSetCookie();
-        if (session.length) res.setHeader('Set-Cookie', session);
-        res.setHeader('Content-Type', 'application/json; charset=utf-8');
-        res.status(upstream.status).send(await upstream.text());
-    } catch {
-        return fail(503, 'Mac 주문 서버에 연결할 수 없어요. 잠시 뒤 다시 시도해 주세요.');
-    }
+        if (!response.ok) return fail(503,'주문 서버에 연결할 수 없어요. 잠시 뒤 다시 시도해 주세요.');
+        const result = await response.json();
+        if (result.__error) return fail(result.__error,result.message);
+        if (Object.hasOwn(result,'__session')) {
+            if (!session || (result.__session !== null && !token.test(result.__session))) throw Error('Invalid session');
+            res.setHeader('Set-Cookie',session.name+'='+(result.__session || '')+'; Path='+session.path+
+                '; HttpOnly; SameSite=Strict; Secure; Max-Age='+(result.__session ? session.seconds : 0));
+            delete result.__session;
+        }
+        if (route === 'orders') {
+            if (!/^\/(?:pay|complete)\/#(?:[a-f0-9]{64})$/.test(result.checkoutUrl)) throw Error('Invalid checkout path');
+            result.checkoutUrl = site+result.checkoutUrl;
+        }
+        return res.status(200).json(result);
+    } catch { return fail(503,'주문 서버에 연결할 수 없어요. 잠시 뒤 다시 시도해 주세요.'); }
 }

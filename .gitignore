@@ -9,3 +9,5 @@ node_modules/
 server.log
 /.postcard-local/
 /.vercel/
+/supabase/.temp/
+/supabase/.branches/
