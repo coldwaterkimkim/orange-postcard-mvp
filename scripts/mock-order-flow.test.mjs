@@ -45,6 +45,20 @@ async function submitReview(page, review) {
   await page.waitForURL('**/pay/**');
 }
 
+async function paidOrder(request, origin, receiverName) {
+  const created = await request.post(origin + '/api/orders', {
+    headers: { Origin: origin }, data: { ...draft, requestId: randomUUID(), receiverName },
+  });
+  assert.equal(created.status(), 200);
+  const { ownerToken } = await created.json();
+  const headers = { Origin: origin, Authorization: 'Bearer ' + ownerToken };
+  const approved = await request.post(origin + '/api/mock-payment', { headers, data: { outcome: 'approve' } });
+  assert.equal(approved.status(), 200);
+  const order = await request.get(origin + '/api/order', { headers });
+  assert.equal(order.status(), 200);
+  return { ownerToken, ...await order.json() };
+}
+
 async function installOfflineTestRoutes(context, origins) {
   await context.route('**/*', async route => {
     const url = new URL(route.request().url());
@@ -355,7 +369,7 @@ test('주문 확인과 결제 재시도는 작성 내용과 주문 한 건을 �
     }
     await page.getByRole('button', { name: /지연/ }).click();
     await page.waitForURL('**/complete/**');
-    await expect(page.getByRole('heading', { name: /엽서 수신 주소를\s*기다리고 있어요\./ })).toBeVisible();
+    await expect(page.getByRole('heading', { name: /받는분님께 엽서를 전달할 주소를\s*입력해 주세요\./ })).toBeVisible();
   });
 });
 
@@ -631,7 +645,7 @@ test('발신인의 주문에서 직접 등록하고 샘플 알림은 로컬 메�
     const receipt = owner.getByText('결제 완료 · 엽서 1장', { exact: true });
     await expect(receipt).toBeVisible();
     await expect(owner.getByText('3,900원', { exact: true })).toBeVisible();
-    await expect(owner.getByRole('heading', { name: /엽서 수신 주소를\s*기다리고 있어요\./ })).toBeVisible();
+    await expect(owner.getByRole('heading', { name: /받는분님께 엽서를 전달할 주소를\s*입력해 주세요\./ })).toBeVisible();
     await expect(owner.getByText('결제는 끝! 주소 입력만 남았어요.', { exact: true })).toBeVisible();
     await expectAddressProgress(owner, false);
     await expect(owner.getByRole('heading', { name: '주소를 아시나요? 바로 입력해주세요!' })).toBeVisible();
@@ -710,11 +724,11 @@ test('두 수신인 화면을 미리 본 뒤 고른 링크만 복사하고 HTTP�
     await expect(share).toHaveAccessibleDescription(shareHelp);
     await expect(page.getByText('주소가 등록되면 바로 보내드릴게요.', { exact: true })).toBeVisible();
     await expect(share).toHaveCSS('background-color', 'rgb(255, 255, 255)');
-    const title = page.getByRole('heading', { name: /엽서 수신 주소를\s*기다리고 있어요\./ });
+    const title = page.getByRole('heading', { name: /받는분님께 엽서를 전달할 주소를\s*입력해 주세요\./ });
     for (const width of [320, 375, 432]) {
       await page.setViewportSize({ width, height: 867 });
       const lines = (await title.innerText()).trim().split(/\s*\n\s*/);
-      assert.deepEqual(lines, ['엽서 수신 주소를', '기다리고 있어요.']);
+      assert.deepEqual(lines, ['받는분님께 엽서를 전달할 주소를', '입력해 주세요.']);
       const fits = await title.evaluate(heading => {
         const lineHeight = parseFloat(getComputedStyle(heading).lineHeight);
         return Math.round(heading.getBoundingClientRect().height / lineHeight) === 2
@@ -789,7 +803,11 @@ test('두 수신인 화면을 미리 본 뒤 고른 링크만 복사하고 HTTP�
     assert.deepEqual(await page.evaluate(() => window.copiedLinks), []);
     await chooseAgain.click();
     await postcard.click();
+    const entryHeading = page.locator('.paid-entry-title');
+    await expect(entryHeading).toHaveText(/받는분님께 엽서를 전달할 주소를\s*입력해 주세요\./);
     await confirmCopy('엽서 링크를 복사했어요');
+    const waitingForRecipient = /받는분님의 주소 입력을\s*기다리고 있어요\./;
+    await expect(entryHeading).toHaveText(waitingForRecipient);
     await dialog.getByRole('button', { name: '닫기', exact: true }).click();
     await share.click();
     await surprise.click();
@@ -814,6 +832,7 @@ test('두 수신인 화면을 미리 본 뒤 고른 링크만 복사하고 HTTP�
     // Open the same synthetic order from the HTTP sharing origin and exercise selection-based copying.
     const lanOwner = new URL('/complete/' + new URL(orderUrl).hash, recipient.origin).href;
     await page.goto(lanOwner);
+    await expect(entryHeading).toHaveText(waitingForRecipient);
     if (!['localhost', '127.0.0.1', '[::1]'].includes(recipient.hostname)) {
       assert.equal(await page.evaluate(() => window.isSecureContext), false);
     }
@@ -832,34 +851,58 @@ test('두 수신인 화면을 미리 본 뒤 고른 링크만 복사하고 HTTP�
     await expect(dialog.getByText('엽서 링크를 복사했어요', { exact: true })).toBeVisible();
     assert.equal(await page.evaluate(() => window.legacyCopy), recipient.href);
     await dialog.getByRole('button', { name: '닫기', exact: true }).click();
+
+    const manualOrder = await paidOrder(sender.request, origin, '직접복사');
+    const manualOwnerUrl = recipient.origin + '/complete/#' + manualOrder.ownerToken;
+    const manualRecipientUrl = recipient.origin + '/gift-address/#' + manualOrder.shareToken;
+    const manualEntry = /직접복사님께 엽서를 전달할 주소를\s*입력해 주세요\./;
+    const manualWaiting = /직접복사님의 주소 입력을\s*기다리고 있어요\./;
+    await page.goto(manualOwnerUrl);
+    await expect(entryHeading).toHaveText(manualEntry);
+    await page.evaluate(() => {
+      Object.defineProperty(navigator, 'clipboard', { configurable: true, value: undefined });
+      document.execCommand = () => false;
+    });
     await share.click();
-    await page.evaluate(() => { document.execCommand = () => false; });
     await surprise.click();
     await copyButton.click();
     const manual = dialog.getByRole('textbox', { name: '받는 분 전용 링크', exact: true });
-    await expect(manual).toHaveValue(copied.href);
+    await expect(manual).toHaveValue(manualRecipientUrl);
     await expect(manual).toBeFocused();
     await expect(dialog.getByText('깜짝 선물 링크를 복사했어요', { exact: true })).toHaveCount(0);
-    assert.deepEqual(await manual.evaluate(field => [field.selectionStart, field.selectionEnd]), [0, copied.href.length]);
+    assert.deepEqual(await manual.evaluate(field => [field.selectionStart, field.selectionEnd]), [0, manualRecipientUrl.length]);
     await page.keyboard.press('Escape');
     await expect(share).toBeFocused();
-    await expect(page).toHaveURL(lanOwner);
-    await expect(page.locator('.paid-number summary')).toHaveText(originalSummary);
+    await expect(page).toHaveURL(manualOwnerUrl);
+    await expect(entryHeading).toHaveText(manualEntry);
     await expectAddressProgress(page, false);
     await share.click();
     await surprise.click();
     await copyButton.click();
-    await expect(manual).toHaveValue(copied.href);
+    await expect(manual).toHaveValue(manualRecipientUrl);
     await manual.dispatchEvent('copy', { bubbles: true, cancelable: true });
     await expect(manual).toBeVisible();
     await manual.evaluate(field => field.setSelectionRange(0, field.value.length - 1));
     await manual.press('ControlOrMeta+c');
     await expect(manual).toBeVisible();
+    await expect(entryHeading).toHaveText(manualEntry);
+    // The clipboard succeeds even if saving that fact temporarily fails.
+    const copyRecordPath = '/api/order/recipient-link-copied';
+    await page.route('**' + copyRecordPath, route => route.fulfill({ status: 503, json: {} }), { times: 1 });
+    const firstRecord = page.waitForResponse(response => new URL(response.url()).pathname === copyRecordPath);
     await manual.press('ControlOrMeta+a');
     await manual.press('ControlOrMeta+c');
     await expect(dialog.getByText('깜짝 선물 링크를 복사했어요', { exact: true })).toBeVisible();
+    assert.equal((await firstRecord).status(), 503);
     await page.keyboard.press('Escape');
     await expect(share).toBeFocused();
+    await expect(entryHeading).toHaveText(manualWaiting);
+    await page.reload();
+    await expect(entryHeading).toHaveText(manualWaiting);
+    await expect.poll(async () => {
+      const response = await sender.request.get(origin + '/api/order', { headers: { Authorization: 'Bearer ' + manualOrder.ownerToken } });
+      return (await response.json()).recipientLinkCopied;
+    }).toBe(true);
     for (const [url, subject, image] of [[recipient, '엽서', 'postcard'], [copied, '선물', 'gift']]) {
       const landing = await sender.newPage();
       await landing.goto(url.href);
@@ -884,20 +927,8 @@ test('깜짝 문구는 복사 확정 때 해당 주문에만 저장되고 받는
       assert.equal(response.status(), 200, path);
       return response.json();
     }
-    async function paidOrder(receiverName) {
-      const created = await sender.request.post(origin + '/api/orders', {
-        headers: { Origin: origin }, data: { ...draft, requestId: randomUUID(), receiverName },
-      });
-      assert.equal(created.status(), 200);
-      const { ownerToken } = await created.json();
-      const approved = await sender.request.post(origin + '/api/mock-payment', {
-        headers: { Origin: origin, Authorization: 'Bearer ' + ownerToken }, data: { outcome: 'approve' },
-      });
-      assert.equal(approved.status(), 200);
-      return { ownerToken, ...await read('order', ownerToken) };
-    }
-    const first = await paidOrder('첫번째');
-    const second = await paidOrder('두번째');
+    const first = await paidOrder(sender.request, origin, '첫번째');
+    const second = await paidOrder(sender.request, origin, '두번째');
     const edit = {
       title: '오늘 너를 위한 ' + '아주긴선물이름'.repeat(8),
       description: '받고 싶은 곳을 알려줘.\n\n' + '긴단어도끝까지보여주는설명'.repeat(11) + '\n기다릴게.',
@@ -1038,10 +1069,12 @@ test('깜짝 문구는 복사 확정 때 해당 주문에만 저장되고 받는
     await description.fill(oversized.description);
     await confirm.click();
     await expect(dialog.getByRole('alert')).toContainText('제목이나 설명을 줄여 주세요');
+    await expect(page.locator('.paid-entry-title')).toHaveText(/첫번째님께 엽서를 전달할 주소를\s*입력해 주세요\./);
     assert.deepEqual(await page.evaluate(() => window.writtenLinks), []);
     await description.fill(edit.description);
     await confirm.click();
     await expect(dialog.getByText('깜짝 선물 링크를 복사했어요', { exact: true })).toBeVisible();
+    await expect(page.locator('.paid-entry-title')).toHaveText(/첫번째님의 주소 입력을\s*기다리고 있어요\./);
     assert.deepEqual(writes, [edit, oversized, edit]);
     assert.deepEqual(await page.evaluate(() => window.writtenLinks), [giftUrl]);
     assert.deepEqual((await read('order', first.ownerToken)).giftMessage, edit);
@@ -1105,6 +1138,7 @@ test('깜짝 문구는 복사 확정 때 해당 주문에만 저장되고 받는
 
     // While A is viewing the default preview, B confirms different wording for the same order.
     await page.goto(origin + '/complete/#' + second.ownerToken);
+    await expect(page.locator('.paid-entry-title')).toHaveText(/두번째님께 엽서를 전달할 주소를\s*입력해 주세요\./);
     await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', { configurable: true, value: {
       writeText: async url => { window.lastLink = url; },
     } }));

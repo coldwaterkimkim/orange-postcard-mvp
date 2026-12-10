@@ -60,7 +60,7 @@ async function copyRecipientLink(el, url, save, isCurrent) {
     return isCurrent() && copySelection(el, url);
 }
 
-function ShareDialog({ shareToken, giftMessage, saving, onSave, triggerRef, onClose }) {
+function ShareDialog({ shareToken, giftMessage, saving, onSave, onCopied, triggerRef, onClose }) {
     const dialog = useRef(null);
     const title = useRef(null);
     const manualField = useRef(null);
@@ -124,6 +124,7 @@ function ShareDialog({ shareToken, giftMessage, saving, onSave, triggerRef, onCl
             // Another tab may have changed the wording since this preview opened.
             const save = gift ? onSave({ title: message.title.trim(), description: message.description.trim() }) : null;
             const copied = await copyRecipientLink(el, url, save, isCurrent);
+            if (copied) onCopied();
             if (isCurrent()) setScreen(copied ? 'copied' : 'manual');
         } catch (error) {
             if (isCurrent()) setSaveError(error.status === 413
@@ -140,9 +141,9 @@ function ShareDialog({ shareToken, giftMessage, saving, onSave, triggerRef, onCl
         if (!nativeEvent.isTrusted || field.selectionStart !== 0 || field.selectionEnd !== field.value.length) return;
         // Leave the selected field in place through the browser's default copy action.
         window.setTimeout(() => {
-            if (!nativeEvent.defaultPrevented && field.isConnected && dialog.current?.open) {
-                setScreen('copied');
-            }
+            if (nativeEvent.defaultPrevented) return;
+            onCopied();
+            if (field.isConnected && dialog.current?.open) setScreen('copied');
         }, 0);
     }
 
@@ -215,7 +216,7 @@ function ShareDialog({ shareToken, giftMessage, saving, onSave, triggerRef, onCl
     </dialog>;
 }
 
-export function ShareOptions({ ownerToken, shareToken, giftMessage, onSaved }) {
+export function ShareOptions({ ownerToken, shareToken, giftMessage, onSaved, onCopied }) {
     const [open, setOpen] = useState(false);
     const [saving, setSaving] = useState(false);
     const shareTrigger = useRef(null);
@@ -241,7 +242,7 @@ export function ShareOptions({ ownerToken, shareToken, giftMessage, onSaved }) {
             <span className="paid-share-help" id="paid-share-help">(받는 분이 링크를 통해 직접 적을 수 있어요.)</span>
         </button>
         {open && <ShareDialog shareToken={shareToken} giftMessage={giftMessage} saving={saving} onSave={saveGiftMessage} triggerRef={shareTrigger}
-            onClose={() => setOpen(false)} />}
+            onCopied={onCopied} onClose={() => setOpen(false)} />}
         <p className="paid-later-note">주소는 나중에 입력해도 괜찮아요.<br />
             문자 또는 홈의 <strong>내 엽서 확인하기</strong>에서 이어서 입력할 수 있어요.</p>
     </section>;

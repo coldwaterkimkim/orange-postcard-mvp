@@ -26,7 +26,8 @@ export function useOrder(token) {
         try {
             const next = await api('order', { token, signal: request.signal });
             if (request.signal.aborted) return;
-            setOrder(next);
+            setOrder(current => current?.orderId === next.orderId && current.addressRegistered && next.status === 'paid'
+                ? { ...next, addressRegistered: true } : next);
             setError('');
             if (next.status === 'paid') finishPaidDraft(token, next.orderId);
             return next;
@@ -138,8 +139,57 @@ function OrderProgress({ addressRegistered }) {
     </ol>;
 }
 
+function useRecipientLinkCopied(token, orderId, recorded) {
+    // Only an unacknowledged copy needs a tab-local retry marker. It contains no access token.
+    const retryKey = 'postcard.mock.pending-copy.' + orderId;
+    const [status, setStatus] = useState(() => {
+        if (recorded) return 'recorded';
+        try { if (sessionStorage.getItem(retryKey)) return 'pending'; } catch { /* Storage is optional. */ }
+        return 'initial';
+    });
+
+    useEffect(() => {
+        if (recorded || status === 'recorded') {
+            if (status !== 'recorded') setStatus('recorded');
+            try { sessionStorage.removeItem(retryKey); } catch { /* Storage is optional. */ }
+            return;
+        }
+        if (status !== 'pending') return;
+
+        let stopped = false;
+        let retryTimer;
+        let delay = 1500;
+        async function record() {
+            const request = new AbortController();
+            const timeout = setTimeout(() => request.abort(), 12000);
+            try {
+                const result = await api('order/recipient-link-copied', { token, body: {}, signal: request.signal });
+                if (result.recipientLinkCopied !== true) throw new Error('Unconfirmed copy record');
+                if (!stopped) setStatus('recorded');
+            } catch (error) {
+                if (stopped || (error.status >= 400 && error.status < 500)) return;
+                retryTimer = setTimeout(record, delay);
+                delay = Math.min(delay * 2, 30000);
+            } finally {
+                clearTimeout(timeout);
+            }
+        }
+        record();
+        // A hash change can open another order while this order's write is still in flight.
+        return () => { stopped = true; clearTimeout(retryTimer); };
+    }, [recorded, retryKey, status, token]);
+
+    function markCopied() {
+        if (recorded || status !== 'initial') return;
+        try { sessionStorage.setItem(retryKey, '1'); } catch { /* Keep the in-memory result. */ }
+        setStatus('pending');
+    }
+    return { copied: recorded || status !== 'initial', markCopied };
+}
+
 function PaidOrder({ token, order, error, refresh, backLink, rememberGiftMessage }) {
     const address = useAddressStatus(token, order.addressRegistered);
+    const { copied, markCopied } = useRecipientLinkCopied(token, order.orderId, order.recipientLinkCopied === true);
     const focusTarget = useRef(null);
     const wasRegistered = useRef(address.registered);
     const addressDraft = useRef(null);
@@ -175,7 +225,8 @@ function PaidOrder({ token, order, error, refresh, backLink, rememberGiftMessage
                 ref={address.registered ? focusTarget : undefined} tabIndex={-1}>
                 {address.registered
                     ? <>{recipientLabel(order.receiverName)} 엽서를 전달해드릴게요.</>
-                    : <>엽서 수신 주소를 <br />기다리고 있어요.</>}
+                    : copied ? <>{recipientLabel(order.receiverName, '의')} 주소 입력을 <br />기다리고 있어요.</>
+                        : <>{recipientLabel(order.receiverName)} 엽서를 전달할 주소를 <br />입력해 주세요.</>}
             </h1>
             <OrderProgress addressRegistered={address.registered} />
             <p className="paid-description">{address.registered
@@ -190,7 +241,7 @@ function PaidOrder({ token, order, error, refresh, backLink, rememberGiftMessage
                     draft={addressDraft} triggerRef={focusTarget} />
             </section>
             <ShareOptions ownerToken={token} shareToken={order.shareToken} giftMessage={order.giftMessage}
-                onSaved={rememberGiftMessage} />
+                onSaved={rememberGiftMessage} onCopied={markCopied} />
         </>}
         {address.registered && <div className="paid-result">
             <a className="postcard-cta action paid-home" href="/">홈으로 가기</a>
@@ -206,6 +257,6 @@ export function Complete({ token }) {
     </a>;
     if (!order) return <>{fromList && backLink}<h1>내 주문</h1><OrderIssue error={error} retry={refresh} /></>;
     if (order.status !== 'paid') return <>{fromList && backLink}<h1>{statuses[order.status]}</h1><a className="secondary" href={orderPath('pay', token)}>결제창 열기</a></>;
-    return <PaidOrder token={token} order={order} error={error} refresh={refresh} backLink={backLink}
+    return <PaidOrder key={order.orderId} token={token} order={order} error={error} refresh={refresh} backLink={backLink}
         rememberGiftMessage={rememberGiftMessage} />;
 }
