@@ -2,6 +2,27 @@ import React, { useEffect, useRef, useState } from 'react';
 import { api } from './client.js';
 import { orderFields, prepareAttempt, saveAttempt } from './draft.js';
 import { NameField, PhoneField, contactReady, displayPhone } from '../write/phone-field.jsx';
+import { useMessageInput } from '../write/message-input.js';
+
+function MessageEditor({ review, setReview, onSave, onCancel, overflowsPaper }) {
+    const { fieldProps, warning, canContinue } = useMessageInput(review.message,
+        message => setReview(previous => ({ ...previous, message })), overflowsPaper);
+
+    return <form className="review-message-form" onSubmit={event => {
+        event.preventDefault();
+        if (!canContinue) return;
+        onSave({ message: review.message, selectedTemplate: review.selectedTemplate });
+        setReview({ mode: 'summary' });
+    }}>
+        <textarea name="message" aria-label="엽서 본문" autoFocus rows={5} {...fieldProps} />
+        <small className="field-help">{review.message.length} / 150</small>
+        {warning && <p id="message-warning" role="status" className="field-help">{warning}</p>}
+        <div className="review-edit-actions">
+            <button type="button" onClick={onCancel}>취소</button>
+            <button type="submit" disabled={!canContinue}>저장</button>
+        </div>
+    </form>;
+}
 
 function ContactRow({ role, formData, review, setReview, onSave, locked }) {
     const label = role === 'receiver' ? '받는 분' : '보내는 분';
@@ -54,7 +75,7 @@ function ContactRow({ role, formData, review, setReview, onSave, locked }) {
     </section>;
 }
 
-export default function OrderReview({ formData, review, setReview, onClose, onEditMessage, onSaveContact, focusMessageEdit, canPay, retry }) {
+export default function OrderReview({ formData, review, setReview, onClose, onSaveFields, overflowsPaper, canPay, retry }) {
     const dialog = useRef(null);
     const title = useRef(null);
     const messageEdit = useRef(null);
@@ -62,11 +83,12 @@ export default function OrderReview({ formData, review, setReview, onClose, onEd
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState('');
     const editing = review.mode !== 'summary';
+    const editingMessage = review.mode === 'message';
 
     useEffect(() => {
         const el = dialog.current;
         el.showModal();
-        const initial = el.querySelector('.review-contact-form input') ?? (focusMessageEdit ? messageEdit.current : title.current);
+        const initial = el.querySelector('textarea, .review-contact-form input') ?? title.current;
         initial.focus();
         const previous = document.body.style.overflow;
         document.body.style.overflow = 'hidden';
@@ -76,9 +98,26 @@ export default function OrderReview({ formData, review, setReview, onClose, onEd
         };
     }, []);
 
+    useEffect(() => {
+        if (!editingMessage) return;
+        // Mobile Back cancels just this edit, including after restoring an older draft.
+        if (!history.state?.postcardMessageEdit) {
+            history.pushState({ ...history.state, postcardMessageEdit: true }, '');
+        }
+        function cancelOnBack() {
+            if (!history.state?.postcardMessageEdit) setReview({ mode: 'summary' });
+        }
+        window.addEventListener('popstate', cancelOnBack);
+        return () => {
+            window.removeEventListener('popstate', cancelOnBack);
+            if (history.state?.postcardMessageEdit) history.back();
+            messageEdit.current?.focus();
+        };
+    }, [editingMessage, setReview]);
+
     function keepFocus(event) {
         if (event.key !== 'Tab') return;
-        const controls = dialog.current.querySelectorAll('button:enabled, input:enabled');
+        const controls = dialog.current.querySelectorAll('button:enabled, input:enabled, textarea:enabled');
         const first = controls[0], last = controls[controls.length - 1];
         if (!first || (event.shiftKey && [first, title.current].includes(document.activeElement)) ||
             (!event.shiftKey && document.activeElement === last)) {
@@ -115,10 +154,18 @@ export default function OrderReview({ formData, review, setReview, onClose, onEd
             <button type="button" disabled={busy} className="text-button" onClick={onClose}>닫기</button></div>
         <p className="intro">엽서 1장</p>
         {retry && <p role="status" className="status-line">{retry}</p>}
-        <section className="review-row"><div><h3>엽서 내용</h3><button ref={messageEdit} type="button" disabled={busy || editing} onClick={onEditMessage}>본문 수정</button></div>
-            <p className="message-preview">{formData.message}</p></section>
+        <section className="review-row"><div><h3>엽서 내용</h3>
+            {!editingMessage && <button ref={messageEdit} type="button" disabled={busy || editing}
+                onClick={() => setReview({ mode: 'message', message: formData.message, selectedTemplate: formData.selectedTemplate })}>
+                본문 수정
+            </button>}
+        </div>
+            {editingMessage ? <MessageEditor review={review} setReview={setReview} onSave={onSaveFields} overflowsPaper={overflowsPaper}
+                onCancel={() => setReview({ mode: 'summary' })} />
+                : <p className="message-preview">{formData.message}</p>}
+        </section>
         {['receiver', 'sender'].map(role => <ContactRow key={role} role={role} formData={formData}
-            review={review} setReview={setReview} onSave={onSaveContact} locked={busy || editing} />)}
+            review={review} setReview={setReview} onSave={onSaveFields} locked={busy || editing} />)}
         <div className="order-total"><span>총 결제 금액</span><strong>3,900원</strong></div>
         {error && <p role="alert" className="error">{error}</p>}
         <button type="button" className="postcard-cta action" disabled={busy || editing || !canPay} onClick={pay}>{busy ? '주문 확인 중…' : '3,900원 결제하기'}</button>

@@ -49,7 +49,7 @@ function prepareEdit(previous, value, caret, input) {
     };
 }
 
-export function useMessageInput(message, save, minimumFontSize) {
+export function useMessageInput(message, save, overflowsPaper) {
     const composing = useRef(false);
     const pasted = useRef(null);
     const [composition, setComposition] = useState(null);
@@ -65,7 +65,7 @@ export function useMessageInput(message, save, minimumFontSize) {
             field.value = edit.text;
             field.setSelectionRange(edit.caret, edit.caret);
         }
-        if (minimumFontSize && edit.text.length > message.length && field.scrollHeight > field.clientHeight) {
+        if (edit.text.length > message.length && overflowsPaper(field, edit.text)) {
             field.value = message;
             const originalCaret = Math.max(0, caret - (value.length - message.length));
             field.setSelectionRange(originalCaret, originalCaret);
@@ -123,7 +123,8 @@ export function useMessageInput(message, save, minimumFontSize) {
         ? '저장된 글에 그림 이모지가 있어요. 이모지를 지우면 다음 단계로 갈 수 있어요.'
         : removedEmoji ? '손글씨로 옮겨 적을 수 있도록 그림 이모지는 뺐어요.' : '';
     return {
-        canContinue: composition === null && !!message.trim() && message.length <= MAX_LENGTH && !containsEmoji,
+        canContinue: composition === null && !!message.trim() && message.length <= MAX_LENGTH &&
+            message.split('\n').length <= MAX_LINES && !containsEmoji,
         warning,
         resetInputState,
         fieldProps: {

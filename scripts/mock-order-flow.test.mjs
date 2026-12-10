@@ -16,6 +16,10 @@ async function fillPostcard(page, origin, message = draft.message) {
   await page.goto(origin + '/write/');
   await page.getByRole('button', { name: '터치해서 엽서 작성하기' }).click();
   await page.getByRole('textbox', { name: '엽서 본문' }).fill(message);
+  await fillContacts(page);
+}
+
+async function fillContacts(page) {
   await page.getByRole('button', { name: /이대로 엽서 보내기/ }).click();
   await page.locator('[name="receiverName"]').fill(draft.receiverName);
   await expect(page.getByRole('button', { name: /다음/ })).toBeDisabled();
@@ -301,18 +305,36 @@ test('주문 확인과 결제 재시도는 작성 내용과 주문 한 건을 �
     await editable.locator('[name="senderName"]').fill('수정이름');
     await save.click();
     await expect(editable).toContainText('이름: 수정이름');
-    await editable.getByRole('button', { name: '본문 수정' }).click();
-    await expect(editable).toHaveCount(0);
-    const editor = page.getByRole('textbox', { name: '엽서 본문' });
-    await editor.fill('취소할 수정');
-    await page.getByRole('button', { name: '수정 취소' }).click();
+    const editBody = editable.getByRole('button', { name: '본문 수정' });
+    const editor = editable.getByRole('textbox', { name: '엽서 본문' });
+    const dialogHandle = await editable.elementHandle();
+    await editBody.click();
+    assert.ok(await dialogHandle.evaluate(el => el.isConnected && el.open), '같은 주문 확인 모달에서 편집한다');
+    await expect(editor).toBeFocused();
+    await expect(editor).toHaveValue(message);
+    await expect(editable.getByRole('button', { name: /3,900원 결제하기/ })).toBeDisabled();
+    await editor.fill(' ');
+    await expect(save).toBeDisabled();
+    await editor.fill('가'.repeat(151));
+    await expect(editor).toHaveValue('가'.repeat(150));
+    await editor.fill('하나\n둘\n셋\n넷\n다섯\n여섯');
+    await expect(editor).toHaveValue('하나\n둘\n셋\n넷\n다섯');
+    await editor.fill('취소할 수정😊');
+    await expect(editor).toHaveValue('취소할 수정');
+    await editable.getByRole('button', { name: '취소', exact: true }).click();
+    await expect(editBody).toBeFocused();
     await expect(editable.locator('.message-preview')).toHaveText(message);
-    await editable.getByRole('button', { name: '본문 수정' }).click();
-    const editedMessage = '소식 들려줘서 고마워. 다음에 만나!';
+    await editBody.click();
+    await editor.fill('이전으로 돌아가기');
+    await page.goBack();
+    await expect(editable.locator('.message-preview')).toHaveText(message);
+    await editBody.click();
+    const editedMessage = '소식 들려줘서 고마워.\n다음에 만나!';
     await editor.fill(editedMessage);
     await page.reload();
     await expect(editor).toHaveValue(editedMessage);
-    await page.getByRole('button', { name: '수정 완료', exact: true }).click();
+    await expect(editor).toBeFocused();
+    await save.click();
     await expect(editable).toBeVisible();
     await expect(editable.locator('.message-preview')).toHaveText(editedMessage);
     assert.equal(orderRequests.length, 0);
@@ -334,6 +356,61 @@ test('주문 확인과 결제 재시도는 작성 내용과 주문 한 건을 �
     await page.getByRole('button', { name: /지연/ }).click();
     await page.waitForURL('**/complete/**');
     await expect(page.getByRole('heading', { name: /엽서를 받을 주소만\s*입력해주세요/ })).toBeVisible();
+  });
+});
+
+test('모달에서 수정할 때도 작성 엽서의 폭과 최소 글자 크기로 본문을 맞춘다', async () => {
+  await withMockShop(chromium, async ({ origin, device }) => {
+    for (const width of [320, 375]) {
+      const context = await device({ viewport: { width, height: 867 } });
+      const page = await context.newPage();
+      await page.goto(origin + '/write/');
+      await page.getByRole('button', { name: '터치해서 엽서 작성하기' }).click();
+
+      async function settledText(field) {
+        // Let the input's React update and font fitting finish before the next edit.
+        return field.evaluate(async node => {
+          await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+          return node.value;
+        });
+      }
+      async function typeAndPaste(field) {
+        const results = [];
+        await field.focus();
+        await expect(field).toBeFocused();
+        await field.evaluate(node => node.ownerDocument.fonts.ready.then(() => true));
+        for (const length of [32, 100, 140]) {
+          await field.fill('');
+          await settledText(field);
+          await field.fill('가'.repeat(length));
+          const seed = await settledText(field);
+          await field.press('End');
+          await page.keyboard.insertText('가가가가');
+          const typed = await settledText(field);
+          await field.evaluate(node => {
+            const data = new DataTransfer();
+            data.setData('text/plain', '가가가가');
+            const pasted = new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true });
+            if (node.dispatchEvent(pasted)) document.execCommand('insertText', false, data.getData('text/plain'));
+          });
+          results.push({ seed, typed, pasted: await settledText(field) });
+        }
+        return results;
+      }
+
+      const original = await typeAndPaste(page.getByRole('textbox', { name: '엽서 본문' }));
+      assert.equal(original[0].pasted.length, 40, '여백이 있는 엽서에서는 입력과 붙여넣기가 적용된다');
+      const full = original.at(-1);
+      assert.equal(full.seed, full.typed, '최소 폰트에서도 넘치는 엽서에서는 입력 증가를 막는다');
+      assert.equal(full.typed, full.pasted);
+      await fillContacts(page);
+      const dialog = await openReview(page);
+      await dialog.getByRole('button', { name: '본문 수정' }).click();
+      const inline = dialog.getByRole('textbox', { name: '엽서 본문' });
+      await expect(inline).toHaveValue(full.pasted);
+      assert.deepEqual(await typeAndPaste(inline), original);
+      await context.close();
+    }
   });
 });
 

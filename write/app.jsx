@@ -4,6 +4,11 @@ import { useMessageInput } from './message-input.js';
 import { NameField, PhoneField, contactReady, normalizePhone } from './phone-field.jsx';
 import { defaultSuggestions, recipientSuggestions } from './suggestions.js';
 
+const cardSize = 'w-full aspect-[2313/1509]';
+const paperFace = 'absolute inset-0 flex flex-col border border-[#E5E5E5]';
+const paperFont = { fontFamily: "'Gowun Dodum', sans-serif" };
+const paperTextarea = 'w-full h-full bg-transparent resize-none outline-none text-[#1A1A1A] p-8 pt-10 overflow-hidden leading-loose text-base md:text-lg z-10 relative';
+
 function StepButton({ className, children, ...props }) {
     const [pressed, setPressed] = useState(false);
     const release = () => setPressed(false);
@@ -62,13 +67,9 @@ function MotionPlaceholder({ starters, fontSize }) {
 }
 
 export default function Wizard({ checkout }) {
-    const [wizardStep, setStep] = useState(checkout?.draft?.step ?? 1);
+    const [step, setStep] = useState(checkout?.draft?.step ?? 1);
     const [review, setReview] = useState(() => checkout?.retry ? { mode: 'summary' } : checkout?.draft?.review ?? null);
-    const editingMessage = review?.mode === 'message';
-    const step = editingMessage ? 1 : wizardStep;
     const [retry, setRetry] = useState(checkout?.retry);
-    const editTarget = useRef(editingMessage ? 'message' : null);
-    const returnToMessageButton = useRef(editingMessage);
     const Review = checkout?.Review;
     const [formData, setFormData] = useState(() => {
         const defaults = {
@@ -97,11 +98,13 @@ export default function Wizard({ checkout }) {
     });
 
     // State for Postcard 3D flip (Step 1)
-    const [isFlipped, setIsFlipped] = useState(editingMessage || Boolean(checkout?.draft?.formData?.message));
+    const [isFlipped, setIsFlipped] = useState(Boolean(checkout?.draft?.formData?.message));
     const [recipient, setRecipient] = useState(null);
     const suggestions = recipientSuggestions[recipient] ?? defaultSuggestions;
     const [isPlaceholderVisible, setIsPlaceholderVisible] = useState(true);
     const textareaRef = useRef(null);
+    const reviewPaper = useRef(null);
+    const editingBody = review?.mode === 'message';
 
     // Focus textarea after flip
     useEffect(() => {
@@ -115,58 +118,15 @@ export default function Wizard({ checkout }) {
     }, [isFlipped]);
 
     useEffect(() => {
-        if (checkout) checkout.saveDraft({ formData, step: wizardStep, review });
+        if (checkout) checkout.saveDraft({ formData, step, review });
         else localStorage.setItem('letterave_formData', JSON.stringify(formData));
-    }, [formData, wizardStep, review, checkout]);
-
-    function focusEditTarget() {
-        const field = editTarget.current === 'message' ? textareaRef.current :
-            editTarget.current === 'checkout' ? document.querySelector('[data-gtm="submit"]') : null;
-        if (field && !field.disabled) {
-            field.focus();
-            editTarget.current = null;
-        }
-    }
-
-    function editMessage() {
-        editTarget.current = 'message';
-        returnToMessageButton.current = true;
-        setIsFlipped(true);
-        setReview({ mode: 'message', message: formData.message, selectedTemplate: formData.selectedTemplate });
-    }
-
-    function finishMessage(save) {
-        if (save) setFormData(previous => ({ ...previous, message: review.message, selectedTemplate: review.selectedTemplate }));
-        resetInputState();
-        setReview({ mode: 'summary' });
-        if (history.state?.postcardMessageEdit) history.back();
-    }
-
-    // Give the postcard editor a Back destination, including a draft reopened in a fresh tab.
-    useEffect(() => {
-        if (!editingMessage) return;
-        if (!history.state?.postcardMessageEdit) {
-            history.pushState({ ...history.state, postcardMessageEdit: true }, '');
-        }
-        function cancelOnBack() {
-            if (!history.state?.postcardMessageEdit) {
-                resetInputState();
-                setReview({ mode: 'summary' });
-            }
-        }
-        window.addEventListener('popstate', cancelOnBack);
-        return () => window.removeEventListener('popstate', cancelOnBack);
-    }, [editingMessage]);
+    }, [formData, step, review, checkout]);
 
     const updateField = (name, value) => setFormData(prev => ({ ...prev, [name]: value }));
     const receiverReady = contactReady('receiver', formData.receiverName, formData.receiverPhone);
     const paymentReady = receiverReady && contactReady('sender', formData.senderName, formData.senderPhone);
-    const message = editingMessage ? review.message : formData.message;
-    const updatePostcard = fields => {
-        const update = previous => ({ ...previous, ...fields });
-        if (editingMessage) setReview(update);
-        else setFormData(update);
-    };
+    const message = formData.message;
+    const updatePostcard = fields => setFormData(previous => ({ ...previous, ...fields }));
 
     const nextStep = () => {
         if (step === 1 && !canContinueMessage) return;
@@ -183,12 +143,13 @@ export default function Wizard({ checkout }) {
     const { fieldProps, warning, resetInputState, canContinue: canContinueMessage } = useMessageInput(
         message,
         message => updatePostcard({ message }),
-        dynamicFontSize <= 12,
+        overflowsPaper,
     );
 
+    const paperMessage = editingBody ? review.message : message;
     useEffect(() => {
-        if (textareaRef.current) {
-            const el = textareaRef.current;
+        const el = editingBody ? reviewPaper.current : textareaRef.current;
+        if (el) {
             // Reset to measure
             el.style.fontSize = '18px';
 
@@ -204,7 +165,18 @@ export default function Wizard({ checkout }) {
             // If even at 12px it overflows, we can't type more.
             // This creates a physical boundary stop.
         }
-    }, [message, step]);
+    }, [paperMessage, editingBody, step]);
+
+    function overflowsPaper(field, text) {
+        const el = editingBody ? reviewPaper.current : field;
+        if (!el || dynamicFontSize > 12) return false;
+        // The writing field already contains this edit. The dialog uses the measured copy.
+        if (el === field) return el.scrollHeight > el.clientHeight;
+        el.value = text;
+        const overflows = el.scrollHeight > el.clientHeight;
+        el.value = review.message;
+        return overflows;
+    }
 
     function toggleRecipient(id) {
         setRecipient(current => current === id ? null : id);
@@ -234,27 +206,25 @@ export default function Wizard({ checkout }) {
         <div className="min-h-screen max-w-[375px] mx-auto bg-[#F9F8F6] relative md:overflow-x-hidden flex flex-col justify-between md:shadow-sm">
             {/* Header */}
             <header className="p-5 flex items-center justify-between z-10">
-                {editingMessage || step > 1 ? (
-                    <button onClick={editingMessage ? () => finishMessage(false) : prevStep} className="text-sm font-semibold tracking-tight border border-[#E5E5E5] px-3 py-1 rounded-full hover:bg-black hover:text-white transition-colors">
-                        {editingMessage ? '수정 취소' : '← 뒤로'}
+                {step > 1 ? (
+                    <button onClick={prevStep} className="text-sm font-semibold tracking-tight border border-[#E5E5E5] px-3 py-1 rounded-full hover:bg-black hover:text-white transition-colors">
+                        ← 뒤로
                     </button>
                 ) : (
                     <a href="/" className="text-sm font-semibold tracking-tight border border-[#E5E5E5] px-3 py-1 rounded-full hover:bg-black hover:text-white transition-colors">
                         홈으로
                     </a>
                 )}
-                <span className="text-xs font-medium text-gray-400">{editingMessage ? '본문 수정' : `Step ${step} of 3`}</span>
+                <span className="text-xs font-medium text-gray-400">Step {step} of 3</span>
             </header>
 
             {/* Content Area */}
             <div className="flex-1 px-6 pb-24 relative flex flex-col justify-center">
-                {/* Review editing can reopen before the previous wizard panel finishes exiting. */}
-                <AnimatePresence key={editingMessage ? 'review-editor' : 'wizard'} mode="wait">
+                <AnimatePresence mode="wait">
                     {/* STEP 1: Postcard */}
                     {step === 1 && (
                         <motion.div
                             key="step1"
-                            onAnimationComplete={focusEditTarget}
                             variants={variants}
                             initial="initial"
                             animate="animate"
@@ -277,7 +247,7 @@ export default function Wizard({ checkout }) {
                             )}
 
                             {/* 3D Flip Container */}
-                            <div className="w-full aspect-[2313/1509] relative perspective-[1500px]" onClick={() => { if (!isFlipped) setIsFlipped(true); }}>
+                            <div className={cardSize + ' relative perspective-[1500px]'} onClick={() => { if (!isFlipped) setIsFlipped(true); }}>
                                 <motion.div
                                     className="w-full h-full relative preserve-3d shadow-2xl"
                                     animate={{ rotateY: isFlipped ? 180 : 0 }}
@@ -295,8 +265,8 @@ export default function Wizard({ checkout }) {
 
                                     {/* Back Face */}
                                     <div
-                                        style={{ fontFamily: "'Gowun Dodum', sans-serif" }}
-                                        className="absolute inset-0 backface-hidden [transform:rotateY(180deg)] bg-[url('/assets/real-letter-back-page.png')] bg-cover bg-no-repeat bg-center flex flex-col border border-[#E5E5E5] bg-[#F9F8F6]"
+                                        style={paperFont}
+                                        className={paperFace + " backface-hidden [transform:rotateY(180deg)] bg-[url('/assets/real-letter-back-page.png')] bg-cover bg-no-repeat bg-center bg-[#F9F8F6]"}
                                     >
                                         <textarea
                                             ref={textareaRef}
@@ -307,7 +277,7 @@ export default function Wizard({ checkout }) {
                                             onFocus={() => setIsPlaceholderVisible(false)}
                                             placeholder=""
                                             style={{ fontSize: dynamicFontSize }}
-                                            className={`w-full h-full bg-transparent resize-none outline-none text-[#1A1A1A] p-8 pt-10 overflow-hidden leading-loose text-base md:text-lg z-10 relative`}
+                                            className={paperTextarea}
                                         />
                                         {isFlipped && isPlaceholderVisible && !message && (
                                             <MotionPlaceholder key={recipient ?? 'default'} starters={suggestions.starters} fontSize={dynamicFontSize} />
@@ -350,11 +320,11 @@ export default function Wizard({ checkout }) {
 
                                 {/* Dynamic CTA Button */}
                                 <StepButton
-                                    onClick={editingMessage ? () => finishMessage(true) : nextStep}
+                                    onClick={nextStep}
                                     disabled={!canContinueMessage}
                                     className="mt-6"
                                 >
-                                    {editingMessage ? '수정 완료' : message.length > 0 ? '이대로 엽서 보내기 ➔' : '마음을 먼저 적어주세요'}
+                                    {message.length > 0 ? '이대로 엽서 보내기 ➔' : '마음을 먼저 적어주세요'}
                                 </StepButton>
                             </div>
                             <style>{`
@@ -370,7 +340,6 @@ export default function Wizard({ checkout }) {
                     {step === 2 && (
                         <motion.div
                             key="step2"
-                            onAnimationComplete={focusEditTarget}
                             variants={variants}
                             initial="initial"
                             animate="animate"
@@ -412,7 +381,6 @@ export default function Wizard({ checkout }) {
                     {step === 3 && (
                         <motion.div
                             key="step3"
-                            onAnimationComplete={focusEditTarget}
                             variants={variants}
                             initial="initial"
                             animate="animate"
@@ -453,16 +421,18 @@ export default function Wizard({ checkout }) {
                         </motion.div>
                     )}
                 </AnimatePresence>
-                {review && !editingMessage && Review && (
+                {editingBody && <div className="w-full h-0 overflow-hidden invisible" aria-hidden="true">
+                    {/* Measure the same writing surface while the editable text stays legible in the dialog. */}
+                    <div className={cardSize + ' relative'}><div className={paperFace} style={paperFont}>
+                        <textarea ref={reviewPaper} disabled value={paperMessage} className={paperTextarea} />
+                    </div></div>
+                </div>}
+                {review && Review && (
                     <Review retry={retry} formData={formData} review={review} setReview={setReview}
-                        canPay={paymentReady && canContinueMessage} onEditMessage={editMessage}
-                        focusMessageEdit={returnToMessageButton.current}
-                        onSaveContact={fields => setFormData(prev => ({ ...prev, ...fields }))}
+                        canPay={paymentReady && canContinueMessage} onSaveFields={updatePostcard} overflowsPaper={overflowsPaper}
                         onClose={() => {
-                            returnToMessageButton.current = false;
                             setReview(null);
-                            editTarget.current = 'checkout';
-                            requestAnimationFrame(focusEditTarget);
+                            requestAnimationFrame(() => document.querySelector('[data-gtm="submit"]')?.focus());
                         }} />
                 )}
             </div>

@@ -15,6 +15,9 @@ body { margin: 0; background: var(--paper); color: var(--ink); font-family: Pret
 .review-contact-form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; padding-top: 12px; }
 .review-contact-form > *, .review-contact-form input { min-inline-size: 0; }
 .review-contact-form input { box-sizing: border-box; inline-size: 100%; }
+.review-message-form { display: grid; gap: 6px; padding-top: 12px; }
+.review-message-form textarea { box-sizing: border-box; width: 100%; min-width: 0; field-sizing: content; min-height: 6lh; padding: 10px; border: 1px solid var(--line); border-radius: 4px; background: white; color: var(--ink); font: inherit; line-height: 1.55; resize: vertical; }
+.review-message-form small { justify-self: end; }
 .review-edit-actions { display: flex; justify-content: flex-end; gap: 20px; }
 .review-edit-actions button[type=submit] { font-weight: 700; color: var(--ink); }
 .message-preview { white-space: pre-wrap; }
