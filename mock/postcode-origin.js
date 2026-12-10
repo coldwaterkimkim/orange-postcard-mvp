@@ -1,5 +1,4 @@
-export const PREVIEW_APP_ORIGIN = 'https://orangepostcard.vercel.app';
-export const PREVIEW_POSTCODE_ORIGIN = 'https://orangepostcard-postcode.vercel.app';
+import { PREVIEW_APP_ORIGIN, PREVIEW_POSTCODE_ORIGIN } from './preview-origins.mjs';
 
 export function pairedOrigin(value, role = 'app') {
     try {

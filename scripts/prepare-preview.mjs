@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { cp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join, relative, sep } from 'node:path';
 import { build } from 'esbuild';
-import { PREVIEW_APP_ORIGIN } from '../mock/postcode-origin.js';
+import { PREVIEW_APP_ORIGIN } from '../mock/preview-origins.mjs';
 
 // Run after build and build:dev. dist-dev and the Mac server keep their local-only configuration.
 const pin = process.env.POSTCARD_GATE_PASSWORD;

@@ -1,4 +1,4 @@
-import { PREVIEW_POSTCODE_ORIGIN } from './postcode-origin.js';
+import { PREVIEW_APP_ORIGIN, PREVIEW_POSTCODE_ORIGIN } from './preview-origins.mjs';
 
 (() => {
     if (location.origin === PREVIEW_POSTCODE_ORIGIN) {
@@ -41,7 +41,7 @@ import { PREVIEW_POSTCODE_ORIGIN } from './postcode-origin.js';
         opened = true;
         window.__POSTCARD_PREVIEW__ = true;
         window.__POSTCARD_MOCK__ = true;
-        window.__POSTCARD_SHARE_ORIGIN__ = location.origin;
+        window.__POSTCARD_SHARE_ORIGIN__ = location.hostname.endsWith('.vercel.app') ? PREVIEW_APP_ORIGIN : location.origin;
         window.__POSTCARD_POSTCODE_ORIGIN__ = PREVIEW_POSTCODE_ORIGIN;
         document.body.replaceChildren(content.content);
         if (!remembered) {
