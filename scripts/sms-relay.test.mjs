@@ -119,6 +119,12 @@ test('ambiguous sends are never retried across processes; definite preflight fai
     x.advance(3600_000);
     crashed.tick();
     assert.equal(x.received.length, 0);
+    assert.equal(competing.retryUnavailable(), 1);
+    assert.equal(competing.retryUnavailable(), 0);
+    assert.deepEqual(competing.status(), { pending: 1, unknown: 1 });
+    const recovered = x.relay();
+    recovered.tick();
+    assert.deepEqual(recovered.status(), { accepted: 1, unknown: 1 });
 });
 
 test('configuration requires a single Korean test phone and a canonical public HTTPS origin', () => {

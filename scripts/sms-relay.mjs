@@ -203,6 +203,10 @@ export function openRelay(config, { clock = Date.now, check = () => messagesActi
                 return Object.fromEntries(journal.prepare('SELECT state,count(*) AS n FROM events GROUP BY state')
                     .all().map(({ state, n }) => [state, n]));
             },
+            retryUnavailable() {
+                // Only preflight failures are known to have stopped before the send command.
+                return journal.prepare("UPDATE events SET state='pending', attempts=0, nextTry=0 WHERE state='failed'").run().changes;
+            },
             close() { source.close(); journal.close(); },
         };
     } catch (error) {
@@ -215,8 +219,8 @@ export function openRelay(config, { clock = Date.now, check = () => messagesActi
 async function main() {
     process.umask(0o077);
     const mode = process.argv[2];
-    if (process.argv.length > 3 || (mode && !['--check', '--once', '--init', '--status'].includes(mode))) {
-        throw Error('Use --init, --check, --once, --status, or no argument for continuous polling.');
+    if (process.argv.length > 3 || (mode && !['--check', '--once', '--init', '--status', '--retry-unavailable'].includes(mode))) {
+        throw Error('Use --init, --check, --once, --status, --retry-unavailable, or no argument for continuous polling.');
     }
     const config = relayConfig(process.env);
     if (mode === '--check') {
@@ -230,6 +234,10 @@ async function main() {
     process.once('SIGTERM', interrupt);
     process.once('SIGINT', interrupt);
     try {
+        if (mode === '--retry-unavailable') {
+            console.log(JSON.stringify({ requeued: relay.retryUnavailable() }));
+            return;
+        }
         if (mode === '--status' || mode === '--init') {
             console.log(JSON.stringify(relay.status()));
             return;
