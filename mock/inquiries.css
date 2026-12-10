@@ -11,8 +11,10 @@
 .inquiry-meta strong { color: var(--ink); font-weight: 650; }
 .inquiry-detail > .inquiry-meta { margin-bottom: 24px; }
 .inquiry-body { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
-.inquiry-related { margin-top: 24px; border-top: 1px solid var(--line); padding-top: 16px; }
+.inquiry-related, .inquiry-reply { margin-top: 24px; border-top: 1px solid var(--line); padding-top: 16px; }
 .inquiry-related p { margin: 0; }
+.inquiry-reply time { color: var(--muted); font-size: 14px; }
+.inquiry-reply p { margin: 8px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .inquiry-form, .inquiry-actions { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
 .inquiry-field { display: grid; min-inline-size: 0; gap: 6px; }
 .inquiry-form label { font-size: 15px; font-weight: 650; }

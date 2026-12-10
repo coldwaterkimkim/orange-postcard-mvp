@@ -1,17 +1,28 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { api } from './client.js';
+import { api, inquiryPath } from './client.js';
 import { absoluteOrderLink } from './share.jsx';
 import { displayPhone } from '../write/phone-field.jsx';
 
 const eventNames = {
     paid: '결제 완료', address: '주소 등록 완료', reminder: '주소 입력 안내',
     resend: '주문 링크 다시 받기', shipped: '우편 접수 안내', saved: '나중에 주소 입력하기',
-    'lookup-code': '내 엽서 조회 인증번호',
+    'lookup-code': '내 엽서 조회 인증번호', 'inquiry-answer': '문의 답변 도착',
 };
 const previewTypes = ['reminder', 'resend', 'shipped'];
 const clock = new Intl.DateTimeFormat('ko-KR', {
     timeZone: 'Asia/Seoul', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit',
 });
+
+function answerLink({ inquiryId, link }) {
+    const path = inquiryPath(inquiryId);
+    if (!link) return path;
+    try {
+        const url = new URL(link, location.origin);
+        // The server supplies the customer's origin. Only link to this inquiry on it.
+        if (['http:', 'https:'].includes(url.protocol) && url.href === url.origin + path) return url.href;
+    } catch { /* Older messages can use the inbox origin. */ }
+    return path;
+}
 
 function Message({ message }) {
     const date = new Date(message.createdAt);
@@ -21,8 +32,12 @@ function Message({ message }) {
         {message.fromPhone && <p className="message-to">보낸 번호 · {displayPhone(message.fromPhone)}</p>}
         {message.phone && <p className="message-to">받는 번호 · {displayPhone(message.phone)}</p>}
         <p className="message-body">{message.text}</p>
-        {message.orderId && <p className="message-order">주문번호 {message.orderId}</p>}
-        {message.orderId && message.ownerToken && <a className="text-link" href={absoluteOrderLink('complete', message.ownerToken)}>내 주문 열기</a>}
+        {message.type === 'inquiry-answer'
+            ? message.inquiryId && <a className="text-link" href={answerLink(message)}>답변 확인하기</a>
+            : message.orderId && <>
+                <p className="message-order">주문번호 {message.orderId}</p>
+                {message.ownerToken && <a className="text-link" href={absoluteOrderLink('complete', message.ownerToken)}>내 주문 열기</a>}
+            </>}
     </li>;
 }
 
@@ -89,7 +104,7 @@ export function Inbox() {
     }
 
     const orders = [...new Set(messages?.map(m => m.orderId).filter(Boolean))];
-    return <><h1>개발 메시지함</h1><p className="intro">주문 알림과 휴대전화 인증용 모의 문자를 확인할 수 있어요.</p>
+    return <><h1>개발 메시지함</h1><p className="intro">주문 알림, 문의 답변 알림과 휴대전화 인증용 모의 문자를 확인할 수 있어요.</p>
         {error && <p className="error" role="alert">{error}</p>}
         {!forbidden && <>
             {messages === null && !error && <p role="status">메시지를 불러오고 있어요…</p>}

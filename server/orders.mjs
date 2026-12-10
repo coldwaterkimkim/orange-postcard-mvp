@@ -1,6 +1,7 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { openLookup } from './lookup.mjs';
+import { openInquiries } from './inquiries.mjs';
 import { openFulfillment } from './fulfillment.mjs';
 import { openInbox } from './inbox.mjs';
 import { openPostcardNumbers } from './postcard-numbers.mjs';
@@ -25,13 +26,15 @@ export function openStore(filename, clock = Date.now, smsFrom = null) {
         ) STRICT;
         CREATE INDEX IF NOT EXISTS orders_due ON orders(dueAt) WHERE dueAt IS NOT NULL;
     `);
-    const { numbers, addresses, inbox, fulfillment, lookup } = transaction(() => ({
-        numbers: openPostcardNumbers(db, clock),
-        addresses: openAddresses(db, clock),
-        fulfillment: openFulfillment(db, clock, transaction),
-        inbox: openInbox(db, smsFrom),
-        lookup: openLookup(db, clock, transaction, settleDue, smsFrom),
-    }));
+    const { numbers, addresses, inbox, fulfillment, lookup, inquiries } = transaction(() => {
+        const numbers = openPostcardNumbers(db, clock);
+        const addresses = openAddresses(db, clock);
+        const fulfillment = openFulfillment(db, clock, transaction);
+        const inbox = openInbox(db, smsFrom);
+        const lookup = openLookup(db, clock, transaction, settleDue, smsFrom);
+        const inquiries = openInquiries(db, clock, lookup.withSender, settleDue, transaction, smsFrom);
+        return { numbers, addresses, inbox, fulfillment, lookup, inquiries };
+    });
     let timer;
 
     function transaction(fn) {
@@ -80,6 +83,7 @@ export function openStore(filename, clock = Date.now, smsFrom = null) {
 
     return {
         lookup,
+        inquiries,
         fulfillment,
         create(body) {
             const input = orderInput(body);
@@ -172,7 +176,7 @@ export function openStore(filename, clock = Date.now, smsFrom = null) {
         inbox() {
             return transaction(() => {
                 settleDue();
-                return inbox.list(lookup.messages());
+                return inbox.list([...lookup.messages(), ...inquiries.messages()]);
             });
         },
         preview(body) {

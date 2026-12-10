@@ -1,7 +1,6 @@
 import { createHash, randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
 import { fields, HttpError, lookupInput } from './input.mjs';
 import { fulfillmentStatus } from './fulfillment.mjs';
-import { openInquiries } from './inquiries.mjs';
 
 const MINUTE = 60_000;
 const CODE_TTL = 3 * MINUTE;
@@ -62,7 +61,7 @@ export function openLookup(db, clock, transaction, settleDue, smsFrom) {
     }
     return {
         requireSender,
-        inquiries: openInquiries(db, clock, withSender, settleDue),
+        withSender,
         start(body, peer) {
             const { senderName, senderPhone } = lookupInput(body);
             return transaction(() => {

@@ -71,7 +71,7 @@ function setSession(res, token, { cookie, path, seconds } = lookupSession) {
         '; Path=' + path + '; HttpOnly; SameSite=Strict; Max-Age=' + (token ? seconds : 0));
 }
 
-async function adminApi(req, res, path, fulfillment, auth) {
+async function adminApi(req, res, path, { fulfillment, inquiries }, auth) {
     const token = sessionToken(req, adminSession);
     if (req.method === 'POST' && path === '/api/admin/login') {
         setSession(res, auth.login(await readJson(req), token), adminSession);
@@ -89,15 +89,19 @@ async function adminApi(req, res, path, fulfillment, auth) {
     const match = /^\/api\/admin\/orders\/([^/]+)(?:\/(produce|ship))?$/.exec(path);
     if (match && !match[2] && req.method === 'GET') return fulfillment.detail(match[1]);
     if (match && match[2] && req.method === 'POST') return fulfillment.advance(match[1], match[2], body);
+    if (req.method === 'GET' && path === '/api/admin/inquiries') return inquiries.admin.list();
+    const inquiry = /^\/api\/admin\/inquiries\/([^/]+)(?:\/(answer|notify))?$/.exec(path);
+    if (inquiry && !inquiry[2] && req.method === 'GET') return inquiries.admin.detail(inquiry[1]);
+    if (inquiry && inquiry[2] && req.method === 'POST') return inquiries.admin[inquiry[2]](inquiry[1], body);
     throw new HttpError(404, '요청 경로를 확인해 주세요.');
 }
 
-async function api(req, res, path, store, auth) {
+async function api(req, res, path, store, auth, origin) {
     if (req.url.includes('?')) throw new HttpError(400, '요청 경로를 확인해 주세요.');
     if (req.headers['sec-fetch-site'] && !['same-origin', 'none'].includes(req.headers['sec-fetch-site'])) {
         throw new HttpError(403, '같은 사이트에서 요청해 주세요.');
     }
-    if (path.startsWith('/api/admin/')) return adminApi(req, res, path, store.fulfillment, auth);
+    if (path.startsWith('/api/admin/')) return adminApi(req, res, path, store, auth);
     if (req.method === 'POST' && path === '/api/lookup/start') {
         return store.lookup.start(await readJson(req), req.socket.remoteAddress);
     }
@@ -107,17 +111,17 @@ async function api(req, res, path, store, auth) {
         return { ok: true };
     }
     if (req.method === 'GET' && path === '/api/lookup/orders') return store.lookup.orders(sessionToken(req));
-    if (req.method === 'GET' && path === '/api/lookup/inquiry-orders') return store.lookup.inquiries.orders(sessionToken(req));
+    if (req.method === 'GET' && path === '/api/lookup/inquiry-orders') return store.inquiries.orders(sessionToken(req));
     if (path === '/api/lookup/inquiries') {
         const token = sessionToken(req);
-        if (req.method === 'GET') return store.lookup.inquiries.list(token);
+        if (req.method === 'GET') return store.inquiries.list(token);
         if (req.method === 'POST') {
             store.lookup.requireSender(token);
-            return store.lookup.inquiries.create(token, await readJson(req));
+            return store.inquiries.create(token, await readJson(req), origin);
         }
     }
     const inquiry = /^\/api\/lookup\/inquiries\/([^/]+)$/.exec(path);
-    if (req.method === 'GET' && inquiry) return store.lookup.inquiries.detail(sessionToken(req), inquiry[1]);
+    if (req.method === 'GET' && inquiry) return store.inquiries.detail(sessionToken(req), inquiry[1]);
     if (req.method === 'POST' && path === '/api/lookup/logout') {
         store.lookup.logout(sessionToken(req));
         setSession(res);
@@ -203,7 +207,7 @@ export async function start({ host = '0.0.0.0', port = 8000, filename = resolve(
             if (/^\/(?:api\/)?admin(?:\/|$)/.test(path) && !context.local) {
                 throw new HttpError(403, '관리자 화면은 이 Mac에서만 열 수 있어요.');
             }
-            if (path.startsWith('/api/')) json(res, 200, await api(req, res, path, store, auth));
+            if (path.startsWith('/api/')) json(res, 200, await api(req, res, path, store, auth, context.origin));
             else if (req.method === 'GET' || req.method === 'HEAD') await servePublic(req, res, path, context, roots);
             else throw new HttpError(405, '지원하지 않는 요청이에요.');
         } catch (error) {

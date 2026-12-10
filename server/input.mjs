@@ -72,6 +72,11 @@ export function inquiryInput(input) {
         body: plainText(input.body, true, '문의 내용을 확인해 주세요.') };
 }
 
+export function inquiryReplyInput(input) {
+    fields(input, ['body']);
+    return plainText(input.body, true, '답변 내용을 확인해 주세요.');
+}
+
 export function orderInput(body) {
     fields(body, ['requestId', 'message', 'receiverName', 'receiverPhone', 'senderName', 'senderPhone']);
     if (!validRequestId(body.requestId)) {

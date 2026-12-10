@@ -10,6 +10,27 @@ const messages = {
 };
 const previews = ['reminder', 'resend', 'shipped'];
 
+export function openInquiryInbox(db, clock, smsFrom) {
+    db.exec(`CREATE TABLE IF NOT EXISTS inquiry_answer_messages (
+        inquiryId TEXT PRIMARY KEY REFERENCES inquiry_replies(inquiryId),
+        phone TEXT NOT NULL, fromPhone TEXT, createdAt INTEGER NOT NULL
+    ) STRICT`);
+    const insert = db.prepare(`INSERT INTO inquiry_answer_messages(inquiryId,phone,fromPhone,createdAt)
+        VALUES (?,?,?,?) ON CONFLICT(inquiryId) DO NOTHING`);
+    const rows = db.prepare(`SELECT m.inquiryId,m.phone,m.fromPhone,m.createdAt,i.origin FROM inquiry_answer_messages m
+        JOIN inquiries i ON i.id=m.inquiryId ORDER BY m.createdAt DESC,m.rowid DESC`);
+    return {
+        record(inquiryId, phone) { insert.run(inquiryId, phone, smsFrom, clock()); },
+        messages() {
+            return rows.all().map(({ inquiryId, phone, fromPhone, createdAt, origin }) => ({
+                id: 'inquiry-answer-' + inquiryId, type: 'inquiry-answer', inquiryId, phone, fromPhone,
+                createdAt: new Date(createdAt).toISOString(), text: '[오렌지포스트카드] 남겨주신 문의에 답변이 도착했어요.',
+                link: (origin ?? '') + '/inquiries/#' + inquiryId, linkLabel: '답변 확인하기',
+            }));
+        },
+    };
+}
+
 // This provider only records SQLite rows. Changing order state and recording its event commit together.
 export function openInbox(db, smsFrom) {
     // SQLite CHECK constraints require a table rebuild. The store holds BEGIN IMMEDIATE
@@ -66,14 +87,14 @@ export function openInbox(db, smsFrom) {
             // inbox_on_paid has just inserted this row in the same approval transaction.
             if (smsFrom) stampSender.run(smsFrom, orderId);
         },
-        list(verificationMessages) {
+        list(otherMessages) {
             const rows = list.all().map(({ fromPhone, ...row }) => {
                 if (row.type === 'saved') row.fromPhone = fromPhone ?? smsFrom;
                 if (row.type === 'paid' && fromPhone) row.fromPhone = fromPhone;
                 return { ...row, text: messages[row.type] };
             });
-            if (!verificationMessages.length) return { messages: rows };
-            return { messages: [...verificationMessages, ...rows].sort((a, b) => b.createdAt.localeCompare(a.createdAt)) };
+            if (!otherMessages.length) return { messages: rows };
+            return { messages: [...otherMessages, ...rows].sort((a, b) => b.createdAt.localeCompare(a.createdAt)) };
         },
         preview(body) {
             fields(body, ['orderId', 'type']);

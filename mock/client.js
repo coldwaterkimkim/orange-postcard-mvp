@@ -39,6 +39,10 @@ export function orderPath(page, token) {
     return '/' + page + '/#' + encodeURIComponent(token);
 }
 
+export function inquiryPath(id) {
+    return '/inquiries/#' + encodeURIComponent(id);
+}
+
 export function won(amount) {
     return Number(amount).toLocaleString('ko-KR') + '원';
 }

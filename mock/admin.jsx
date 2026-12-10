@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from
 import { api } from './client.js';
 import { orderNumberLabel } from './order-label.js';
 import { useVisibleRefresh } from './visible-refresh.js';
+import { AdminInquiries } from './admin-inquiries.jsx';
 
 const filters = [
     ['ready_to_produce', '제작할 엽서'],
@@ -313,7 +314,7 @@ export function Admin() {
             : <p role="status">로그인 상태를 확인하고 있어요…</p>}
     </article>;
 
-    const tabs = [['orders', '주문관리'], ['inquiries', '문의관리']];
+    const tabs = [['orders', '주문 관리'], ['inquiries', '문의 관리']];
     function changeTab(event, index) {
         const next = { ArrowLeft: 1 - index, ArrowRight: 1 - index, Home: 0, End: 1 }[event.key];
         if (next === undefined) return;
@@ -333,7 +334,7 @@ export function Admin() {
             {tab === 'orders' && <OrderDesk orders={orders} refreshing={refreshing} reload={reload} onUpdate={updateOrder} onDenied={onDenied} />}
         </section>
         <section id="admin-panel-inquiries" role="tabpanel" aria-labelledby="admin-tab-inquiries" hidden={tab !== 'inquiries'}>
-            <p className="admin-empty">문의관리 기능을 준비하고 있어요.</p>
+            {tab === 'inquiries' && <AdminInquiries onDenied={onDenied} dateFormat={dateFormat} />}
         </section>
     </article>;
 }

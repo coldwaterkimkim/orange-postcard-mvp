@@ -1,26 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { fixture } from './helpers.mjs';
+import { authenticate, fixture } from './helpers.mjs';
 
 const root = '/api/lookup/inquiries';
 const candidates = '/api/lookup/inquiry-orders';
 const sender = { senderName: '모의발신', senderPhone: '01000001111' };
 const draft = (changes = {}) => ({ requestId: randomUUID(), orderId: null, body: '문의할 내용입니다.', ...changes });
-
-async function authenticate(app, identity) {
-    const challenge = await app.call('/api/lookup/start', { body: identity });
-    assert.equal(challenge.status, 200);
-    const { messages } = (await app.call('/api/inbox')).body;
-    const sms = messages.find(m => m.type === 'lookup-code' && m.phone === identity.senderPhone);
-    const code = sms.text.match(/\b\d{6}\b/)[0];
-    const res = await fetch(app.origin + '/api/lookup/verify', {
-        method: 'POST', headers: { Origin: app.origin, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ challengeId: challenge.body.challengeId, code }),
-    });
-    assert.equal(res.status, 200);
-    return { Cookie: res.headers.get('set-cookie').split(';')[0] };
-}
 
 test('an authenticated sender with no orders can submit once, recover a lost response and read only inquiry projections', async t => {
     let now = Date.now();

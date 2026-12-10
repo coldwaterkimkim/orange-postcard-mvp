@@ -5,22 +5,14 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { cliAdminPassword } from '../admin-auth.mjs';
-import { fixture } from './helpers.mjs';
+import { adminLogin, fixture } from './helpers.mjs';
 
 const password = 'synthetic-local-admin-password';
 const address = { postcode: '00000', baseAddress: '가상시 시험로', detailAddress: '합성동' };
 const root = '/api/admin/orders';
 const iso = ms => new Date(ms).toISOString();
 
-async function login(app) {
-    const res = await fetch(app.origin + '/api/admin/login', { method: 'POST',
-        headers: { Origin: app.origin, 'Content-Type': 'application/json' }, body: JSON.stringify({ password }) });
-    assert.equal(res.status, 200);
-    assert.deepEqual(await res.json(), { ok: true });
-    const cookie = res.headers.get('set-cookie');
-    assert.match(cookie, /^postcard_admin=[a-f0-9]{64}; Path=\/api\/admin; HttpOnly; SameSite=Strict; Max-Age=\d+$/);
-    return { Cookie: cookie.split(';')[0] };
-}
+const login = app => adminLogin(app, password);
 
 test('the CLI creates one private reusable password; programmatic startup without one fails closed', async t => {
     const dir = mkdtempSync(join(tmpdir(), 'postcard-admin-'));

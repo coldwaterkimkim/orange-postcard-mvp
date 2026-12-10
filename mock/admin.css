@@ -88,6 +88,25 @@
 .admin-times:not(:empty) { padding-top: 16px; }
 .admin-notice { margin: 16px 0 0; color: var(--muted); font-size: 14px; }
 .admin-detail .action { margin-top: 20px; }
+.admin-inquiries .admin-queue .admin-panel-heading { margin-top: 16px; }
+.admin-inquiry-preview { grid-column: 1 / -1; }
+.admin-inquiry-editor { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; margin-top: 20px; }
+.admin-inquiry-editor label { font-weight: 700; }
+.admin-inquiry-editor textarea {
+    min-height: 100px;
+    width: 100%;
+    box-sizing: border-box;
+    padding: 10px 12px;
+    border: 1px solid #aaa39b;
+    border-radius: 4px;
+    background: white;
+    color: var(--ink);
+    font: inherit;
+    resize: vertical;
+}
+.admin-inquiry-editor .action { margin-top: 4px; }
+.admin-inquiry-notify { margin-top: 16px; }
+.admin-inquiry-notify p { margin: 0 0 8px; font-size: 14px; }
 @media (min-width: 720px) {
     .admin-workspace.has-detail { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); align-items: start; gap: 24px; }
 }
