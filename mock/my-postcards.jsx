@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { contactReady, displayPhone, NameField, PhoneField } from '../write/phone-field.jsx';
 import { api, orderPath } from './client.js';
-import { orderNumberLabel } from './order-label.js';
+import { orderNumberLabel, recipientLabel } from './order-label.js';
 
 const scrollKey = 'postcard.lookup.scroll';
 const digitCode = /^\d{6}$/;
@@ -116,7 +116,7 @@ function OrderList({ orders, onEdit, loggingOut }) {
             const url = new URL(orderPath('complete', order.ownerToken), location.origin);
             url.searchParams.set('from', 'my-postcards');
             return <li key={order.orderId}><a href={url.pathname + url.search + url.hash} onClick={rememberPosition}>
-                <strong>{order.receiverName}님께</strong>
+                <strong>{recipientLabel(order.receiverName)}</strong>
                 <span className={order.addressRegistered ? 'lookup-status' : 'lookup-status needs-address'}>
                     <span className="lookup-state">{order.addressRegistered ? '제작 단계' : '주소 입력 필요'}</span>
                     <span className="lookup-arrow" aria-hidden="true" />

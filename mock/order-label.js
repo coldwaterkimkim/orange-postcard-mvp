@@ -5,3 +5,7 @@ export function orderNumberLabel({ orderId, postcardNumber }) {
     }
     return `주문번호 끝 ${orderId.slice(-8)}`;
 }
+
+export function recipientLabel(name) {
+    return name.endsWith('님') ? name + '께' : name + '님께';
+}

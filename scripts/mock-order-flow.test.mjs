@@ -207,7 +207,7 @@ test('인증한 발신인은 주소 등록 여부와 관계없이 결제 최신�
     await expect(page.getByText(/(?:결제한|보낸|조회된) 엽서.*(?:없|찾지 못)/)).toBeVisible();
     await expect(page.getByRole('button', { name: '조회 정보 다시 입력하기' })).toBeVisible();
 
-    const paidLater = await create('최근받는분');
+    const paidLater = await create('최근받는분님');
     const paidFirst = await create('처음받는분');
     await pay(paidFirst);
     await page.reload();
@@ -219,7 +219,7 @@ test('인증한 발신인은 주소 등록 여부와 관계없이 결제 최신�
     await post('/api/address', { postcode: '01234', baseAddress: '모의시 테스트로', detailAddress: '' }, paidFirst.ownerToken);
     await page.reload();
     await expect(listRows).toHaveCount(2);
-    await expect(listRows.nth(0)).toContainText('최근받는분');
+    await expect(listRows.nth(0).locator('strong')).toHaveText('최근받는분님께');
     await expect(listRows.nth(1)).toContainText('처음받는분');
     await expect(listRows.nth(0)).toContainText('주소 입력 필요');
     await expect(listRows.nth(1)).toContainText('제작 단계');
@@ -230,7 +230,7 @@ test('인증한 발신인은 주소 등록 여부와 관계없이 결제 최신�
     await page.getByRole('button', { name: '우편번호 · 주소 검색하기' }).click();
     await fillSyntheticAddress(page);
     await expectAddressProgress(page, true);
-    await expect(page.getByRole('heading', { name: '최근받는분께 엽서를 전달해드릴게요.' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: '최근받는분님께 엽서를 전달해드릴게요.', exact: true })).toBeVisible();
     await page.getByRole('link', { name: /목록으로/ }).click();
     await expect(listRows.nth(0)).toContainText('최근받는분');
     await expect(listRows.nth(0)).toContainText('제작 단계');
@@ -355,7 +355,7 @@ test('주문 확인과 결제 재시도는 작성 내용과 주문 한 건을 �
     }
     await page.getByRole('button', { name: /지연/ }).click();
     await page.waitForURL('**/complete/**');
-    await expect(page.getByRole('heading', { name: /엽서를 받을 주소만\s*입력해주세요/ })).toBeVisible();
+    await expect(page.getByRole('heading', { name: /엽서 수신 주소를\s*기다리고 있어요\./ })).toBeVisible();
   });
 });
 
@@ -601,7 +601,7 @@ test('결제 문자 한 건으로 돌아온 발신인은 나중 입력 안내를
     await expect(address.locator('body')).not.toContainText('엽서동 101호');
     assert.equal((await receiver.request.get(shareOrigin + '/api/lookup/orders')).status(), 401);
     await ownerPage.bringToFront();
-    await expect(ownerPage.getByRole('heading', { name: '받는분께 엽서를 전달해드릴게요.' })).toBeVisible({ timeout: 12000 });
+    await expect(ownerPage.getByRole('heading', { name: '받는분님께 엽서를 전달해드릴게요.', exact: true })).toBeVisible({ timeout: 12000 });
     await expectAddressProgress(ownerPage, true);
     await expect(ownerPage.locator('body')).not.toContainText('테스트로 42');
     await ownerPage.goto(origin + '/inbox/');
@@ -631,7 +631,7 @@ test('발신인의 주문에서 직접 등록하고 샘플 알림은 로컬 메�
     const receipt = owner.getByText('결제 완료 · 엽서 1장', { exact: true });
     await expect(receipt).toBeVisible();
     await expect(owner.getByText('3,900원', { exact: true })).toBeVisible();
-    await expect(owner.getByRole('heading', { name: /엽서를 받을 주소만\s*입력해주세요/ })).toBeVisible();
+    await expect(owner.getByRole('heading', { name: /엽서 수신 주소를\s*기다리고 있어요\./ })).toBeVisible();
     await expect(owner.getByText('결제는 끝! 주소 입력만 남았어요.', { exact: true })).toBeVisible();
     await expectAddressProgress(owner, false);
     await expect(owner.getByRole('heading', { name: '주소를 아시나요? 바로 입력해주세요!' })).toBeVisible();
@@ -674,7 +674,7 @@ test('발신인의 주문에서 직접 등록하고 샘플 알림은 로컬 메�
     await fillSyntheticAddress(owner);
     await expect(addressDialog).toHaveCount(0);
     await expect(owner.getByText('모든 단계가 끝났어요!', { exact: true })).toBeVisible();
-    await expect(owner.getByRole('heading', { name: '받는분께 엽서를 전달해드릴게요.' })).toBeVisible();
+    await expect(owner.getByRole('heading', { name: '받는분님께 엽서를 전달해드릴게요.', exact: true })).toBeVisible();
     await expect(owner).toHaveURL(orderUrl);
     await expectAddressProgress(owner, true);
     assert.equal(await originalHome.evaluate(node => node.isConnected), true);
@@ -710,11 +710,11 @@ test('두 수신인 화면을 미리 본 뒤 고른 링크만 복사하고 HTTP�
     await expect(share).toHaveAccessibleDescription(shareHelp);
     await expect(page.getByText('주소가 등록되면 바로 보내드릴게요.', { exact: true })).toBeVisible();
     await expect(share).toHaveCSS('background-color', 'rgb(255, 255, 255)');
-    const title = page.getByRole('heading', { name: /엽서를 받을 주소만\s*입력해주세요/ });
+    const title = page.getByRole('heading', { name: /엽서 수신 주소를\s*기다리고 있어요\./ });
     for (const width of [320, 375, 432]) {
       await page.setViewportSize({ width, height: 867 });
       const lines = (await title.innerText()).trim().split(/\s*\n\s*/);
-      assert.deepEqual(lines, ['엽서를 받을 주소만', '입력해주세요']);
+      assert.deepEqual(lines, ['엽서 수신 주소를', '기다리고 있어요.']);
       const fits = await title.evaluate(heading => {
         const lineHeight = parseFloat(getComputedStyle(heading).lineHeight);
         return Math.round(heading.getBoundingClientRect().height / lineHeight) === 2

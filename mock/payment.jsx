@@ -4,7 +4,7 @@ import { SenderAddress, useAddressStatus } from './address.jsx';
 import { ShareOptions } from './share.jsx';
 import { forgetPendingOrder } from './pending-orders.js';
 import { finishPaidDraft, rememberRetry } from './draft.js';
-import { orderNumberLabel } from './order-label.js';
+import { orderNumberLabel, recipientLabel } from './order-label.js';
 
 const statuses = {
     pending: '결제 대기', processing: '결제 확인 중', paid: '결제 완료',
@@ -173,7 +173,9 @@ function PaidOrder({ token, order, error, refresh, backLink, rememberGiftMessage
             <p className="paid-step">{address.registered ? '모든 단계가 끝났어요!' : '결제는 끝! 주소 입력만 남았어요.'}</p>
             <h1 className={address.registered ? undefined : 'paid-entry-title'}
                 ref={address.registered ? focusTarget : undefined} tabIndex={-1}>
-                {address.registered ? <>{order.receiverName}께 엽서를 전달해드릴게요.</> : <>엽서를 받을 주소만 <br />입력해주세요</>}
+                {address.registered
+                    ? <>{recipientLabel(order.receiverName)} 엽서를 전달해드릴게요.</>
+                    : <>엽서 수신 주소를 <br />기다리고 있어요.</>}
             </h1>
             <OrderProgress addressRegistered={address.registered} />
             <p className="paid-description">{address.registered
