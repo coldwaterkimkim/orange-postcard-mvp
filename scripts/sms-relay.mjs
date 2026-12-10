@@ -17,17 +17,19 @@ on run
     set params to current application's NSJSONSerialization's JSONObjectWithData:dataIn options:0 |error|:(missing value)
     set wanted to (params's objectForKey:"service") as text
     set actionMode to (params's objectForKey:"mode") as text
-    with timeout of 7 seconds
+    if actionMode is "send" then
+        set targetNumber to (params's objectForKey:"to") as text
+        set messageText to (params's objectForKey:"text") as text
+    end if
+    with timeout of 18 seconds
         tell application id "com.apple.MobileSMS"
             if wanted is "SMS" then
-                set svc to first account whose service type is SMS and enabled is true
+                if actionMode is "check" then return exists (first account whose service type is SMS and enabled is true)
+                send messageText to participant targetNumber of (first account whose service type is SMS and enabled is true)
             else
-                set svc to first account whose service type is iMessage and enabled is true
+                if actionMode is "check" then return exists (first account whose service type is iMessage and enabled is true)
+                send messageText to participant targetNumber of (first account whose service type is iMessage and enabled is true)
             end if
-            if actionMode is "check" then return id of svc is not missing value
-            set targetNumber to (params's objectForKey:"to") as text
-            set messageText to (params's objectForKey:"text") as text
-            send messageText to participant targetNumber of svc
         end tell
     end timeout
     return true
@@ -57,7 +59,7 @@ export function relayConfig(env) {
 function messagesAction(mode, service, payload = {}) {
     if (process.platform !== 'darwin') return false;
     const result = spawnSync('/usr/bin/osascript', ['-e', messagesScript], {
-        input: JSON.stringify({ mode, service, ...payload }), timeout: 10_000, killSignal: 'SIGKILL',
+        input: JSON.stringify({ mode, service, ...payload }), timeout: 22_000, killSignal: 'SIGKILL',
         env: { PATH: '/usr/bin:/bin' }, encoding: 'utf8', stdio: ['pipe', 'pipe', 'ignore'],
     });
     return !result.error && result.status === 0 && result.stdout.trim() === 'true';

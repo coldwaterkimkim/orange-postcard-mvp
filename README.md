@@ -109,7 +109,7 @@ Vercel은 정적 빌드와 개발용 주문 화면을 조합한 뒤 `scripts/pre
 
 Mac의 주문 서버, 브리지, 메시지 릴레이는 사용자 로그인 서비스 `kr.orangepostcard.preview.orders`, `.bridge`, `.messages`입니다. Vercel의 설정은 `POSTCARD_GATE_PASSWORD`, `POSTCARD_BRIDGE_ORIGIN`, `POSTCARD_BRIDGE_TOKEN`입니다. Mac의 설정은 Git에서 제외한 `.postcard-local/`에 보관합니다. 테스트 연결을 끌 때는 `tailscale funnel --https=8443 off`를 실행합니다.
 
-모의 결제 승인, 주소 등록, 실제 관리자 발송 등록, 조회 인증번호, 문의 답변은 설정된 본인 번호의 새 이벤트만 Mac 메시지 앱에 전달합니다. 과거 이벤트와 개발 메시지함의 발송 예시는 건너뜁니다. `node --env-file=.postcard-local/messages.env scripts/sms-relay.mjs --status`로 집계만 확인할 수 있습니다. `accepted`는 메시지 앱이 전송 요청을 받았다는 뜻입니다. macOS 자동화 권한을 허용한 뒤 같은 명령에서 `--status`를 `--retry-unavailable`로 바꾸면, 메시지 앱에 전달하기 전에 실패한 알림만 다시 대기시킵니다.
+모의 결제 승인, 주소 등록, 실제 관리자 발송 등록, 조회 인증번호, 문의 답변은 설정된 본인 번호의 새 이벤트만 Mac 메시지 앱에 전달합니다. 이 Mac에서는 iMessage를 사용합니다. 과거 이벤트와 개발 메시지함의 발송 예시는 건너뜁니다. `node --env-file=.postcard-local/messages.env scripts/sms-relay.mjs --status`로 집계만 확인할 수 있습니다. `accepted`는 메시지 앱이 전송 요청을 받았다는 뜻입니다. macOS 자동화 권한을 허용한 뒤 같은 명령에서 `--status`를 `--retry-unavailable`로 바꾸면, 메시지 앱에 전달하기 전에 실패한 알림만 다시 대기시킵니다.
 
 ## 현재 범위
 
