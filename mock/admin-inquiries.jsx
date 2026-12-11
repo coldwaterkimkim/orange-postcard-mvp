@@ -7,7 +7,7 @@ import { useVisibleRefresh } from './visible-refresh.js';
 const filters = [
     ['pending', '미답변'], ['answered', '답변 완료'], ['failed', '알림 실패'], ['all', '전체 문의'],
 ];
-const notificationLabels = { pending: '알림 대기', failed: '알림 실패', sent: '알림 완료' };
+const notificationLabels = { pending: '알림 대기', failed: '알림 실패', sent: '발송 요청 완료', unverified: '미인증 · 문자 미발송' };
 
 function useInquiryRead(path, receive, onDenied, poll, mutation) {
     const request = useRef(null);
@@ -137,6 +137,8 @@ function InquiryDetail({ id, summary, onBack, onUpdate, onDenied, dateFormat }) 
                 <span>{detail.status === 'answered' ? '답변 완료' : '미답변'}</span></div>
             <dl className="admin-facts">
                 <dt>연락처</dt><dd>{displayPhone(detail.senderPhone)}</dd>
+                {!detail.reply && detail.notificationStatus === 'unverified' &&
+                    <><dt>답변 문자</dt><dd>{notificationLabels.unverified}</dd></>}
                 <dt>접수 시각</dt><dd><time dateTime={detail.createdAt}>{dateFormat.format(new Date(detail.createdAt))}</time></dd>
                 <dt>관련 엽서</dt><dd>{detail.relatedOrder ? <>{inquiryOrderLabel(detail.relatedOrder)}<br />주문번호 {detail.relatedOrder.orderId}</> : '없음'}</dd>
             </dl>
@@ -146,12 +148,12 @@ function InquiryDetail({ id, summary, onBack, onUpdate, onDenied, dateFormat }) 
                 <p className="admin-message">{detail.reply.body}</p>
                 <dl className="admin-facts admin-times">
                     <dt>답변 시각</dt><dd><time dateTime={detail.reply.createdAt}>{dateFormat.format(new Date(detail.reply.createdAt))}</time></dd>
-                    <dt>모의 문자</dt><dd>{notificationLabels[detail.notificationStatus] || '기록 없음'}</dd>
+                    <dt>답변 문자</dt><dd>{notificationLabels[detail.notificationStatus] || '기록 없음'}</dd>
                 </dl>
                 {retryable && <div className="admin-inquiry-notify">
                     <p>{detail.notificationStatus === 'failed'
-                        ? '답변은 저장됐어요. 모의 문자 알림을 기록하지 못했어요.'
-                        : '답변은 저장됐어요. 모의 문자 알림은 대기 중이에요.'}</p>
+                        ? '답변은 저장됐어요. 문자 알림을 등록하지 못했어요.'
+                        : '답변은 저장됐어요. 문자 알림은 대기 중이에요.'}</p>
                     <button type="button" className="secondary" disabled={Boolean(working) || needsCheck || outdated}
                         onClick={() => submit('notify')}>{working === 'notify' ? '알림 처리 중…' : '알림 다시 보내기'}</button>
                 </div>}

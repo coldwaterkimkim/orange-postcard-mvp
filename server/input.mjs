@@ -77,6 +77,12 @@ export function inquiryReplyInput(input) {
     return plainText(input.body, true, '답변 내용을 확인해 주세요.');
 }
 
+export function guestInquiryInput(input) {
+    fields(input, ['requestId', 'senderName', 'senderPhone', 'body']);
+    const { requestId, body } = inquiryInput({ requestId: input.requestId, body: input.body, orderId: null });
+    return { requestId, body, ...senderContact(input, true) };
+}
+
 export function orderInput(body) {
     fields(body, ['requestId', 'message', 'receiverName', 'receiverPhone', 'senderName', 'senderPhone']);
     if (!validRequestId(body.requestId)) {

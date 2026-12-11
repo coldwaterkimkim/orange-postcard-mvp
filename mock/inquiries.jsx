@@ -18,7 +18,48 @@ function InquiryMeta({ inquiry, live = false }) {
     </div>;
 }
 
-function InquiryDetail({ inquiry }) {
+function ReplySms({ id, contact, onEnabled }) {
+    const [step, setStep] = useState('idle');
+    const [error, setError] = useState('');
+    const request = useRef(null);
+    useEffect(() => () => request.current?.abort(), []);
+
+    async function enable(verified = false) {
+        if (request.current) return;
+        const current = new AbortController();
+        request.current = current;
+        setStep('saving');
+        setError('');
+        try {
+            await api('lookup/inquiries/' + encodeURIComponent(id) + '/notifications', {
+                body: {}, signal: current.signal, readResponse: false,
+            });
+            if (!current.signal.aborted) { setStep('enabled'); onEnabled?.(); }
+        } catch (e) {
+            if (current.signal.aborted) return;
+            if (!verified && (e.status === 401 || (contact && [403, 404].includes(e.status)))) setStep('verify');
+            else {
+                setStep('idle');
+                setError('답변 문자 설정을 확인하지 못했어요. 다시 시도해 주세요.');
+            }
+        } finally {
+            if (request.current === current) request.current = null;
+        }
+    }
+
+    return <div className="inquiry-reply-sms">
+        {step === 'enabled' ? <p role="status">답변 알림 문자를 신청했어요.</p>
+            : step === 'verify' ? <>
+                <VerifySender fixedContact={contact} intro="답변 알림을 받을 휴대전화 번호를 인증해 주세요."
+                    verifyLabel="인증하고 답변 문자 받기" onVerified={() => enable(true)} />
+                <button className="text-button" type="button" onClick={() => setStep('idle')}>취소</button>
+            </> : <button className="secondary" type="button" onClick={() => enable()} disabled={step === 'saving'}>
+                {step === 'saving' ? '설정 중…' : '답변 문자 받기'}</button>}
+        {error && <p className="error" role="alert">{error}</p>}
+    </div>;
+}
+
+function InquiryDetail({ inquiry, onEnabled }) {
     return <div className="inquiry-detail">
         <InquiryMeta inquiry={inquiry} live />
         <h2>문의 내용</h2>
@@ -32,6 +73,8 @@ function InquiryDetail({ inquiry }) {
             <time dateTime={inquiry.reply.createdAt}>{dateFormat.format(new Date(inquiry.reply.createdAt))}</time>
             <p>{inquiry.reply.body}</p>
         </section>}
+        {!inquiry.reply && inquiry.replySmsEnabled === false && <ReplySms id={inquiry.id} onEnabled={onEnabled} />}
+        {!inquiry.reply && inquiry.replySmsEnabled === true && <p className="inquiry-hint" role="status">답변이 등록되면 문자로 알려드려요.</p>}
     </div>;
 }
 
@@ -112,7 +155,7 @@ function InquiryViewer({ id, onSessionChange }) {
         {view === 'unavailable' && <p role="alert" className="error">이 문의를 확인할 수 없어요. 내 문의 목록을 확인해 주세요.</p>}
         {view === 'error' && <><p role="alert" className="error">{error}</p>
             <button type="button" className="secondary" onClick={refresh}>다시 확인하기</button></>}
-        {view === 'ready' && (id ? <InquiryDetail inquiry={data} /> : <InquiryList items={data} />)}
+        {view === 'ready' && (id ? <InquiryDetail inquiry={data} onEnabled={refresh} /> : <InquiryList items={data} />)}
     </>;
 }
 
@@ -120,6 +163,7 @@ export function Inquiries({ token: fragment }) {
     const [signedIn, setSignedIn] = useState(false);
     const [loggingOut, setLoggingOut] = useState(false);
     const [logoutError, setLogoutError] = useState('');
+    const [receipt, setReceipt] = useState(null);
     const logoutRequest = useRef(null);
     const heading = useRef(null);
     const isNew = fragment === 'new';
@@ -128,7 +172,7 @@ export function Inquiries({ token: fragment }) {
     const invalid = id === null || id === '.' || id === '..';
 
     useEffect(() => () => logoutRequest.current?.abort(), []);
-    useLayoutEffect(() => { heading.current?.focus(); }, [fragment]);
+    useLayoutEffect(() => { heading.current?.focus(); }, [fragment, receipt]);
 
     async function logout() {
         if (logoutRequest.current) return;
@@ -159,11 +203,17 @@ export function Inquiries({ token: fragment }) {
             <a href={fragment ? listUrl : '/'}>{fragment ? '문의 목록으로' : '홈으로'}</a>
             {signedIn && <button type="button" disabled={loggingOut} onClick={logout}>로그아웃</button>}
         </nav>
-        <h1 ref={heading} tabIndex={-1}>{isNew ? '문의 남기기' : fragment ? '문의 상세' : '1:1 문의'}</h1>
+        <h1 ref={heading} tabIndex={-1}>{receipt ? '문의가 접수됐어요.' : isNew ? '문의 남기기' : fragment ? '문의 상세' : '1:1 문의'}</h1>
         {logoutError && <p role="alert" className="error">{logoutError}</p>}
         {invalid ? <p role="alert" className="error">이 문의를 확인할 수 없어요.</p>
-            : isNew ? <InquiryCompose candidate={new URLSearchParams(location.search).get('order')}
-                onSessionChange={setSignedIn} onCreated={id => location.replace(inquiryPath(id))} />
+            : receipt ? <>
+                <p>홈 메뉴의 <a className="text-link" href={listUrl}>1:1 문의</a>에서 답변을 확인할 수 있어요.</p>
+                <ReplySms id={receipt.id} contact={receipt.contact} onEnabled={() => setSignedIn(true)} />
+            </> : isNew ? <InquiryCompose candidate={new URLSearchParams(location.search).get('order')}
+                onSessionChange={setSignedIn} onCreated={(id, contact) => {
+                    if (contact) setReceipt({ id, contact });
+                    else location.replace(inquiryPath(id));
+                }} />
             : <InquiryViewer id={id} onSessionChange={setSignedIn} />}
     </article>;
 }

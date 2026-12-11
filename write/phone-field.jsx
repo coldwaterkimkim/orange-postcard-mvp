@@ -34,11 +34,11 @@ export function contactReady(role, name, phone) {
         isValidPhone(role + 'Phone', phone);
 }
 
-export function NameField({ role, id = role + 'Name', value, onChange }) {
+export function NameField({ role, id = role + 'Name', value, onChange, label }) {
     const sender = role === 'sender';
     return <div className="flex flex-col">
         <label htmlFor={id} className="text-xs font-bold text-gray-400 mb-2 uppercase tracking-wide">
-            {sender ? '보내는 사람 이름 (필수)' : '받는 사람 이름'}
+            {label ?? (sender ? '보내는 사람 이름 (필수)' : '받는 사람 이름')}
         </label>
         <input id={id} name={role + 'Name'} type="text" value={value ?? ''} maxLength={80} required
             onChange={event => onChange(role + 'Name', event.target.value.replace(/[^가-힣ㄱ-ㅎㅏ-ㅣa-zA-Z ]/g, ''))}

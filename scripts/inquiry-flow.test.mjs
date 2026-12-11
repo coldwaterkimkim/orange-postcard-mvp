@@ -71,7 +71,7 @@ async function openOperatorInquiries(ctx, password) {
   return page;
 }
 
-test('주문 없는 고객이 문의를 먼저 쓰고 인증한 뒤 내 문의에서 다시 읽는다 (WebKit)', async t => {
+test('비회원은 인증 없이 문의를 접수하고 원할 때 답변 문자를 신청한다 (WebKit)', async t => {
   const { customer } = await inquiryShop(t, webkit);
   const ctx = await customer();
   const page = await ctx.newPage();
@@ -86,19 +86,32 @@ test('주문 없는 고객이 문의를 먼저 쓰고 인증한 뒤 내 문의�
   await page.getByText('문의 남기기', { exact: true }).click();
   const bodyField = page.getByRole('textbox', { name: /문의 내용/ });
   await bodyField.fill(body);
-  const save = page.getByRole('button', { name: /등록/ });
-  await save.click();
+  await page.getByLabel('이름', { exact: true }).fill(sender.senderName);
+  await page.getByLabel('휴대전화 번호', { exact: true }).fill(sender.senderPhone);
+  await page.getByRole('button', { name: /관련 엽서 연결하기/ }).click();
   await page.getByRole('button', { name: '작성한 문의로 돌아가기' }).click();
   await expect(bodyField).toHaveValue(body);
+  await expect(page.getByLabel('이름', { exact: true })).toHaveValue(sender.senderName);
+  const save = page.getByRole('button', { name: /등록/ });
   await save.click();
-  await verifyForm(page, sender);
-  await expect(page.locator('.inquiry-detail .inquiry-body')).toHaveText(body);
-  const detailPath = '/inquiries/' + new URL(page.url()).hash;
-  await page.goto('/inquiries/');
+  await expect(page.getByRole('heading', { name: '문의가 접수됐어요.' })).toBeVisible();
+  await expect(page.getByText(body, { exact: true })).toHaveCount(0);
+  assert.equal((await ctx.request.get('/api/lookup/inquiries')).status(), 401);
+  const initialInbox = await (await ctx.request.get('/api/inbox')).json();
+  assert.equal(initialInbox.messages.length, 0);
+  await page.getByRole('button', { name: '답변 문자 받기', exact: true }).click();
+  await page.getByRole('button', { name: '인증번호 받기', exact: true }).click();
+  const code = page.getByLabel('인증번호', { exact: true });
+  await expect(code).toBeVisible();
+  await code.fill(await otp(ctx, sender.senderPhone));
+  await code.press('Enter');
+  await expect(page.getByText('답변 알림 문자를 신청했어요.')).toBeVisible();
+  await page.getByRole('link', { name: '1:1 문의', exact: true }).click();
   const item = page.getByRole('link').filter({ hasText: first });
   await expect(item).toContainText('답변 대기');
   const excerpt = await item.innerText();
   await item.click();
+  const detailPath = '/inquiries/' + new URL(page.url()).hash;
   await expect(page.locator('.inquiry-detail .inquiry-body')).toHaveText(body);
   await expect(page.getByRole('textbox', { name: /휴대전화/ })).toHaveCount(0);
 
@@ -199,10 +212,13 @@ test('주문 상세에서 선택한 엽서를 인증 후 연결하고 유효한 
   const field = page.getByRole('textbox', { name: /문의 내용/ });
   const save = page.getByRole('button', { name: /등록/ });
   const linkedBody = '이 엽서를 언제 받아볼 수 있을까요?';
-  await expect(page.getByRole('combobox', { name: /관련 엽서/ })).toHaveValue(paid.orderId);
+  await expect(page.getByRole('combobox', { name: /관련 엽서/ })).toHaveCount(0);
   await field.fill(linkedBody);
-  await save.click();
+  await page.getByRole('button', { name: '인증하고 이 엽서 연결하기' }).click();
   await verifyForm(page, sender);
+  await expect(page.getByRole('combobox', { name: /관련 엽서/ })).toHaveValue(paid.orderId);
+  await expect(field).toHaveValue(linkedBody);
+  await save.click();
   await expect(page.locator('.inquiry-detail .inquiry-body')).toHaveText(linkedBody);
   const id = new URL(page.url()).hash.slice(1);
   const detail = await ctx.request.get('/api/lookup/inquiries/' + id);
@@ -273,4 +289,36 @@ test('문자 기록이 실패해도 등록한 답변을 읽고 관리자가 알�
     db?.close();
     t.after(() => rm(root, { recursive: true, force: true }));
   }
+});
+
+test('비회원 문의의 답변은 문자 없이도 조회되고, 한 문의에서 신청한 알림은 다른 문의에 적용되지 않는다', async t => {
+  const password = randomUUID();
+  const { customer, origin } = await inquiryShop(t, chromium, { adminPassword: password });
+  const ctx = await customer();
+  const sender = { senderName: '개별알림', senderPhone: '01000000707' };
+  const create = body => post(ctx, origin, '/api/inquiries', { ...sender, body, requestId: randomUUID() });
+  const muted = await create('문자 없이 답변을 읽고 싶어요.');
+  const enabled = await create('이 문의만 답변 문자를 받고 싶어요.');
+  const operator = await customer();
+  const dashboard = await openOperatorInquiries(operator, password);
+  await dashboard.getByRole('button').filter({ hasText: '문자 없이 답변을 읽고 싶어요.' }).click();
+  const detail = dashboard.getByRole('region', { name: '문의 상세' });
+  await expect(detail.getByText('미인증 · 문자 미발송', { exact: true })).toBeVisible();
+  await detail.getByRole('textbox', { name: '답변 내용' }).fill('문의 목록에서 답변을 확인하실 수 있어요.');
+  await detail.getByRole('button', { name: '답변 등록' }).click();
+  await expect(detail.getByRole('heading', { name: '등록된 답변' })).toBeVisible();
+  await expect(detail.getByText('미인증 · 문자 미발송', { exact: true })).toBeVisible();
+  await expect(detail.getByRole('button', { name: /알림 다시/ })).toHaveCount(0);
+  const mailbox = await (await ctx.request.get('/api/inbox')).json();
+  assert.equal(mailbox.messages.length, 0);
+  const page = await ctx.newPage();
+  await page.goto('/inquiries/#' + muted.id);
+  await verifyForm(page, sender);
+  await expect(page.getByText('문의 목록에서 답변을 확인하실 수 있어요.')).toBeVisible();
+  await page.goto('/inquiries/#' + enabled.id);
+  await page.getByRole('button', { name: '답변 문자 받기', exact: true }).click();
+  await expect(page.getByText('답변이 등록되면 문자로 알려드려요.')).toBeVisible();
+  const state = async id => (await (await ctx.request.get('/api/lookup/inquiries/' + id)).json()).inquiry.replySmsEnabled;
+  assert.equal(await state(muted.id), false);
+  assert.equal(await state(enabled.id), true);
 });

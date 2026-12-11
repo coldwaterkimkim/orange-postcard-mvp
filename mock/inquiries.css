@@ -17,6 +17,9 @@
 .inquiry-reply p { margin: 8px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .inquiry-form, .inquiry-actions { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
 .inquiry-field { display: grid; min-inline-size: 0; gap: 6px; }
+.inquiry-identity { display: grid; min-inline-size: 0; gap: 16px; margin: 0; border: 0; padding: 0; }
+.inquiry-reply-sms { margin-top: 20px; }
+.inquiry-field > .text-button { justify-self: start; }
 .inquiry-form label { font-size: 15px; font-weight: 650; }
 .inquiry-form :is(textarea, select) {
     box-sizing: border-box;

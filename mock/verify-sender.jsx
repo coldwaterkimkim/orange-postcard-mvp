@@ -7,10 +7,11 @@ const digitCode = /^\d{6}$/;
 export function VerifySender({
     onVerified,
     fixedContact,
+    initialContact,
     intro = '주문할 때 입력한 보내는 사람 이름과 휴대전화 번호로 확인할 수 있어요.',
     verifyLabel = '인증하고 내 엽서 보기',
 }) {
-    const [typedContact, setContact] = useState({ senderName: '', senderPhone: '' });
+    const [typedContact, setContact] = useState(() => initialContact ?? { senderName: '', senderPhone: '' });
     const contact = fixedContact ?? typedContact;
     const [challenge, setChallenge] = useState('');
     const [code, setCode] = useState('');

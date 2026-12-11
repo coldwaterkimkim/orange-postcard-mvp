@@ -112,6 +112,13 @@ async function api(req, res, path, store, auth, origin) {
     }
     if (req.method === 'GET' && path === '/api/lookup/orders') return store.lookup.orders(sessionToken(req));
     if (req.method === 'GET' && path === '/api/lookup/inquiry-orders') return store.inquiries.orders(sessionToken(req));
+    if (req.method === 'POST' && path === '/api/inquiries') {
+        return store.inquiries.createGuest(await readJson(req), req.socket.remoteAddress, origin);
+    }
+    const enroll = /^\/api\/lookup\/inquiries\/([^/]+)\/notifications$/.exec(path);
+    if (req.method === 'POST' && enroll) {
+        return store.inquiries.enableNotifications(sessionToken(req), enroll[1], await readJson(req));
+    }
     if (path === '/api/lookup/inquiries') {
         const token = sessionToken(req);
         if (req.method === 'GET') return store.inquiries.list(token);

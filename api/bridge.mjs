@@ -1,11 +1,12 @@
-import { fields, giftMessageInput, HttpError, inquiryInput, inquiryReplyInput, lookupInput, orderInput } from '../server/input.mjs';
+import { fields, giftMessageInput, guestInquiryInput, HttpError, inquiryInput, inquiryReplyInput, lookupInput, orderInput } from '../server/input.mjs';
 
 const site = 'https://orangepostcard.vercel.app';
 const uuid = '[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}';
 const gets = new Set(['order','address','gift-address','lookup/orders','lookup/inquiry-orders','lookup/inquiries','admin/orders','admin/inquiries']);
-const posts = new Set(['orders','mock-payment','address','order/save-link','order/recipient-link-copied','order/gift-message','lookup/start','lookup/verify','lookup/logout','lookup/inquiries','admin/login','admin/logout']);
+const posts = new Set(['orders','mock-payment','address','order/save-link','order/recipient-link-copied','order/gift-message','inquiries','lookup/start','lookup/verify','lookup/logout','lookup/inquiries','admin/login','admin/logout']);
 const detail = new RegExp('^(?:lookup/inquiries|admin/(?:orders|inquiries))/' + uuid + '$');
 const action = new RegExp('^admin/(?:orders/' + uuid + '/(?:produce|ship)|inquiries/' + uuid + '/(?:answer|notify))$');
+const enroll = new RegExp('^lookup/inquiries/' + uuid + '/notifications$');
 const token = /^[a-f0-9]{64}$/;
 // Checkout uses the existing customer cookie scoped to /api/lookup.
 const checkoutRoutes = new Map([['lookup/checkout', 'orders'], ['lookup/checkout-payment', 'mock-payment']]);
@@ -18,6 +19,7 @@ function payloadFor(route, body) {
     if (route === 'orders') return orderInput(body);
     if (route === 'lookup/start') return lookupInput(body);
     if (route === 'lookup/inquiries') return inquiryInput(body);
+    if (route === 'inquiries') return guestInquiryInput(body);
     if (route === 'order/gift-message') return giftMessageInput(body);
     if (route.endsWith('/answer')) return {body: inquiryReplyInput(body)};
     if (route === 'address') fields(body, ['postcode','baseAddress','detailAddress']);
@@ -36,7 +38,7 @@ export default async function bridge(req, res) {
     const route = checkoutRoutes.get(path) ?? path;
     if (req.method !== 'GET' && req.method !== 'POST') return fail(405,'지원하지 않는 요청이에요.');
     const isPost = req.method === 'POST';
-    if (!(isPost ? posts.has(route) || action.test(route) : gets.has(route) || detail.test(route))) return fail(404,'페이지를 찾을 수 없어요.');
+    if (!(isPost ? posts.has(route) || action.test(route) || enroll.test(route) : gets.has(route) || detail.test(route))) return fail(404,'페이지를 찾을 수 없어요.');
     if ((req.headers.origin && req.headers.origin !== site) ||
         (req.headers['sec-fetch-site'] && !['same-origin','none'].includes(req.headers['sec-fetch-site']))) {
         return fail(403,'같은 사이트에서 다시 시도해 주세요.');

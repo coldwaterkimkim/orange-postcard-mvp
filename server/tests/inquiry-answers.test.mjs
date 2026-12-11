@@ -27,6 +27,42 @@ function withDatabase(app, action) {
     try { return action(db); } finally { db.close(); }
 }
 
+test('a guest receipt is private and can enable reply SMS only after the matching customer verifies', async t => {
+    const app = await fixture(t, options);
+    const admin = await adminLogin(app, password);
+    const guest = { ...sender, requestId: randomUUID(), body: '첫 방문 문의입니다.' };
+    const send = body => app.call('/api/inquiries', { body });
+    const first = await send(guest);
+    assert.equal(first.status, 200);
+    assert.deepEqual(Object.keys(first.body), ['id']);
+    assert.deepEqual(await send(guest), first);
+    assert.equal((await send({ ...guest, orderId: randomUUID() })).status, 400);
+    assert.equal((await send({ ...guest, body: '다른 내용' })).status, 409);
+    const customerPath = customerApi + '/' + first.body.id;
+    const adminPath = adminApi + '/' + first.body.id;
+    const optIn = headers => app.call(customerPath + '/notifications', { headers, body: {} });
+    assert.equal((await app.call(customerPath)).status, 401);
+    assert.equal((await optIn({})).status, 401);
+    const other = await authenticate(app, { senderName: sender.senderName, senderPhone: '01000005555' });
+    assert.equal((await optIn(other)).status, 404);
+    const answer = await app.call(adminPath + '/answer', { headers: admin, body: { body: '답변입니다.' } });
+    assert.equal(answer.body.inquiry.notificationStatus, 'unverified');
+    assert.equal((await app.call(adminPath + '/notify', { headers: admin, body: {} })).body.inquiry.notificationStatus, 'unverified');
+    assert.deepEqual(await receipts(app), []);
+    const own = await authenticate(app, sender);
+    const detail = (await app.call(customerPath, { headers: own })).body.inquiry;
+    assert.equal(detail.replySmsEnabled, false);
+    assert.equal(detail.reply.body, '답변입니다.');
+    assert.deepEqual(await receipts(app), []);
+    assert.deepEqual(await optIn(own), { status: 200, body: { ok: true } });
+    assert.equal((await optIn(own)).status, 200);
+    const messages = await receipts(app);
+    assert.equal(messages.length, 1);
+    assert.equal(messages[0].phone, sender.senderPhone);
+    assert.equal(messages[0].link, app.origin + '/inquiries/#' + first.body.id);
+    assert.equal((await app.call(customerPath, { headers: own })).body.inquiry.replySmsEnabled, true);
+});
+
 test('only local operators can answer; the customer sees one immutable reply and the queue lists old pending inquiries first', async t => {
     let now = Date.now();
     const app = await fixture(t, { ...options, clock: () => now });

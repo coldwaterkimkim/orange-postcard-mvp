@@ -4,9 +4,11 @@ import { uniqueId } from './draft.js';
 import { inquiryOrderLabel } from './inquiry-order.js';
 import { VerifySender } from './verify-sender.jsx';
 import { useVisibleRefresh } from './visible-refresh.js';
+import { NameField, PhoneField, contactReady } from '../write/phone-field.jsx';
 
 export function InquiryCompose({ candidate, onCreated, onSessionChange }) {
     const [body, setBody] = useState('');
+    const [contact, setContact] = useState({ senderName: '', senderPhone: '' });
     const [orderId, setOrderId] = useState(candidate || '');
     const [orders, setOrders] = useState(null);
     const [checking, setChecking] = useState(true);
@@ -18,11 +20,9 @@ export function InquiryCompose({ candidate, onCreated, onSessionChange }) {
     const [error, setError] = useState('');
     const [hint, setHint] = useState('');
     const requestId = useRef(null);
-    const submitAfterAuth = useRef(false);
     const read = useRef(null);
     const write = useRef(null);
     const verifyHeading = useRef(null);
-    const orderControl = useRef(null);
     const sessionChanged = useRef(onSessionChange);
     sessionChanged.current = onSessionChange;
     const cancelRead = useCallback(() => {
@@ -65,11 +65,19 @@ export function InquiryCompose({ candidate, onCreated, onSessionChange }) {
         setOrders(null);
         setChecking(true);
     }, [cancelRead]);
-    useVisibleRefresh(loadOrders, suspend, orders || checking ? 3000 : null, !verify);
+    useVisibleRefresh(loadOrders, suspend, null, !verify);
     useEffect(() => { if (verify) verifyHeading.current?.focus(); }, [verify]);
 
     const missing = Boolean(orderId && orders && (rejectedId === orderId || !orders.some(order => order.orderId === orderId)));
-    const locked = Boolean(retry) || sending || (submitAfterAuth.current && checking);
+    const locked = Boolean(retry) || sending;
+    const guest = !orders && !checking && !ordersError;
+    const canSubmit = !checking && !ordersError && !missing && !sending && body.trim() &&
+        (retry || orders || contactReady('sender', contact.senderName, contact.senderPhone));
+
+    function changeContact(key, value) {
+        setContact(current => ({ ...current, [key]: value }));
+        setError('');
+    }
 
     async function register() {
         if (write.current || !body.trim()) return;
@@ -77,31 +85,37 @@ export function InquiryCompose({ candidate, onCreated, onSessionChange }) {
         const current = new AbortController();
         write.current = current;
         requestId.current ??= uniqueId();
-        const payload = retry || { requestId: requestId.current, orderId: orderId || null, body: body.trim() };
+        const submission = retry ?? { path: guest ? 'inquiries' : 'lookup/inquiries', payload: {
+            requestId: requestId.current, body: body.trim(),
+            ...(guest ? { senderName: contact.senderName.trim(), senderPhone: contact.senderPhone } : { orderId: orderId || null }),
+        } };
+        const { path, payload } = submission;
         setSending(true);
         setError('');
         setHint('');
         try {
-            const result = await api('lookup/inquiries', { body: payload, signal: current.signal });
+            const result = await api(path, { body: payload, signal: current.signal });
             if (current.signal.aborted) return;
             if (!result.id) throw new Error('Missing inquiry id');
-            onCreated(result.id);
+            onCreated(result.id, path === 'inquiries' ? { senderName: payload.senderName, senderPhone: payload.senderPhone } : null);
         } catch (e) {
             if (current.signal.aborted) return;
-            if (e.status === 401) {
+            if (e.status === 401 && path === 'lookup/inquiries') {
                 setOrders(null);
                 sessionChanged.current(false);
                 setVerify(true);
+                setError('인증이 만료됐어요. 작성한 내용은 그대로 보관 중이에요.');
             } else if (payload.orderId && [403, 404].includes(e.status)) {
                 setRejectedId(payload.orderId);
                 setRetry(null);
                 await loadOrders();
-            } else if (e.status === 400 || e.status === 413) {
-                setError(e.status === 413 ? '문의 내용을 줄인 뒤 다시 등록해 주세요.' : '문의 내용을 확인한 뒤 다시 등록해 주세요.');
+            } else if ([400, 413, 429].includes(e.status)) {
+                setError(e.status === 429 ? '잠시 후 다시 등록해 주세요.' :
+                    e.status === 413 ? '문의 내용을 줄인 뒤 다시 등록해 주세요.' : '입력한 내용을 확인한 뒤 다시 등록해 주세요.');
                 setRetry(null);
             } else {
                 // The server may already have created the inquiry. Replay the identical request.
-                setRetry(payload);
+                setRetry(submission);
                 setError(e.status === 409 ? '문의를 등록한 기록이 있어요. 내 문의 목록을 확인해 주세요.'
                     : '등록 결과를 확인하지 못했어요. 같은 내용으로 다시 시도해 주세요.');
             }
@@ -112,45 +126,20 @@ export function InquiryCompose({ candidate, onCreated, onSessionChange }) {
     }
 
     function afterVerification() {
-        submitAfterAuth.current = true;
         setChecking(true);
         setVerify(false);
+        setError('');
         if (!document.hidden) loadOrders();
     }
 
-    // Opening the mock inbox or switching apps can hide the page during OTP.
-    // Resume the original submission only once the visible page has rechecked its session.
-    useEffect(() => {
-        if (!submitAfterAuth.current || checking || document.hidden) return;
-        submitAfterAuth.current = false;
-        if (ordersError) return;
-        if (!orders) {
-            setError('인증이 만료됐어요. 다시 인증해 주세요.');
-            setVerify(true);
-            return;
-        }
-        if (missing) {
-            orderControl.current?.focus();
-            return;
-        }
-        if (!orderId && orders.length && !retry) {
-            setHint('관련 엽서를 선택하거나 연결 없이 등록해 주세요.');
-            orderControl.current?.focus();
-            return;
-        }
-        register();
-    });
-
     function submit(event) {
         event.preventDefault();
-        if (checking || write.current || missing || ordersError || !body.trim()) return;
-        if (orders) register();
-        else { cancelRead(); setError(''); setHint(''); setVerify(true); }
+        if (canSubmit) register();
     }
 
     if (verify) return <section className="inquiry-verify" aria-labelledby="inquiry-verify-heading">
         <h2 id="inquiry-verify-heading" ref={verifyHeading} tabIndex={-1}>본인 확인</h2>
-        <VerifySender intro="문의를 등록할 이름과 휴대전화 번호를 입력해 주세요."
+        <VerifySender initialContact={contact} intro="주문할 때 입력한 이름과 휴대전화 번호로 인증해 주세요."
             verifyLabel="인증하고 계속하기" onVerified={afterVerification} />
         {error && <p className="error" role="alert">{error}</p>}
         <button type="button" className="text-button" onClick={() => { cancelRead(); setVerify(false); loadOrders(); }}>
@@ -159,31 +148,38 @@ export function InquiryCompose({ candidate, onCreated, onSessionChange }) {
     </section>;
 
     return <form className="inquiry-form" onSubmit={submit}>
+        {guest && <fieldset className="inquiry-identity" disabled={locked}>
+            <NameField role="sender" id="inquiry-name" label="이름" value={contact.senderName} onChange={changeContact} />
+            <PhoneField name="senderPhone" id="inquiry-phone" value={contact.senderPhone} onChange={changeContact} />
+        </fieldset>}
         <label className="inquiry-field" htmlFor="inquiry-body">문의 내용
             <textarea id="inquiry-body" name="body" rows={6} required readOnly={locked}
                 placeholder="궁금한 내용을 적어 주세요." value={body} onChange={e => { setBody(e.target.value); setError(''); }} />
         </label>
         {missing ? <div className="inquiry-field">
             <p className="error" role="alert">이 엽서는 인증한 이름과 휴대전화 번호로 확인할 수 없어요. 연결을 해제하면 문의를 등록할 수 있어요.</p>
-            <button ref={orderControl} className="secondary" type="button" onClick={() => {
+            <button className="secondary" type="button" onClick={() => {
                 setOrderId(''); setRejectedId(null); setError(''); setRetry(null); setHint('관련 엽서 연결을 해제했어요.');
             }}>관련 엽서 연결 해제</button>
-        </div> : <div className="inquiry-field">
+        </div> : orders ? <div className="inquiry-field">
             <label htmlFor="inquiry-order">관련 엽서 (선택)</label>
-            <select ref={orderControl} id="inquiry-order" name="orderId" value={orderId}
+            <select id="inquiry-order" name="orderId" value={orderId}
                 disabled={locked || !orders?.length} onChange={e => { setOrderId(e.target.value); setError(''); setHint(''); }}>
                 <option value="">연결하지 않음</option>
-                {!orders && orderId && <option value={orderId}>주문 화면에서 선택한 엽서</option>}
                 {orders?.map(order => <option key={order.orderId} value={order.orderId}>{inquiryOrderLabel(order)}</option>)}
             </select>
-            {!checking && !orders && !ordersError && <p className="inquiry-hint">본인 확인 후 관련 엽서를 선택할 수 있어요.</p>}
+        </div> : guest && <div className="inquiry-field">
+            <button type="button" className="text-button" disabled={locked} onClick={() => {
+                cancelRead(); setError(''); setVerify(true);
+            }}>{orderId ? '인증하고 이 엽서 연결하기' : '관련 엽서 연결하기 (선택)'}</button>
+            {orderId && <p className="inquiry-hint">바로 등록하면 엽서 연결 없이 접수돼요.</p>}
         </div>}
         {hint && <p className="inquiry-hint" role="status">{hint}</p>}
         {ordersError && <div><p className="error" role="alert">{ordersError}</p>
             <button type="button" className="text-button" onClick={() => loadOrders()}>관련 엽서 다시 확인하기</button></div>}
         {error && <p className="error" role="alert">{error}</p>}
         <div className="inquiry-actions">
-            <button type="submit" className="postcard-cta action" disabled={checking || sending || missing || Boolean(ordersError) || !body.trim()}>
+            <button type="submit" className="postcard-cta action" disabled={!canSubmit}>
                 {sending ? '등록 중…' : retry ? '등록 다시 시도' : '문의 등록하기'}
             </button>
         </div>

@@ -8,6 +8,24 @@ const candidates = '/api/lookup/inquiry-orders';
 const sender = { senderName: '모의발신', senderPhone: '01000001111' };
 const draft = (changes = {}) => ({ requestId: randomUUID(), orderId: null, body: '문의할 내용입니다.', ...changes });
 
+test('guest submission limits count distinct requests and expire after an hour', async t => {
+    let now = Date.now();
+    const app = await fixture(t, { clock: () => now });
+    const guest = { ...sender, body: '일반 문의', requestId: randomUUID() };
+    const send = (body) => app.call('/api/inquiries', { body });
+    const first = await send(guest);
+    assert.equal(first.status, 200);
+    for (let i = 1; i < 5; i++) assert.equal((await send({ ...guest, requestId: randomUUID() })).status, 200);
+    assert.equal((await send({ ...guest, requestId: randomUUID() })).status, 429);
+    assert.deepEqual(await send(guest), first);
+    for (let i = 0; i < 15; i++) {
+        assert.equal((await send({ ...guest, senderPhone: '0101000' + String(i).padStart(4, '0'), requestId: randomUUID() })).status, 200);
+    }
+    assert.equal((await send({ ...guest, senderPhone: '01000007777', requestId: randomUUID() })).status, 429);
+    now += 3_600_000;
+    assert.equal((await send({ ...guest, requestId: randomUUID() })).status, 200);
+});
+
 test('an authenticated sender with no orders can submit once, recover a lost response and read only inquiry projections', async t => {
     let now = Date.now();
     const app = await fixture(t, { clock: () => now });
@@ -34,7 +52,7 @@ test('an authenticated sender with no orders can submit once, recover a lost res
     const saved = body.body.trim().replaceAll('\r\n', '\n');
     const createdAt = new Date(now).toISOString();
     assert.deepEqual(await app.call(detailPath, { headers }), {
-        status: 200, body: { inquiry: { id: original.body.id, body: saved, status: 'pending', createdAt, relatedOrder: null, reply: null } },
+        status: 200, body: { inquiry: { id: original.body.id, body: saved, status: 'pending', createdAt, relatedOrder: null, reply: null, replySmsEnabled: true } },
     });
     assert.deepEqual((await app.call(root, { headers })).body, {
         inquiries: [{ id: original.body.id, status: 'pending', createdAt, preview: '첫 문의' }],
