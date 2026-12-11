@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { api } from './client.js';
 import { pairedOrigin } from './postcode-origin.js';
-import { recipientLinks } from './recipient-links.mjs';
+import { recipientLinks, recipientMessage } from './recipient-links.mjs';
 
 const helperOrigin = pairedOrigin(window.__POSTCARD_POSTCODE_ORIGIN__);
 const helperURL = helperOrigin && new URL('/build/mock-postcode.html', helperOrigin);
@@ -108,7 +108,7 @@ function AddressForm({ token, onRegistered, draft, onClose, triggerRef }) {
                 setBase(baseAddress);
                 nextFocus.current = 'detailAddress';
                 setMode('selected');
-                setNotice('주소를 선택했어요.');
+                setNotice(sender ? '주소를 선택했어요.' : '');
             }
         }
         function offline() { manual(searchUnavailable); }
@@ -194,7 +194,7 @@ function AddressForm({ token, onRegistered, draft, onClose, triggerRef }) {
                     onClick={toggleSearch}>뒤로</button>}
                 {mode === 'search' && <iframe title="카카오 우편번호 검색" className="postcode-frame" ref={frame}
                     referrerPolicy="no-referrer" sandbox="allow-same-origin allow-scripts allow-forms" src={helperURL.href} />}
-                {!sender && manualButton}
+                {!sender && !fields && manualButton}
                 {notice && <p role="status" className="field-help">{notice}</p>}
                 {fields && <div className="address-fields">
                     <label htmlFor="postcode">우편번호</label>
@@ -213,6 +213,7 @@ function AddressForm({ token, onRegistered, draft, onClose, triggerRef }) {
                     <label htmlFor="detailAddress">상세주소 <span>(선택)</span></label>
                     <input id="detailAddress" name="detailAddress" autoComplete="address-line2" value={detail}
                         maxLength={160} placeholder="동·호수 등" onChange={e => setDetail(e.target.value)} />
+                    {!sender && manualButton}
                     {!sender && submit}
                 </div>}
                 {sender && fields && manualButton}
@@ -227,6 +228,7 @@ function AddressForm({ token, onRegistered, draft, onClose, triggerRef }) {
 export function useAddressStatus(token, initiallyRegistered = null, endpoint = 'address') {
     const [observed, setObserved] = useState(null);
     const [giftMessage, setGiftMessage] = useState(null);
+    const [senderName, setSenderName] = useState('');
     const registered = initiallyRegistered === true ? true : observed ?? initiallyRegistered;
     const [error, setError] = useState('');
     const controller = useRef(null);
@@ -238,6 +240,7 @@ export function useAddressStatus(token, initiallyRegistered = null, endpoint = '
         try {
             const result = await api(endpoint, { token, signal: request.signal });
             if (!request.signal.aborted) {
+                setSenderName(result.senderName ?? '');
                 if (endpoint === 'gift-address') {
                     const next = result.giftMessage ?? null;
                     setGiftMessage(current => current?.title === next?.title && current?.description === next?.description ? current : next);
@@ -264,7 +267,7 @@ export function useAddressStatus(token, initiallyRegistered = null, endpoint = '
         };
     }, [registered, refresh]);
 
-    return { registered, giftMessage, error, refresh, markRegistered: () => setObserved(true) };
+    return { registered, senderName, giftMessage, error, refresh, markRegistered: () => setObserved(true) };
 }
 
 export function AddressFinish({ title, description, children }) {
@@ -277,9 +280,9 @@ export function AddressFinish({ title, description, children }) {
     </section>;
 }
 
-function RecipientScreen({ page, message, showForm, token, onRegistered, preview, editButton, children }) {
+function RecipientScreen({ page, message, token, onRegistered, preview, editButton, children }) {
     const { title, description } = message;
-    const form = showForm && <AddressForm token={token} onRegistered={onRegistered} />;
+    const form = <AddressForm token={token} onRegistered={onRegistered} />;
     return <div className="recipient-screen">
         <header className="recipient-intro">
             <div className="recipient-intro-top"><img src={recipientLinks[page].image} alt="" />{editButton}</div>
@@ -292,22 +295,22 @@ function RecipientScreen({ page, message, showForm, token, onRegistered, preview
     </div>;
 }
 
-export function RecipientPreview({ page, message = recipientLinks[page], editButton, children }) {
+export function RecipientPreview({ page, message, editButton, children }) {
     return <figure className="recipient-preview">
         <figcaption>받는 분이 링크를 열면, 아래 화면으로 보여요.</figcaption>
         <div className="recipient-preview-frame">
-            <RecipientScreen page={page} message={message} showForm preview editButton={editButton}>{children}</RecipientScreen>
+            <RecipientScreen page={page} message={message} preview editButton={editButton}>{children}</RecipientScreen>
         </div>
     </figure>;
 }
 
 export function SharedAddress({ token, page = 'address' }) {
     const gift = page === 'gift-address';
-    const { registered, giftMessage, error, refresh, markRegistered } = useAddressStatus(token, null, gift ? 'gift-address' : 'address');
-    if (registered) return <AddressFinish title="주소를 잘 받았어요" description="이제 이 창을 닫아도 돼요." />;
+    const { registered, senderName, giftMessage, error, refresh, markRegistered } = useAddressStatus(token, null, gift ? 'gift-address' : 'address');
+    if (registered) return <AddressFinish title="주소 입력이 완료되었습니다." description={<>2~3일 뒤 우편함을 확인해주세요.<br /><span>이제 이 창을 닫아도 돼요.</span></>} />;
     return <>
-        {(!gift || registered === false) && <RecipientScreen page={page} message={(gift && giftMessage) || recipientLinks[page]}
-            showForm={registered === false} token={token} onRegistered={markRegistered} />}
+        {registered === false && <RecipientScreen page={page} message={(gift && giftMessage) || recipientMessage(page, senderName)}
+            token={token} onRegistered={markRegistered} />}
         {registered === null && !error && <p role="status">등록 상태를 확인하고 있어요…</p>}
         {error && <><p role="alert" className="error">{error}</p>
             {token && <button className="text-button" onClick={refresh}>등록 상태 다시 확인</button>}</>}

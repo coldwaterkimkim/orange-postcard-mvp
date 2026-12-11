@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { VerifySender } from './verify-sender.jsx';
 import { api, orderPath } from './client.js';
-import { orderNumberLabel, recipientLabel } from './order-label.js';
+import { orderNumberLabel, recipientLabel } from './order-label.mjs';
 import { customerStageLabels, fulfillmentState } from './fulfillment.js';
 import { useVisibleRefresh } from './visible-refresh.js';
 

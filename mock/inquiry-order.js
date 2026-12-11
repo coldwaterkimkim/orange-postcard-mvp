@@ -1,4 +1,4 @@
-import { orderNumberLabel, recipientLabel } from './order-label.js';
+import { orderNumberLabel, recipientLabel } from './order-label.mjs';
 import { customerStageLabels } from './fulfillment.js';
 
 const paymentLabels = {

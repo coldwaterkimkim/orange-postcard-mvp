@@ -36,7 +36,7 @@ test('only the paid owner can acknowledge a copy; retries change just that order
     assert.deepEqual(await order(app, buyer.ownerToken), { ...before, recipientLinkCopied: true });
     assert.deepEqual(await order(app, other.ownerToken), otherBefore);
     for (const path of ['/api/address', '/api/gift-address']) {
-        assert.deepEqual(await app.call(path, { token: before.shareToken }), { status: 200, body: { registered: false } });
+        assert.deepEqual(await app.call(path, { token: before.shareToken }), { status: 200, body: { registered: false, senderName: '보낸분' } });
     }
     assert.deepEqual(await app.call('/api/inbox'), inboxBefore);
     await app.stop();

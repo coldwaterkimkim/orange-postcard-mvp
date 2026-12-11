@@ -6,7 +6,7 @@ import { useVisibleRefresh } from './visible-refresh.js';
 import { ShareOptions } from './share.jsx';
 import { forgetPendingOrder } from './pending-orders.js';
 import { finishPaidDraft, rememberRetry } from './draft.js';
-import { orderNumberLabel, recipientLabel } from './order-label.js';
+import { orderNumberLabel, recipientLabel } from './order-label.mjs';
 import { VerifySender } from './verify-sender.jsx';
 
 const statuses = {
@@ -283,7 +283,7 @@ function PaidOrder({ token, order, error, refresh, backLink, rememberGiftMessage
                 <SenderAddress token={token} onRegistered={markAddressRegistered}
                     draft={addressDraft} triggerRef={focusTarget} />
             </section>
-            <ShareOptions ownerToken={token} shareToken={order.shareToken} giftMessage={order.giftMessage}
+            <ShareOptions ownerToken={token} shareToken={order.shareToken} senderName={order.senderName} giftMessage={order.giftMessage}
                 onSaved={rememberGiftMessage} onCopied={markCopied} />
         </>}
         <OrderInquiryLink orderId={order.orderId} />

@@ -111,9 +111,9 @@ export function openStore(filename, clock = Date.now, smsFrom = null) {
         order(token) {
             return transaction(() => {
                 settleDue();
-                const { orderId, amount, status, receiverName } = byOwner(token);
+                const { orderId, amount, status, receiverName, senderName } = byOwner(token);
                 if (status !== 'paid') return { orderId, amount, status, addressRegistered: false, fulfillmentStatus: null };
-                const order = { orderId, amount, status, receiverName, ...addresses.info(orderId) };
+                const order = { orderId, amount, status, receiverName, senderName, ...addresses.info(orderId) };
                 const number = numbers.get(orderId);
                 if (number) order.postcardNumber = { ...number };
                 return order;
@@ -130,9 +130,9 @@ export function openStore(filename, clock = Date.now, smsFrom = null) {
         },
         saveGiftMessage(token, body) {
             return transaction(() => {
-                const { orderId, status } = byOwner(token);
+                const { orderId, status, senderName } = byOwner(token);
                 if (status !== 'paid') throw new HttpError(409, '결제 완료 후 깜짝 문구를 바꿀 수 있어요.');
-                return addresses.saveGiftMessage(orderId, body);
+                return addresses.saveGiftMessage(orderId, senderName, body);
             });
         },
         saveLink(token, body) {

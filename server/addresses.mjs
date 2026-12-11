@@ -1,4 +1,4 @@
-import { recipientLinks } from '../mock/recipient-links.mjs';
+import { recipientMessage } from '../mock/recipient-links.mjs';
 import { fulfillmentStatus } from './fulfillment.mjs';
 import { HttpError, fields, giftMessageInput, singleLine } from './input.mjs';
 
@@ -38,7 +38,7 @@ export function openAddresses(db, clock) {
         LEFT JOIN addresses a ON a.orderId=l.orderId
         LEFT JOIN gift_messages g ON g.orderId=l.orderId WHERE l.orderId=?`);
     const markCopied = db.prepare('UPDATE address_links SET recipientLinkCopied=1 WHERE orderId=? AND recipientLinkCopied=0');
-    const giftState = db.prepare(`SELECT a.orderId IS NOT NULL AS registered,g.title,g.description
+    const giftState = db.prepare(`SELECT a.orderId IS NOT NULL AS registered,o.senderName,g.title,g.description
         FROM address_links l JOIN orders o ON o.orderId=l.orderId AND o.status='paid'
         LEFT JOIN addresses a ON a.orderId=l.orderId
         LEFT JOIN gift_messages g ON g.orderId=l.orderId AND a.orderId IS NULL WHERE l.shareToken=?`);
@@ -47,8 +47,8 @@ export function openAddresses(db, clock) {
         WHERE title<>excluded.title OR description<>excluded.description`);
     const clearMessage = db.prepare('DELETE FROM gift_messages WHERE orderId=?');
     const registered = db.prepare('SELECT 1 FROM addresses WHERE orderId=?');
-    const owner = db.prepare('SELECT orderId,status FROM orders WHERE ownerToken=?');
-    const shared = db.prepare(`SELECT o.orderId,o.status FROM address_links l
+    const owner = db.prepare('SELECT orderId,status,senderName FROM orders WHERE ownerToken=?');
+    const shared = db.prepare(`SELECT o.orderId,o.status,o.senderName FROM address_links l
         JOIN orders o ON o.orderId=l.orderId WHERE l.shareToken=?`);
     function isRegistered(orderId) {
         return !!registered.get(orderId);
@@ -57,7 +57,7 @@ export function openAddresses(db, clock) {
         const order = owner.get(token) ?? shared.get(token);
         if (!order) throw new HttpError(404, '주소 입력 링크를 찾을 수 없어요.');
         if (order.status !== 'paid') throw new HttpError(409, '결제 완료 후 주소를 등록할 수 있어요.');
-        return order.orderId;
+        return order;
     }
     return {
         isRegistered,
@@ -78,13 +78,15 @@ export function openAddresses(db, clock) {
         giftAddress(token) {
             const row = giftState.get(token);
             if (!row) throw new HttpError(404, '주소 입력 링크를 찾을 수 없어요.');
-            return { registered: !!row.registered, ...customMessage(row) };
+            return row.registered ? { registered: true } : { registered: false, senderName: row.senderName, ...customMessage(row) };
         },
-        saveGiftMessage(orderId, body) {
+        saveGiftMessage(orderId, senderName, body) {
             if (isRegistered(orderId)) throw new HttpError(409, '주소 등록 후에는 깜짝 문구를 바꿀 수 없어요.');
             const giftMessage = giftMessageInput(body);
-            const defaults = recipientLinks['gift-address'];
-            if (giftMessage.title === defaults.title && giftMessage.description === defaults.description) {
+            const defaults = recipientMessage('gift-address', senderName);
+            const legacyDefault = giftMessage.title === '보내고 싶은 선물이 있어요.' &&
+                giftMessage.description === '깜짝 선물을 받을 주소를 입력해 주세요.';
+            if (legacyDefault || (giftMessage.title === defaults.title && giftMessage.description === defaults.description)) {
                 clearMessage.run(orderId);
             } else {
                 saveMessage.run(orderId, giftMessage.title, giftMessage.description);
@@ -92,10 +94,11 @@ export function openAddresses(db, clock) {
             return { giftMessage };
         },
         state(token) {
-            return { registered: isRegistered(authorizedOrder(token)) };
+            const { orderId, senderName } = authorizedOrder(token);
+            return isRegistered(orderId) ? { registered: true } : { registered: false, senderName };
         },
         register(token, body) {
-            const orderId = authorizedOrder(token);
+            const { orderId } = authorizedOrder(token);
             fields(body, ['postcode', 'baseAddress', 'detailAddress']);
             const postcode = singleLine(body.postcode, 5);
             const baseAddress = singleLine(body.baseAddress, 200);

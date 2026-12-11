@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { recipientLinks } from '../../mock/recipient-links.mjs';
+import { recipientMessage } from '../../mock/recipient-links.mjs';
 import { start } from '../dev.mjs';
 import { fixture } from './helpers.mjs';
 
@@ -20,11 +20,19 @@ async function paid(app) {
     return { ownerToken, shareToken: state.shareToken, state };
 }
 
+test('recipient defaults personalize both styles while preserving legacy blank and honorific names', () => {
+    for (const [page, item] of [['address', '엽서가'], ['gift-address', '선물이']]) {
+        const generic = '보내고 싶은 ' + item + ' 있어요.';
+        assert.equal(recipientMessage(page, '  ').title, generic);
+        for (const name of ['보낸분', ' 보낸분님 ']) assert.equal(recipientMessage(page, name).title, '보낸분님이 ' + generic);
+    }
+});
+
 test('confirming the default gift text leaves new orders uncustomized and resets only the selected order', async t => {
     const app = await fixture(t);
     const buyer = await paid(app);
     const other = await paid(app);
-    const { title, description } = recipientLinks['gift-address'];
+    const { title, description } = recipientMessage('gift-address', '보낸분');
     const defaults = { title, description };
     const otherText = { title, description: '이 주문에만 남길 설명' };
     await edit(app, other.ownerToken, otherText);
@@ -32,13 +40,16 @@ test('confirming the default gift text leaves new orders uncustomized and resets
         assert.deepEqual(await edit(app, buyer.ownerToken, { title: ' ' + title, description: description + ' ' }),
             { status: 200, body: { giftMessage: defaults } });
         assert.deepEqual((await order(app, buyer.ownerToken)).body, buyer.state);
-        assert.deepEqual((await gift(app, buyer.shareToken)).body, { registered: false });
+        assert.deepEqual((await gift(app, buyer.shareToken)).body, { registered: false, senderName: '보낸분' });
     }
     await confirmDefault();
     const custom = { title: '이 주문의 맞춤 제목', description };
     await edit(app, buyer.ownerToken, custom);
     assert.deepEqual((await gift(app, buyer.shareToken)).body.giftMessage, custom);
     await confirmDefault();
+    await edit(app, buyer.ownerToken, custom);
+    await edit(app, buyer.ownerToken, { title: '보내고 싶은 선물이 있어요.', description: '깜짝 선물을 받을 주소를 입력해 주세요.' });
+    assert.deepEqual((await order(app, buyer.ownerToken)).body, buyer.state);
     assert.deepEqual((await gift(app, other.shareToken)).body.giftMessage, otherText);
     const db = new DatabaseSync(app.filename, { readOnly: true });
     try {
@@ -62,7 +73,7 @@ test('only the paid owner can edit and only its gift link reads the text; other 
     const other = await paid(app);
     const mailbox = await app.call('/api/inbox');
     assert.ok(!Object.hasOwn(buyer.state, 'giftMessage'));
-    assert.deepEqual(await gift(app, buyer.shareToken), { status: 200, body: { registered: false } });
+    assert.deepEqual(await gift(app, buyer.shareToken), { status: 200, body: { registered: false, senderName: '보낸분' } });
     assert.equal((await gift(app, buyer.ownerToken)).status, 404);
     assert.equal((await gift(app, '0'.repeat(64))).status, 404);
     assert.equal((await edit(app, buyer.shareToken)).status, 404);
@@ -75,11 +86,11 @@ test('only the paid owner can edit and only its gift link reads the text; other 
             { status: 200, body: { giftMessage: message } });
     }
     assert.deepEqual((await order(app, buyer.ownerToken)).body, { ...buyer.state, giftMessage: message });
-    assert.deepEqual((await gift(app, buyer.shareToken)).body, { registered: false, giftMessage: message });
+    assert.deepEqual((await gift(app, buyer.shareToken)).body, { registered: false, senderName: '보낸분', giftMessage: message });
     for (const token of [buyer.ownerToken, buyer.shareToken]) {
-        assert.deepEqual((await app.call('/api/address', { token })).body, { registered: false });
+        assert.deepEqual((await app.call('/api/address', { token })).body, { registered: false, senderName: '보낸분' });
     }
-    assert.deepEqual((await gift(app, other.shareToken)).body, { registered: false });
+    assert.deepEqual((await gift(app, other.shareToken)).body, { registered: false, senderName: '보낸분' });
     assert.deepEqual((await order(app, other.ownerToken)).body, other.state);
     assert.deepEqual(await app.call('/api/inbox'), mailbox);
 });
@@ -99,7 +110,7 @@ test('long gift titles and multiline descriptions round-trip with LF; invalid ed
         { ...message, description: '별도\u2028줄' }, { ...message, title: '새\u2029단락' }, { ...message, title: '\ud83c' }]) {
         assert.equal((await edit(app, ownerToken, bad)).status, 400);
     }
-    assert.deepEqual((await gift(app, shareToken)).body, { registered: false, giftMessage: saved });
+    assert.deepEqual((await gift(app, shareToken)).body, { registered: false, senderName: '보낸분', giftMessage: saved });
 });
 
 test('gift writes accept an 8192-byte JSON body and reject the next byte without changing the message', async t => {
@@ -109,7 +120,7 @@ test('gift writes accept an 8192-byte JSON body and reject the next byte without
     body.description += 'a'.repeat(8192 - Buffer.byteLength(JSON.stringify(body)));
     assert.deepEqual(await edit(app, ownerToken, body), { status: 200, body: { giftMessage: body } });
     assert.equal((await edit(app, ownerToken, { ...body, description: body.description + 'b' })).status, 413);
-    assert.deepEqual((await gift(app, shareToken)).body, { registered: false, giftMessage: body });
+    assert.deepEqual((await gift(app, shareToken)).body, { registered: false, senderName: '보낸분', giftMessage: body });
 });
 
 test('a database predating custom messages keeps its links and default OG; replacements survive a restart', async t => {
@@ -120,14 +131,14 @@ test('a database predating custom messages keeps its links and default OG; repla
     try { db.exec('DROP TABLE gift_messages'); } finally { db.close(); }
     await app.boot();
     assert.deepEqual((await order(app, buyer.ownerToken)).body, buyer.state);
-    assert.deepEqual((await gift(app, buyer.shareToken)).body, { registered: false });
+    assert.deepEqual((await gift(app, buyer.shareToken)).body, { registered: false, senderName: '보낸분' });
     await edit(app, buyer.ownerToken);
     const replacement = { title: '최종 제목', description: '수정한 모의 주문 전용 문구' };
     assert.deepEqual((await edit(app, buyer.ownerToken, replacement)).body, { giftMessage: replacement });
     await app.stop();
     await app.boot();
     assert.deepEqual((await order(app, buyer.ownerToken)).body, { ...buyer.state, giftMessage: replacement });
-    assert.deepEqual((await gift(app, buyer.shareToken)).body, { registered: false, giftMessage: replacement });
+    assert.deepEqual((await gift(app, buyer.shareToken)).body, { registered: false, senderName: '보낸분', giftMessage: replacement });
 
     const meta = '<meta property="og:title" content="기본 제목"><meta property="og:description" content="기본 설명">';
     for (const page of ['gift-address', 'address']) {

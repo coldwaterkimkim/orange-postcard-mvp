@@ -2,7 +2,7 @@ import React, { useLayoutEffect, useRef, useState } from 'react';
 import { RecipientPreview } from './address.jsx';
 import { api, orderPath } from './client.js';
 import { GiftMessageFields, validGiftMessage } from './gift-message.jsx';
-import { recipientLinks } from './recipient-links.mjs';
+import { recipientLinks, recipientMessage } from './recipient-links.mjs';
 
 export function absoluteOrderLink(page, token) {
     const origin = window.__POSTCARD_SHARE_ORIGIN__ || location.origin;
@@ -60,7 +60,7 @@ async function copyRecipientLink(el, url, save, isCurrent) {
     return isCurrent() && copySelection(el, url);
 }
 
-function ShareDialog({ shareToken, giftMessage, saving, onSave, onCopied, triggerRef, onClose }) {
+function ShareDialog({ shareToken, senderName, giftMessage, saving, onSave, onCopied, triggerRef, onClose }) {
     const dialog = useRef(null);
     const title = useRef(null);
     const manualField = useRef(null);
@@ -75,7 +75,7 @@ function ShareDialog({ shareToken, giftMessage, saving, onSave, onCopied, trigge
     const wasEditing = useRef(false);
     const [saveError, setSaveError] = useState('');
     const gift = page === 'gift-address';
-    const message = giftDraft ?? giftMessage ?? recipientLinks['gift-address'];
+    const message = giftDraft ?? giftMessage ?? recipientMessage('gift-address', senderName);
     const valid = !gift || validGiftMessage(message);
     const locked = busy || saving;
 
@@ -179,7 +179,7 @@ function ShareDialog({ shareToken, giftMessage, saving, onSave, onCopied, trigge
             ))}
         </div>}
         {screen === 'preview' && <>
-            <RecipientPreview page={page} message={gift ? message : undefined}
+            <RecipientPreview page={page} message={gift ? message : recipientMessage(page, senderName)}
                 editButton={gift && <div className="gift-edit-tools">
                     {editing && <button type="button" disabled={locked} onClick={() => {
                         setGiftDraft(beforeEdit.current);
@@ -216,7 +216,7 @@ function ShareDialog({ shareToken, giftMessage, saving, onSave, onCopied, trigge
     </dialog>;
 }
 
-export function ShareOptions({ ownerToken, shareToken, giftMessage, onSaved, onCopied }) {
+export function ShareOptions({ ownerToken, shareToken, senderName, giftMessage, onSaved, onCopied }) {
     const [open, setOpen] = useState(false);
     const [saving, setSaving] = useState(false);
     const shareTrigger = useRef(null);
@@ -241,7 +241,7 @@ export function ShareOptions({ ownerToken, shareToken, giftMessage, onSaved, onC
             <span id="paid-share-label">받는 분께 주소 입력 링크 보내기</span>
             <span className="paid-share-help" id="paid-share-help">(받는 분이 링크를 통해 직접 적을 수 있어요.)</span>
         </button>
-        {open && <ShareDialog shareToken={shareToken} giftMessage={giftMessage} saving={saving} onSave={saveGiftMessage} triggerRef={shareTrigger}
+        {open && <ShareDialog shareToken={shareToken} senderName={senderName} giftMessage={giftMessage} saving={saving} onSave={saveGiftMessage} triggerRef={shareTrigger}
             onCopied={onCopied} onClose={() => setOpen(false)} />}
         <p className="paid-later-note">주소는 나중에 입력해도 괜찮아요.<br />
             문자 또는 홈의 <strong>내 엽서 확인하기</strong>에서 이어서 입력할 수 있어요.</p>

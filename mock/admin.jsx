@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { api } from './client.js';
-import { orderNumberLabel } from './order-label.js';
+import { orderNumberLabel } from './order-label.mjs';
 import { useVisibleRefresh } from './visible-refresh.js';
 import { AdminInquiries } from './admin-inquiries.jsx';
 
