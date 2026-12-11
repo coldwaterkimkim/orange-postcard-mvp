@@ -92,7 +92,7 @@ test('only local operators can answer; the customer sees one immutable reply and
     assert.deepEqual(messages.filter(row => row.type !== 'inquiry-answer'), initialMessages);
     assert.deepEqual(messages.filter(row => row.type === 'inquiry-answer'), [{
         id: 'inquiry-answer-' + id, type: 'inquiry-answer', inquiryId: id, phone: sender.senderPhone, fromPhone: smsFrom,
-        createdAt: winner.reply.createdAt, text: '[오렌지포스트카드] 남겨주신 문의에 답변이 도착했어요.',
+        createdAt: winner.reply.createdAt, text: '[오렌지포스트카드] 남겨주신 문의에 답변이 등록되었습니다.',
         link: app.origin + '/inquiries/#' + id, linkLabel: '답변 확인하기',
     }]);
 });

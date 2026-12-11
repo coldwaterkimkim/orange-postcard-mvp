@@ -1,9 +1,9 @@
 import { HttpError, fields } from './input.mjs';
+import { addressNotice, orderLinkLabel, paidNotice, replyLinkLabel, replyNotice } from './sms-copy.mjs';
 
 const messages = {
-    paid: '엽서 결제가 완료됐어요. 주문 링크에서 받는 분의 주소를 등록해 주세요.',
     saved: '나중에 주소를 입력하려면 내 주문 링크를 열어 주세요.',
-    address: '받는 분의 주소가 등록됐어요. 손글씨 엽서 발송을 준비할게요.',
+    address: addressNotice,
     reminder: '엽서를 보낼 주소가 필요해요. 주문 링크에서 주소를 입력해 주세요.',
     resend: '엽서 주문 링크를 다시 보내드려요. 링크를 열어 진행 상황을 확인해 주세요.',
     shipped: '손글씨 엽서를 발송했어요.',
@@ -24,8 +24,8 @@ export function openInquiryInbox(db, clock, smsFrom) {
         messages() {
             return rows.all().map(({ inquiryId, phone, fromPhone, createdAt, origin }) => ({
                 id: 'inquiry-answer-' + inquiryId, type: 'inquiry-answer', inquiryId, phone, fromPhone,
-                createdAt: new Date(createdAt).toISOString(), text: '[오렌지포스트카드] 남겨주신 문의에 답변이 도착했어요.',
-                link: (origin ?? '') + '/inquiries/#' + inquiryId, linkLabel: '답변 확인하기',
+                createdAt: new Date(createdAt).toISOString(), text: replyNotice,
+                link: (origin ?? '') + '/inquiries/#' + inquiryId, linkLabel: replyLinkLabel,
             }));
         },
     };
@@ -76,7 +76,7 @@ export function openInbox(db, smsFrom) {
         INSERT INTO inbox_messages(orderId,type) SELECT orderId,'address' FROM addresses WHERE true
             ON CONFLICT(orderId,type) DO NOTHING;
     `);
-    const list = db.prepare(`SELECT m.id,m.orderId,m.type,o.senderPhone AS phone,o.ownerToken,m.createdAt,m.fromPhone
+    const list = db.prepare(`SELECT m.id,m.orderId,m.type,o.senderPhone AS phone,o.amount,o.ownerToken,m.createdAt,m.fromPhone
         FROM inbox_messages m JOIN orders o ON m.orderId=o.orderId ORDER BY m.id DESC`);
     const stampSender = db.prepare("UPDATE inbox_messages SET fromPhone=? WHERE orderId=? AND type='paid' AND fromPhone IS NULL");
     const insert = db.prepare('INSERT INTO inbox_messages(orderId,type) VALUES (?,?) ON CONFLICT(orderId,type) DO NOTHING');
@@ -88,10 +88,11 @@ export function openInbox(db, smsFrom) {
             if (smsFrom) stampSender.run(smsFrom, orderId);
         },
         list(otherMessages) {
-            const rows = list.all().map(({ fromPhone, ...row }) => {
+            const rows = list.all().map(({ amount, fromPhone, ...row }) => {
                 if (row.type === 'saved') row.fromPhone = fromPhone ?? smsFrom;
                 if (row.type === 'paid' && fromPhone) row.fromPhone = fromPhone;
-                return { ...row, text: messages[row.type] };
+                if (row.type === 'paid' || row.type === 'address') row.linkLabel = orderLinkLabel;
+                return { ...row, text: row.type === 'paid' ? paidNotice(amount) : messages[row.type] };
             });
             if (!otherMessages.length) return { messages: rows };
             return { messages: [...otherMessages, ...rows].sort((a, b) => b.createdAt.localeCompare(a.createdAt)) };

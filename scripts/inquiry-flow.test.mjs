@@ -149,7 +149,7 @@ test('관리자가 답변하면 문자가 한 번 기록되고 고객은 유효�
 
   const mailbox = await owner.newPage();
   await mailbox.goto('/inbox/');
-  const notice = '[오렌지포스트카드] 남겨주신 문의에 답변이 도착했어요.';
+  const notice = '[오렌지포스트카드] 남겨주신 문의에 답변이 등록되었습니다.';
   const message = mailbox.getByRole('listitem').filter({ hasText: notice });
   await expect(message).toHaveCount(1);
   await expect(message).toContainText('010-0000-0404');

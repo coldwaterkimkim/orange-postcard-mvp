@@ -23,7 +23,7 @@ test('paid and address confirmations persist exactly once; failed and cancelled 
     const before = await inbox(app);
     assert.deepEqual(before.map(message => message.type), ['address', 'paid']);
     for (const message of before) {
-        const keys = ['createdAt', 'id', 'orderId', 'ownerToken', 'phone', 'text', 'type'];
+        const keys = ['createdAt', 'id', 'linkLabel', 'orderId', 'ownerToken', 'phone', 'text', 'type'];
         if (message.type === 'paid') {
             keys.push('fromPhone');
             assert.equal(message.fromPhone, '01000001111');
@@ -33,7 +33,10 @@ test('paid and address confirmations persist exactly once; failed and cancelled 
         assert.deepEqual(Object.keys(message).sort(), keys.sort());
         assert.equal(message.phone, '01000002222');
         assert.ok(!message.text.includes(address.baseAddress));
-        assert.ok(message.text.length > 0);
+        assert.equal(message.linkLabel, '내 주문 보기');
+        assert.equal(message.text, message.type === 'paid'
+            ? '[오렌지포스트카드] 엽서 1장(3,900원) 결제가 완료되었습니다.\n내 주문에서 주소를 입력하거나, 받는 분께 보낼 주소 입력 링크를 복사해 주세요.'
+            : '[오렌지포스트카드] 받는 분의 주소가 등록되었습니다.');
         assert.equal(message.ownerToken, order.ownerToken);
         assert.equal(message.orderId, order.orderId);
         assert.ok(Number.isFinite(Date.parse(message.createdAt)));

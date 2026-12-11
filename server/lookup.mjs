@@ -1,6 +1,7 @@
 import { createHash, randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
 import { fields, HttpError, lookupInput } from './input.mjs';
 import { fulfillmentStatus } from './fulfillment.mjs';
+import { verificationNotice } from './sms-copy.mjs';
 
 const MINUTE = 60_000;
 const CODE_TTL = 3 * MINUTE;
@@ -123,7 +124,7 @@ export function openLookup(db, clock, transaction, settleDue, smsFrom) {
         messages() {
             return localCodes.all(clock() - CODE_TTL).map(({ issuedAt, code, ...sms }) => ({
                 ...sms, type: 'lookup-code', createdAt: new Date(issuedAt).toISOString(),
-                text: '내 엽서 확인 인증번호는 ' + code + ' 입니다. 3분 안에 입력해 주세요.',
+                text: verificationNotice(code),
             }));
         },
     };

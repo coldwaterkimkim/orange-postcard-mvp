@@ -7,6 +7,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { sendOwnerTest, solapiRelayOrigin, solapiTransport } from './solapi-client.mjs';
+import { addressNotice, orderLinkLabel, paidNotice, replyLinkLabel, replyNotice, shippedNotice, verificationNotice } from '../server/sms-copy.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const OTP_TTL = 180_000;
@@ -105,11 +106,6 @@ const selectEvents = `
         WHERE senderPhone=$phone AND remaining>0 AND issuedAt>$cutoff
     UNION ALL SELECT 'reply',m.inquiryId,m.createdAt FROM inquiry_answer_messages m
         WHERE m.phone=$phone`;
-const orderCopy = {
-    paid: '테스트 결제가 완료됐어요. 실제 청구 금액은 0원이에요. 주문 링크에서 받는 분 주소를 등록해 주세요.',
-    address: '받는 분 주소가 등록됐어요.',
-    shipped: '관리자가 테스트 엽서를 발송 처리했어요.',
-};
 
 function transportFor(config) {
     if (config.service === 'SOLAPI') return solapiTransport(config);
@@ -125,7 +121,7 @@ export function openRelay(config, options = {}) {
         source.exec('PRAGMA query_only=ON; PRAGMA busy_timeout=3000');
         const events = source.prepare(selectEvents);
         const version = source.prepare('PRAGMA data_version');
-        const payment = source.prepare('SELECT ownerToken FROM orders WHERE orderId=? AND senderPhone=?');
+        const payment = source.prepare('SELECT ownerToken,amount FROM orders WHERE orderId=? AND senderPhone=?');
         const reply = source.prepare('SELECT inquiryId FROM inquiry_answer_messages WHERE inquiryId=? AND phone=?');
         const otp = source.prepare('SELECT code FROM lookup_challenges WHERE id=? AND senderPhone=? AND remaining>0 AND issuedAt>?');
         const meta = statSync(config.source, { bigint: true });
@@ -166,17 +162,18 @@ export function openRelay(config, options = {}) {
             nextTry=?+CASE attempts WHEN 0 THEN 15000 ELSE 60000 END
             WHERE kind=? AND ref=? AND state='pending' AND nextTry<=?`);
         function textFor(kind, ref) {
-            const prefix = '[오렌지포스트카드 리허설] ';
             if (kind === 'otp') {
                 const row = otp.get(ref, config.domestic, clock() - OTP_TTL);
-                return row && prefix + '내 엽서 확인 인증번호는 ' + row.code + '입니다. 발급 후 3분 안에 입력해 주세요.';
+                return row && verificationNotice(row.code);
             }
             if (kind === 'reply') {
                 if (!reply.get(ref, config.domestic)) return null;
-                return prefix + '남겨주신 문의에 답변이 도착했어요.\n' + config.origin + '/inquiries/#' + encodeURIComponent(ref);
+                return replyNotice + '\n' + replyLinkLabel + ' ' + config.origin + '/inquiries/#' + encodeURIComponent(ref);
             }
             const row = payment.get(ref, config.domestic);
-            return row && prefix + orderCopy[kind] + '\n' + config.origin + '/complete/#' + encodeURIComponent(row.ownerToken);
+            if (!row) return null;
+            const notice = kind === 'paid' ? paidNotice(row.amount) : kind === 'address' ? addressNotice : shippedNotice;
+            return notice + '\n' + orderLinkLabel + ' ' + config.origin + '/complete/#' + encodeURIComponent(row.ownerToken);
         }
         return {
             initial,

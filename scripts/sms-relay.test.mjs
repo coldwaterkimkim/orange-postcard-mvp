@@ -57,18 +57,21 @@ test('baseline excludes past events; real events use owner-only links, one domes
     x.store.preview({ orderId: order.orderId, type: 'shipped' });
     worker.tick();
     assert.equal(x.received.length, 2);
-    assert.match(x.received[0], /실제 청구 금액은 0원/);
-    assert.match(x.received[1], /주소가 등록/);
+    const orderLink = '내 주문 보기 https://postcard.example/complete/#' + order.ownerToken;
+    assert.equal(x.received[0], '[오렌지포스트카드] 엽서 1장(3,900원) 결제가 완료되었습니다.\n' +
+        '내 주문에서 주소를 입력하거나, 받는 분께 보낼 주소 입력 링크를 복사해 주세요.\n' + orderLink);
+    assert.equal(x.received[1], '[오렌지포스트카드] 받는 분의 주소가 등록되었습니다.\n' + orderLink);
     assert.ok(x.received.every(text => text.includes('https://postcard.example/complete/#' + order.ownerToken) &&
         !text.includes(old.ownerToken)));
     x.store.fulfillment.advance(order.orderId, 'produce', {});
     x.store.fulfillment.advance(order.orderId, 'ship', {});
     worker.tick();
     assert.equal(x.received.length, 3);
-    assert.match(x.received.at(-1), /발송 처리/);
+    assert.equal(x.received.at(-1), '[오렌지포스트카드] 엽서를 우편으로 발송했습니다.\n' + orderLink);
     const { challengeId } = x.store.lookup.start(x.sender, 'self');
     worker.tick();
     const code = x.received.at(-1).match(/인증번호는 (\d{6})/)[1];
+    assert.equal(x.received.at(-1), `[오렌지포스트카드] 인증번호는 ${code}입니다. 3분 안에 입력해 주세요.`);
     const token = x.store.lookup.verify({ challengeId, code }, 'self');
     const { id } = x.store.inquiries.create(token, { requestId: randomUUID(), body: '문의', orderId: null }, 'http://localhost:8000');
     x.store.inquiries.admin.answer(id, { body: '답변' });
@@ -76,10 +79,23 @@ test('baseline excludes past events; real events use owner-only links, one domes
     const second = x.relay();
     second.tick();
     assert.equal(x.received.length, 5);
-    assert.ok(x.received.at(-1).includes('https://postcard.example/inquiries/#' + id));
+    assert.equal(x.received.at(-1), '[오렌지포스트카드] 남겨주신 문의에 답변이 등록되었습니다.\n답변 확인하기 https://postcard.example/inquiries/#' + id);
     assert.deepEqual(second.status(), { accepted: 5, historical: 1 });
     assert.deepEqual(tables(), oldTables);
     assert.equal(statSync(join(x.config.state, 'journal.sqlite')).mode & 0o777, 0o600);
+});
+
+test('both local payment notices show the amount stored on a legacy order', t => {
+    const x = demo(t);
+    const worker = x.relay();
+    const order = x.paid();
+    const db = new DatabaseSync(x.config.source);
+    try { db.prepare('UPDATE orders SET amount=? WHERE orderId=?').run(2500, order.orderId); }
+    finally { db.close(); }
+    worker.tick();
+    assert.match(x.received[0], /엽서 1장\(2,500원\)/);
+    const receipt = x.store.inbox().messages.find(message => message.type === 'paid');
+    assert.equal(x.received[0], receipt.text + '\n' + receipt.linkLabel + ' https://postcard.example/complete/#' + receipt.ownerToken);
 });
 
 test('a stale or already consumed code is never dispatched, even when it was already queued', t => {
@@ -175,8 +191,8 @@ test('SOLAPI sends the exact owner test and a new paid order through the loopbac
             const { id, text, to } = JSON.parse(Buffer.concat(chunks));
             if (id === 'redirect') { res.writeHead(307, { Location:'/other' }).end(); return; }
             const validSmoke = id === 'solapi-owner-smoke-v1' && text === '문자 수신 테스트';
-            const validOrder = /^[a-f0-9]{64}$/.test(id) && text.startsWith('[오렌지포스트카드 리허설]') &&
-                text.includes('\\nhttps://postcard.example/complete/#');
+            const validOrder = /^[a-f0-9]{64}$/.test(id) && text.startsWith('[오렌지포스트카드] 엽서 1장(3,900원)') &&
+                text.includes('\\n내 주문 보기 https://postcard.example/complete/#');
             if (to !== '01000004567' || (!validSmoke && !validOrder)) {
                 res.writeHead(422).end(JSON.stringify({state:'failed'})); return;
             }

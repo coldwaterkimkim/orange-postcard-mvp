@@ -525,10 +525,10 @@ test('결제 문자 한 건으로 돌아온 발신인은 나중 입력 안내를
     await expect(paid).toContainText('010-0000-0000');
     await expect(paid).toContainText('010-9000-1111');
     const paidTime = await paid.locator('time').getAttribute('datetime');
-    const receiptLink = new URL(await paid.getByRole('link', { name: '내 주문 열기' }).getAttribute('href'));
+    const receiptLink = new URL(await paid.getByRole('link', { name: '내 주문 보기' }).getAttribute('href'));
     assert.equal(receiptLink.pathname, '/complete/');
     assert.equal(receiptLink.hash, '#' + ownerToken);
-    await paid.getByRole('link', { name: '내 주문 열기' }).click();
+    await paid.getByRole('link', { name: '내 주문 보기' }).click();
     ownerPage = inbox;
     await ownerPage.waitForURL('**/complete/**');
     await expect(ownerPage.getByRole('button', { name: '직접 물어보고 나중에 입력할게요' })).toHaveCount(0);
@@ -551,8 +551,8 @@ test('결제 문자 한 건으로 돌아온 발신인은 나중 입력 안내를
     const sms = recovery.getByRole('listitem');
     await expect(sms).toHaveCount(1);
     assert.equal(await sms.locator('time').getAttribute('datetime'), paidTime);
-    await expect(sms.getByRole('link', { name: '내 주문 열기' })).toHaveAttribute('href', receiptLink.href);
-    await sms.getByRole('link', { name: '내 주문 열기' }).click();
+    await expect(sms.getByRole('link', { name: '내 주문 보기' })).toHaveAttribute('href', receiptLink.href);
+    await sms.getByRole('link', { name: '내 주문 보기' }).click();
     await expect(recovery.getByRole('button', { name: '우편번호 · 주소 검색하기' })).toBeVisible();
     await recovery.evaluate(() => {
       Object.defineProperty(navigator, 'clipboard', { configurable: true, value: {

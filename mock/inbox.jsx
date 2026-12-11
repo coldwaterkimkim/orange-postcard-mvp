@@ -36,7 +36,7 @@ function Message({ message }) {
             ? message.inquiryId && <a className="text-link" href={answerLink(message)}>답변 확인하기</a>
             : message.orderId && <>
                 <p className="message-order">주문번호 {message.orderId}</p>
-                {message.ownerToken && <a className="text-link" href={absoluteOrderLink('complete', message.ownerToken)}>내 주문 열기</a>}
+                {message.ownerToken && <a className="text-link" href={absoluteOrderLink('complete', message.ownerToken)}>{message.linkLabel ?? '내 주문 열기'}</a>}
             </>}
     </li>;
 }
