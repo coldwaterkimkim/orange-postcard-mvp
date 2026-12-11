@@ -21,15 +21,16 @@ class SenderTests(unittest.TestCase):
         self.result = {'state': 'accepted', 'messageId': self.mid}
         self.provider = Mock()
         self.provider.send.return_value = self.result
-        self.sender = Sender(self.path, self.phone, self.provider)
+        self.sender = Sender(self.path, self.phone, self.provider, only_recipient=self.phone)
 
     def test_concurrent_requests_restart_conflict(self):
         with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
             results = list(pool.map(lambda _: self.sender.send(self.event), range(12)))
         self.assertIn(self.result, results)
-        restarted = Sender(self.path, self.phone, self.provider)
+        restarted = Sender(self.path, self.phone, self.provider, only_recipient=self.phone)
         self.assertEqual(restarted.send(self.event), self.result)
-        self.provider.send.assert_called_once_with(self.phone, self.event['text'], 'SMS')
+        self.provider.send.assert_called_once_with(from_number=self.phone, to=self.phone,
+                                                   text=self.event['text'], kind='SMS')
         with self.assertRaises(RequestError) as exc:
             restarted.send(dict(self.event, text='다른 문구'))
         self.assertEqual(exc.exception.status, 409)
@@ -54,16 +55,19 @@ class SenderTests(unittest.TestCase):
         provider = Solapi({'SOLAPI_API_KEY': 'fake', 'SOLAPI_API_SECRET': 'fake'})
         success = {'messageId': self.mid, 'statusCode': '2000', 'text': 'PRIVATE'}
         provider.api = Mock(return_value=(200, {'messageList': [success], 'failedMessageList': []}))
-        self.sender.provider = provider
-        self.assertEqual(self.sender.send(self.event), self.result)
+        sender = Sender(self.path, self.phone, provider)
+        event = dict(self.event, to='01012345678')
+        self.assertEqual(sender.send(event), self.result)
         method, path, body = provider.api.call_args[0]
         self.assertTrue(body['showMessageList'])
+        self.assertEqual(body['messages'], [{'from': self.phone, 'to': event['to'],
+                                             'type': 'SMS', 'text': event['text']}])
         provider.api.return_value = (200, {'messageList': {self.mid: dict(success, statusCode='4000')}})
-        self.assertEqual(self.sender.receipt('event1'), dict(self.result, delivery='delivered', statusCode='4000'))
+        self.assertEqual(sender.receipt('event1'), dict(self.result, delivery='delivered', statusCode='4000'))
         provider.api.assert_called_with('GET', '/messages/v4/list?messageId=' + self.mid + '&limit=1')
         failure = dict(success, statusCode='3031')
         provider.api.return_value = (200, {'failedMessageList': [failure]})
-        self.assertEqual(self.sender.send(dict(self.event, id='event2')),
+        self.assertEqual(sender.send(dict(event, id='event2')),
                          {'state': 'failed', 'messageId': self.mid, 'reasonCode': '3031'})
 
     def test_private_http_entry(self):
@@ -91,6 +95,8 @@ class SenderTests(unittest.TestCase):
         self.assertEqual(call('GET', '/health', 'Bearer fixture'), (200, {'ok': True}))
         self.assertEqual(call('POST', '/send', 'Bearer fixture', self.event), (200, self.result))
         self.assertEqual(call('POST', '/send', 'Bearer fixture', self.event), (200, self.result))
+        self.assertEqual(call('POST', '/send', 'Bearer fixture', dict(self.event, id='other', to='01012345678')),
+                         (403, {'state': 'failed', 'reasonCode': 'recipientRestricted'}))
         self.assertEqual(self.provider.send.call_count, 1)
         server.permitted_source = '100.64.0.2'
         with self.assertRaises((http.client.RemoteDisconnected, ConnectionResetError)):

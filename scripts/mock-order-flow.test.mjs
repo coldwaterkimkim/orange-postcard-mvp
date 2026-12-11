@@ -109,6 +109,75 @@ async function openMyPostcards(page, origin) {
   await expect(page).toHaveURL(origin + '/my-postcards/');
 }
 
+test('운영 결제는 주문한 번호를 인증하고, 결제창에서 세션이 만료돼도 같은 주문을 이어간다', async () => {
+  await withMockShop(webkit, async ({ origin, device }) => {
+    const ctx = await device({ viewport: { width: 375, height: 812 } });
+    await ctx.addInitScript(() => { window.__POSTCARD_PREVIEW__ = true; });
+    const attempts = [], outcomes = [], contacts = [];
+    let authenticated = false;
+    let status = 'pending';
+    const orderId = randomUUID();
+    const ownerToken = 'f'.repeat(64);
+    await ctx.route(origin + '/api/**', async route => {
+      const request = route.request(), path = new URL(request.url()).pathname;
+      const ok = json => route.fulfill({ json });
+      if (path === '/api/lookup/checkout') {
+        attempts.push(request.postDataJSON());
+        if (!authenticated) return route.fulfill({ status: 401, json: {} });
+        return ok({ orderId, ownerToken, checkoutUrl: origin + '/pay/#' + ownerToken });
+      }
+      if (path === '/api/lookup/start') {
+        contacts.push(request.postDataJSON());
+        return ok({ challengeId: 'fixture' });
+      }
+      if (path === '/api/lookup/verify') {
+        authenticated = request.postDataJSON().code === '012345';
+        return authenticated ? ok({}) : route.fulfill({ status: 401, json: {} });
+      }
+      if (path === '/api/lookup/checkout-payment') {
+        outcomes.push(request.postDataJSON().outcome);
+        if (!authenticated) return route.fulfill({ status: 401, json: {} });
+        status = 'paid';
+        return ok({});
+      }
+      if (path === '/api/order') return ok({ orderId, amount: 3900, status, receiverName: draft.receiverName });
+      return route.fulfill({ status: 404, json: {} });
+    });
+    const page = await ctx.newPage();
+    await fillPostcard(page, origin);
+    const review = await openReview(page);
+    await review.getByRole('button', { name: '3,900원 결제하기' }).click();
+    await expect(review.getByRole('heading', { name: '보내는 분 확인' })).toBeVisible();
+    assert.deepEqual(contacts, []);
+    await review.getByRole('button', { name: '인증번호 받기' }).click();
+    await review.getByLabel('인증번호', { exact: true }).fill('012345');
+    await review.getByRole('button', { name: '인증하고 결제창 열기' }).click();
+    await page.waitForURL('**/pay/**');
+    assert.equal(attempts.length, 2);
+    assert.deepEqual(attempts[0], attempts[1]);
+    assert.equal(attempts[1].message, draft.message);
+    assert.deepEqual(contacts, [{ senderName: draft.senderName, senderPhone: draft.senderPhone }]);
+    authenticated = false;
+    await page.getByRole('button', { name: '모의 승인' }).click();
+    await page.locator('#lookup-name').fill(draft.senderName);
+    await page.locator('#lookup-phone').fill(draft.senderPhone);
+    await page.getByRole('button', { name: '인증번호 받기' }).click();
+    await page.getByLabel('인증번호', { exact: true }).fill('012345');
+    await page.getByRole('button', { name: '인증하고 계속하기' }).click();
+    await page.waitForURL('**/complete/**');
+    await expect(page.locator('.paid-entry-title')).toBeVisible();
+    assert.equal(new URL(page.url()).hash, '#' + ownerToken);
+    assert.deepEqual(outcomes, ['approve', 'approve']);
+    assert.deepEqual(contacts[0], contacts[1]);
+    status = 'pending';
+    await fillPostcard(page, origin);
+    await submitReview(page, await openReview(page));
+    assert.equal(contacts.length, 2);
+    assert.equal(attempts.length, 3);
+    await ctx.close();
+  });
+});
+
 for (const [engine, width] of [[webkit, 395], [chromium, 1100]]) {
   test(`홈 사이드바가 스크롤 위치를 지키고 하단 CTA 위에서 열리고 닫힌다 (${engine.name()})`, async () => {
     await withMockShop(engine, async ({ origin, device }) => {

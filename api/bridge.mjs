@@ -7,6 +7,8 @@ const posts = new Set(['orders','mock-payment','address','order/save-link','orde
 const detail = new RegExp('^(?:lookup/inquiries|admin/(?:orders|inquiries))/' + uuid + '$');
 const action = new RegExp('^admin/(?:orders/' + uuid + '/(?:produce|ship)|inquiries/' + uuid + '/(?:answer|notify))$');
 const token = /^[a-f0-9]{64}$/;
+// Checkout uses the existing customer cookie scoped to /api/lookup.
+const checkoutRoutes = new Map([['lookup/checkout', 'orders'], ['lookup/checkout-payment', 'mock-payment']]);
 const sessions = {
     lookup: {name:'postcard_lookup', path:'/api/lookup', seconds:1800},
     admin: {name:'postcard_admin', path:'/api/admin', seconds:3600},
@@ -29,8 +31,9 @@ function payloadFor(route, body) {
 export default async function bridge(req, res) {
     res.setHeader('Cache-Control','private, no-store');
     const fail = (code,error) => res.status(code).json({error});
-    const {route} = req.query;
-    if (typeof route !== 'string' || req.headers.host === 'orangepostcard-postcode.vercel.app') return fail(404,'페이지를 찾을 수 없어요.');
+    const path = req.query.route;
+    if (typeof path !== 'string' || req.headers.host === 'orangepostcard-postcode.vercel.app') return fail(404,'페이지를 찾을 수 없어요.');
+    const route = checkoutRoutes.get(path) ?? path;
     if (req.method !== 'GET' && req.method !== 'POST') return fail(405,'지원하지 않는 요청이에요.');
     const isPost = req.method === 'POST';
     if (!(isPost ? posts.has(route) || action.test(route) : gets.has(route) || detail.test(route))) return fail(404,'페이지를 찾을 수 없어요.');
@@ -47,7 +50,7 @@ export default async function bridge(req, res) {
             payload = payloadFor(route,JSON.parse(raw));
         } catch (err) { return fail(400, err instanceof HttpError ? err.message : '요청 형식을 확인해 주세요.'); }
     }
-    const session = route.startsWith('lookup/') ? sessions.lookup : route.startsWith('admin/') ? sessions.admin : null;
+    const session = path.startsWith('lookup/') ? sessions.lookup : path.startsWith('admin/') ? sessions.admin : null;
     const cookie = session && (req.headers.cookie || '').split(';').map(s=>s.trim()).find(s=>s.startsWith(session.name+'='))?.slice(session.name.length+1);
     const bearer = /^Bearer ([a-f0-9]{64})$/.exec(req.headers.authorization || '')?.[1] || null;
     const priv = process.env.POSTCARD_BRIDGE_TOKEN;

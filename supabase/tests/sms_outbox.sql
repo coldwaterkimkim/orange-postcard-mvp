@@ -1,7 +1,7 @@
 -- Run only in an isolated database with the postcard schema and current SMS migrations loaded.
 begin;
 insert into postcard.settings values ('worker_sha256',encode(extensions.digest(repeat('a',64),'sha256'),'hex')),
-    ('test_phone','01000000000'), ('sms_enabled','0');
+    ('sms_enabled','0');
 insert into postcard.orders(orderid,ownertoken,requestid,message,receivername,receiverphone,sendername,senderphone,amount,status)
     values ('historical','token0','old','엽서','받는 분','01011111111','발신인','01000000000',3900,'paid'),
            ('new','token1','new','엽서','받는 분','01011111111','발신인','01000000000',3900,'paid'),
@@ -9,25 +9,38 @@ insert into postcard.orders(orderid,ownertoken,requestid,message,receivername,re
 insert into postcard.order_approvals(orderid,approvedat) values ('historical',postcard.now_ms());
 update postcard.settings set value='1' where key='sms_enabled';
 insert into postcard.order_approvals(orderid,approvedat) values ('new',postcard.now_ms()), ('other',postcard.now_ms());
-insert into postcard.address_links values ('new','share1',0);
+insert into postcard.address_links values ('new','share1',0), ('other','share2',0);
 insert into postcard.addresses(orderid,postcode,baseaddress,detailaddress,readyat)
-    values ('new','12345','주소','',postcard.now_ms());
-update postcard.addresses set producedat=1, shippedat=1 where orderid='new';
+    values ('new','12345','주소','',postcard.now_ms()), ('other','23456','다른주소','',postcard.now_ms());
+update postcard.addresses set producedat=1, shippedat=1 where orderid in ('new','other');
 update postcard.addresses set shippedat=2 where orderid='new';
 insert into postcard.inquiries(id,requestid,senderphone,sendername,body,createdat)
-    values ('inquiry','i1','01000000000','발신인','문의',postcard.now_ms());
-insert into postcard.inquiry_replies(inquiryid,body,createdat) values ('inquiry','답변',postcard.now_ms());
-insert into postcard.inquiry_answer_messages values ('inquiry','01000000000',null,postcard.now_ms());
+    values ('inquiry','i1','01000000000','발신인','문의',postcard.now_ms()),
+           ('other-inquiry','i2','01022222222','발신인','문의',postcard.now_ms());
+insert into postcard.inquiry_replies(inquiryid,body,createdat) values ('inquiry','답변',postcard.now_ms()), ('other-inquiry','답변',postcard.now_ms());
+insert into postcard.inquiry_answer_messages values ('inquiry','01000000000',null,postcard.now_ms()), ('other-inquiry','01022222222',null,postcard.now_ms());
 insert into postcard.lookup_challenges values
   ('expired','s','01000000000','local',postcard.now_ms()-180001,5,'000000',null),
   ('used','s','01000000000','local',postcard.now_ms(),0,'000001',null),
-  ('fresh','s','01000000000','local',postcard.now_ms(),5,'012345',null);
+  ('fresh','s','01000000000','local',postcard.now_ms(),5,'012345',null),
+  ('other-fresh','s','01022222222','local',postcard.now_ms(),5,'067890',null);
 do $$
 begin
-    if (select count(*) from postcard.sms_outbox) <> 7 then raise exception 'Wrong trigger count'; end if;
-    if exists (select 1 from postcard.sms_outbox where ref in ('historical','other')) then
-        raise exception 'Queued a historical or disallowed order';
+    if (select count(*) from postcard.sms_outbox) <> 12 then raise exception 'Wrong trigger count'; end if;
+    if exists (select 1 from postcard.sms_outbox where ref='historical') then
+        raise exception 'Queued a historical order';
     end if;
+    if exists (
+        select 1 from (values
+            ('paid', 'new', '01000000000'), ('paid','other','01022222222'),
+            ('address', 'new', '01000000000'), ('address','other','01022222222'),
+            ('shipped', 'new', '01000000000'), ('shipped','other','01022222222'),
+            ('otp', 'fresh', '01000000000'), ('otp','other-fresh','01022222222'),
+            ('reply', 'inquiry', '01000000000'), ('reply','other-inquiry','01022222222')
+        ) as expected(kind,ref,phone)
+        left join postcard.sms_outbox q using (kind,ref)
+        where q.phone is distinct from expected.phone
+    ) then raise exception 'Wrong SMS recipient'; end if;
     if exists (
         select 1 from (values
             ('paid', 'new', E'엽서 1장(3,900원) 결제가 완료되었습니다.\n내 주문에서 주소를 입력하거나, 받는 분께 보낼 주소 입력 링크를 복사해 주세요.\n내 주문 보기 https://orangepostcard.vercel.app/complete/#token1'),
@@ -46,6 +59,9 @@ do $$
 declare
     result jsonb;
     event jsonb;
+    second_otp jsonb;
+    job jsonb;
+    jobs integer := 0;
     token text := repeat('a',64);
 begin
     begin
@@ -62,12 +78,26 @@ begin
     exception when insufficient_privilege then null; end;
     if not (public.postcard_sms_pull(token,true)->>'enabled')::boolean then raise exception 'Probe failed'; end if;
     event := public.postcard_sms_pull(token);
-    if event->>'to' <> '01000000000' or event->>'text' not like '%012345%' then raise exception 'Wrong OTP'; end if;
-    if event->>'id' = public.postcard_sms_pull(token)->>'id' then raise exception 'Duplicate claim'; end if;
+    second_otp := public.postcard_sms_pull(token);
+    if event is null or second_otp is null or event->>'to' = second_otp->>'to' then raise exception 'Missing independent OTPs'; end if;
+    foreach job in array array[event,second_otp] loop
+        if not (job->>'to'='01000000000' and job->>'text' like '%012345%' or
+                job->>'to'='01022222222' and job->>'text' like '%067890%') then raise exception 'Wrong OTP'; end if;
+    end loop;
     result := public.postcard_sms_ack(token,event->>'id',gen_random_uuid(),'unknown');
     if (result->>'ok')::boolean then raise exception 'Wrong lease approved'; end if;
     perform public.postcard_sms_ack(token,event->>'id',(event->>'lease')::uuid,'accepted','M123456789');
     perform public.postcard_sms_ack(token,event->>'id',(event->>'lease')::uuid,'accepted','M123456789');
+    loop
+        job := public.postcard_sms_pull(token);
+        exit when job is null;
+        jobs := jobs+1;
+        if jobs>8 or not (job->>'to'='01000000000' and job->>'text' ~ '/(complete/#token1|inquiries/#inquiry)$' or
+                          job->>'to'='01022222222' and job->>'text' ~ '/(complete/#token2|inquiries/#other-inquiry)$') then
+            raise exception 'Duplicate claim or another customer’s link';
+        end if;
+    end loop;
+    if jobs<>8 then raise exception 'Not all customer messages available'; end if;
 end $$;
 reset role;
 do $$

@@ -1,4 +1,4 @@
-"""Forward owner-only Supabase outbox events through the iMac SOLAPI journal."""
+"""Forward transactional Supabase outbox events through the iMac SOLAPI journal."""
 import argparse
 import base64
 import hashlib
@@ -101,6 +101,7 @@ def main():
     base = Path.home() / 'Library/Application Support/OrangePostcard/solapi-sender'
     journal = Path(os.environ.get('POSTCARD_SOLAPI_STATE', str(base))) / 'journal.sqlite'
     private = credentials(Path.home() / '.config/codex-secrets/credentials.env')
+    from_number = mobile_number(os.environ['POSTCARD_SMS_FROM'])
     queue = SupabaseQueue(os.environ['POSTCARD_SUPABASE_URL'],
                           os.environ['POSTCARD_SUPABASE_PUBLISHABLE_KEY'],
                           worker_token(private['POSTCARD_SOLAPI_RELAY_TOKEN']))
@@ -111,7 +112,7 @@ def main():
                 raise ConnectionError('Outbox check failed')
             print('Outbox authenticated; sending ' + ('enabled.' if result.get('enabled') else 'disabled.'))
             return
-        sender = Sender(journal, mobile_number(os.environ['POSTCARD_SMS_TEST_TO']), Solapi(private))
+        sender = Sender(journal, from_number, Solapi(private))
         delay = 0
         while True:
             if delay:

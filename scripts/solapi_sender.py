@@ -1,4 +1,4 @@
-"""Send owner-only postcard notifications over the private tailnet."""
+"""Journal SOLAPI sends and serve the owner-only tailnet diagnostic endpoint."""
 import argparse
 import hashlib
 import hmac
@@ -70,6 +70,8 @@ def private_address(value):
 
 
 def mobile_number(value):
+    if not isinstance(value, str):
+        raise ValueError('Expected a Korean mobile number')
     value = value.replace('-', '').replace(' ', '')
     if value.startswith('+82'):
         value = '0' + value[3:]
@@ -138,9 +140,9 @@ class Solapi:
         finally:
             conn.close()
 
-    def send(self, phone, text, kind):
+    def send(self, *, from_number, to, text, kind):
         status, body = self.api('POST', '/messages/v4/send-many/detail', {
-            'messages': [{'to': phone, 'from': phone, 'text': text, 'type': kind}],
+            'messages': [{'to': to, 'from': from_number, 'text': text, 'type': kind}],
             'showMessageList': True,
         })
         failures = body.get('failedMessageList')
@@ -169,9 +171,10 @@ class Solapi:
 
 
 class Sender:
-    def __init__(self, journal, number, provider):
+    def __init__(self, journal, from_number, provider, *, only_recipient=None):
         self.journal = journal
-        self.number = number
+        self.from_number = mobile_number(from_number)
+        self.only_recipient = mobile_number(only_recipient) if only_recipient is not None else None
         self.provider = provider
         journal.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         require_private(journal.parent, directory=True)
@@ -197,10 +200,14 @@ class Sender:
         ref, text = data['id'], data['text']
         if not isinstance(ref, str) or not ID.fullmatch(ref):
             raise RequestError(400, 'invalidId')
-        if data['to'] != self.number:
+        try:
+            recipient = mobile_number(data['to'])
+        except ValueError:
+            raise RequestError(422, 'invalidRecipient') from None
+        if self.only_recipient is not None and recipient != self.only_recipient:
             raise RequestError(403, 'recipientRestricted')
         kind = request_type(text)
-        digest = hashlib.sha256((self.number + '\n' + text).encode('utf-8')).hexdigest()
+        digest = hashlib.sha256((recipient + '\n' + text).encode('utf-8')).hexdigest()
         unknown = {'state': 'unknown'}
         # Reserve durably before leaving the process. A lost response or a crash cannot
         # cause another paid send when a client repeats the request.
@@ -213,7 +220,7 @@ class Sender:
                     raise RequestError(409, 'idConflict')
                 return json.loads(old_result)
         try:
-            result = self.provider.send(self.number, text, kind)
+            result = self.provider.send(from_number=self.from_number, to=recipient, text=text, kind=kind)
         except (OSError, http.client.HTTPException):
             return unknown
         with self.connection() as db:
@@ -300,7 +307,9 @@ def main():
     values = credentials(Path.home() / '.config/codex-secrets/credentials.env')
     base = Path.home() / 'Library/Application Support/OrangePostcard/solapi-sender'
     journal = Path(os.environ.get('POSTCARD_SOLAPI_STATE', str(base))) / 'journal.sqlite'
-    sender = Sender(journal, mobile_number(os.environ['POSTCARD_SMS_TEST_TO']), Solapi(values))
+    diagnostic_number = mobile_number(os.environ['POSTCARD_SMS_TEST_TO'])
+    sender = Sender(journal, os.environ.get('POSTCARD_SMS_FROM', diagnostic_number), Solapi(values),
+                    only_recipient=diagnostic_number)
     if args.receipt:
         print(json.dumps(sender.receipt(args.receipt)))
         return

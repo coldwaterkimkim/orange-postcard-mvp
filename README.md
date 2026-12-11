@@ -107,13 +107,14 @@ Vercel은 정적 빌드와 개발용 주문 화면을 조합한 뒤 `scripts/pre
 
 운영 미리보기 `orangepostcard.vercel.app`은 Vercel이 제공하고, `api/bridge.mjs`가 같은 출처의 요청을 서울 Supabase 프로젝트 `orage_postcard`의 주문 RPC로 전달합니다. 주문 생성과 모의 승인, 주소 등록, 제작·발송, 고객 인증, 문의·답변은 PostgreSQL 안에서 처리합니다. 지연 모의 승인은 처리할 주문이 있을 때만 임시 예약 작업을 실행합니다. 우편번호 검색용 도메인은 기존 `orangepostcard-postcode.vercel.app`입니다.
 
-개발용 `npm run dev`와 `/inbox/`는 별도의 로컬 SQLite 환경입니다. 운영 고객 목록과 관리자 화면은 Vercel 도메인에서 엽니다. 관리자 비밀번호 파일은 초기 클라우드 설정 시 해시로 등록합니다. 운영 리허설의 주문과 인증번호 발급은 설정한 발신인 테스트 번호로 제한합니다.
+개발용 `npm run dev`와 `/inbox/`는 별도의 로컬 SQLite 환경입니다. 운영 고객 목록과 관리자 화면은 Vercel 도메인에서 엽니다. 관리자 비밀번호 파일은 초기 클라우드 설정 시 해시로 등록합니다. 운영 사이트에서 처음 주문하는 고객은 주문 확인 창에서 보내는 분의 휴대전화 번호를 인증합니다. 같은 이름·번호로 이미 인증한 고객은 유효한 세션으로 결제를 이어갑니다. 결제는 모의 승인으로 처리합니다.
 
 ### 집 아이맥 문자 발송
 
 주문 서버가 새 알림을 주문 변경과 같은 트랜잭션에서 저장합니다. 집 아이맥의 로그인 서비스 `kr.orangepostcard.solapi.cloud-worker`가 HTTPS로 대기 목록을 가져와 솔라피로 보내고 전달 결과를 기록합니다. 두 번 수신한 작업은 같은 아이맥 journal의 발송 기록을 사용합니다. 아이맥이 꺼져도 클라우드는 주문·주소를 저장합니다. 일반 안내는 다음 실행 때 처리하고 만료된 인증번호는 폐기합니다.
 
-- 아이맥의 등록된 공인 IP와 전용 `~/.config/codex-secrets/credentials.env`를 사용합니다. 디렉터리는 0700, 파일은 0600입니다. 공개 Supabase URL·publishable key, 테스트 수신번호, `SSL_CERT_FILE=/etc/ssl/cert.pem`은 LaunchAgent 환경에 둡니다. 서버 권한 키는 아이맥에 배포하지 않습니다.
+- 결제·주소 등록·우편 발송 문자는 주문의 보내는 분에게, 인증번호는 인증을 요청한 휴대전화로, 문의 답변은 작성자가 인증한 번호로 보냅니다. 기존 한 번호 제한을 해제한 뒤 새로 발생한 이벤트부터 이 규칙을 적용합니다.
+- 아이맥의 등록된 공인 IP와 전용 `~/.config/codex-secrets/credentials.env`를 사용합니다. 디렉터리는 0700, 파일은 0600입니다. 공개 Supabase URL·publishable key, 솔라피에 등록된 발신번호 `POSTCARD_SMS_FROM`, `SSL_CERT_FILE=/etc/ssl/cert.pem`은 LaunchAgent 환경에 둡니다. 서버 권한 키는 아이맥에 배포하지 않습니다.
 - Vercel 서버에는 `POSTCARD_SUPABASE_URL`, `POSTCARD_SUPABASE_PUBLISHABLE_KEY`, `POSTCARD_BRIDGE_TOKEN`이 필요합니다. 사이트 PIN은 `POSTCARD_GATE_PASSWORD`로 설정합니다. 수신인 링크는 주소 등록에만 쓰이고 관리자·발신인 조회는 별도로 인증합니다.
 - 솔라피 수신 결과는 전용 스키마의 `sms_outbox`에서 확인합니다. `delivered`와 공급자 코드 `4000`은 전달 완료를 뜻합니다. 결과가 불명확한 발송은 자동으로 다시 보내지 않습니다.
 

@@ -6,10 +6,12 @@ const digitCode = /^\d{6}$/;
 
 export function VerifySender({
     onVerified,
+    fixedContact,
     intro = '주문할 때 입력한 보내는 사람 이름과 휴대전화 번호로 확인할 수 있어요.',
     verifyLabel = '인증하고 내 엽서 보기',
 }) {
-    const [contact, setContact] = useState({ senderName: '', senderPhone: '' });
+    const [typedContact, setContact] = useState({ senderName: '', senderPhone: '' });
+    const contact = fixedContact ?? typedContact;
     const [challenge, setChallenge] = useState('');
     const [code, setCode] = useState('');
     const [busy, setBusy] = useState(false);
@@ -58,7 +60,6 @@ export function VerifySender({
         } catch (e) {
             if (current.signal.aborted) return;
             if (e.status === 429) setError('요청이 많아요. 잠시 후 다시 시도해 주세요.');
-            else if (preview && !verify && e.status === 403) setError('리허설용으로 안내받은 휴대전화 번호인지 확인해 주세요.');
             else if (verify && [400, 401, 403, 404, 410].includes(e.status)) {
                 setError('인증번호를 확인해 주세요. 번호가 만료됐다면 다시 받아 주세요.');
                 requestAnimationFrame(() => { input.current?.focus(); input.current?.select(); });
@@ -80,10 +81,9 @@ export function VerifySender({
                 <input ref={input} id="lookup-code" type="text" inputMode="numeric" autoComplete="one-time-code"
                     required maxLength={6} pattern="[0-9]{6}" placeholder="숫자 6자리" value={code}
                     onChange={event => { setCode(event.target.value.replace(/\D/g, '')); setError(''); }} />
-            </label> : <>
+            </label> : fixedContact ? <p>{contact.senderName} · {displayPhone(contact.senderPhone)}</p> : <>
                 <NameField role="sender" id="lookup-name" value={contact.senderName} onChange={updateContact} />
-                <PhoneField name="senderPhone" id="lookup-phone" value={contact.senderPhone} onChange={updateContact}
-                    description={preview ? '리허설용으로 안내받은 휴대전화 번호를 입력해 주세요.' : undefined} />
+                <PhoneField name="senderPhone" id="lookup-phone" value={contact.senderPhone} onChange={updateContact} />
             </>}
             {error && <p role="alert" className="error">{error}</p>}
             <button type="submit" className="postcard-cta action" disabled={busy || (challenge ? !codeReady : !contactValid)}>
@@ -91,7 +91,7 @@ export function VerifySender({
             </button>
             {challenge && <div className="lookup-tools">
                 <button type="button" className="text-button" onClick={() => authenticate(false)}>인증번호 다시 받기</button>
-                <button type="button" className="text-button" onClick={editContact}>이름·번호 수정</button>
+                {!fixedContact && <button type="button" className="text-button" onClick={editContact}>이름·번호 수정</button>}
             </div>}
         </fieldset>
         {challenge && !preview && <p className="lookup-help">{localInbox

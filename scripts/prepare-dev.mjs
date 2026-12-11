@@ -71,7 +71,7 @@ ${isWrite ? '<link rel="stylesheet" referrerpolicy="no-referrer" href="https://f
 <link rel="stylesheet" href="/build/tailwind.css">
 ${isWrite ? writerStyles : ''}
 <link rel="stylesheet" href="/build/mock.css">
-${['my-postcards', 'inquiries'].includes(page) ? '<link rel="stylesheet" href="/build/mock-lookup.css">' : ''}
+${['my-postcards', 'inquiries', 'write', 'pay'].includes(page) ? '<link rel="stylesheet" href="/build/mock-lookup.css">' : ''}
 ${page === 'admin' ? '<link rel="stylesheet" href="/build/mock-admin.css">' : ''}
 ${page === 'inquiries' ? '<link rel="stylesheet" href="/build/mock-inquiries.css">' : ''}
 </head><body class="antialiased"><div id="root"></div>
