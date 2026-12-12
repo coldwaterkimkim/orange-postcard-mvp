@@ -51,6 +51,10 @@ npm test --prefix scripts/analytics-lab
 
 ## 여섯 대시보드 재현
 
+[운영 프로젝트](https://us.posthog.com/project/811841/dashboards)에 6개 보드와 28개 인사이트를 설치했다. [설치 도구](../scripts/install-dashboards.mjs)는 이 미국 프로젝트에만 연결한다. `node scripts/install-dashboards.mjs --verify`는 이름과 보드 연결을 조회한다. `--apply`는 빠진 항목만 추가한 뒤 다시 대조한다. 중복이 있으면 작업을 멈춘다. 기존 쿼리는 변경하지 않으므로 정의를 수정할 때는 별도 대조한다.
+
+실행 시 해당 프로젝트로 제한한 임시 `POSTHOG_PERSONAL_API_KEY`를 프로세스에만 전달한다. 조회는 dashboard와 insight의 read 권한, 설치는 두 항목의 write 권한이 필요하다. 작업 후 폐기한다. 이 키를 서비스의 이벤트 수집용으로 사용하거나 배포하지 않는다.
+
 [생성 도구](../scripts/analytics-dashboards.mjs)는 네트워크와 자격정보를 사용하지 않는다. `--dry-run`만 지원한다.
 
 ```sh

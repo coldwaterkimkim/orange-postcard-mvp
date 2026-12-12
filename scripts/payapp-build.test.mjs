@@ -40,4 +40,10 @@ test('유료 빌드에서 결제와 분석 설정을 구분하고 인증 정보�
     env.VERCEL_ENV = 'preview';
     run('prepare-public');
     assert.doesNotMatch(await read('index.html'),/name="postcard-analytics"/);
+    env.VERCEL_ENV = 'production';
+    delete env.POSTCARD_PAYMENT_PROVIDER;
+    run('prepare-public');
+    for (const file of ['index.html', 'write/index.html', 'complete/index.html', 'admin/index.html']) {
+        assert.doesNotMatch(await read(file), /name="postcard-(analytics|payment)"/);
+    }
 });

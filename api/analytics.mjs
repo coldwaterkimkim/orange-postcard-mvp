@@ -61,11 +61,11 @@ export function analyticsHandler({ env = process.env, send } = {}) {
             const item = await screenEvent(body);
             const config = captureConfig(env);
             const { traffic_type, environment, page, provider } = item.properties;
-            const checkout = item.event.startsWith('payment_') || item.properties.order_key ||
-                ['/pay/', '/complete/', '/address/', '/gift-address/'].includes(page);
+            // Match the public build. Provisioning a key before launch must not
+            // turn mock visits into real customer traffic, even via a stale tab.
             if (!config || env.VERCEL_ENV !== 'production' ||
                 !page || environment !== 'production' || traffic_type !== 'customer' || headers['sec-gpc'] === '1' ||
-                (checkout && env.POSTCARD_PAYMENT_PROVIDER !== 'payapp') ||
+                env.POSTCARD_PAYMENT_PROVIDER !== 'payapp' ||
                 (body.properties.provider !== undefined && provider !== 'payapp') ||
                 (item.event === 'payment_window_viewed' && provider !== 'payapp') ||
                 /bot\b|crawler|spider|kakao(?:talk|story)[ -]?scrap|facebookexternalhit|preview\/|slurp|headless/i.test(headers['user-agent'] || '')) return finish(202);

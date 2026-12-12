@@ -120,6 +120,7 @@ test('live schema drops private properties, admin pages, mock checkouts and forg
     }
     for (const setting of ['mock', undefined]) {
         const mock = { ...env, POSTCARD_PAYMENT_PROVIDER: setting };
+        assert.equal((await post({ env: mock })).sent.length, 0);
         assert.equal((await post({ env: mock }, { body: payment })).sent.length, 0);
         const click = { ...body, event: 'payment_clicked', properties: { ...body.properties, page: '/write/', amount: 3900 } };
         assert.equal((await post({ env: mock }, { body: click })).sent.length, 0);
