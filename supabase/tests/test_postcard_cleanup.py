@@ -2,6 +2,7 @@
 from contextlib import contextmanager
 import json
 from pathlib import Path
+import re
 import sqlite3
 import sys
 from tempfile import TemporaryDirectory
@@ -11,6 +12,10 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'scripts'))
 import postcard_cleanup as cleanup
 from postcard_pg import Session, Stop, digest_file, isolated_cluster, save_json, table_signature
+
+MIGRATIONS = ROOT / 'supabase/migrations'
+RELEASE = sorted(MIGRATIONS.glob('20261212*.sql'))
+
 
 # No existing PG cluster, credentials, checkpoint or queue is ever used.
 @contextmanager
@@ -22,14 +27,11 @@ def fixture():
         with isolated_cluster(work) as env, TemporaryDirectory(dir=work) as private:
             with Session(env) as db:
                 db.query('create role anon; create role authenticated; create role service_role')
-                for migration in sorted((ROOT / 'supabase/migrations').glob('*.sql')):
-                    if migration.name.startswith('20261212'):
-                        continue
+                for migration in sorted(p for p in MIGRATIONS.glob('*.sql') if p.name < '20261212'):
                     # Standalone PG has no cron. Keep the functions and triggers, never run a job.
                     db.query(migration.read_text().replace('create extension if not exists pg_cron;', ''))
                 db.query("""
-                    insert into postcard.settings values ('sms_enabled','0')
-                      on conflict(key) do update set value='0';
+                    insert into postcard.settings values ('sms_enabled','0');
                     insert into postcard.orders(orderid,ownertoken,requestid,message,receivername,receiverphone,
                       sendername,senderphone,amount,status,createdat,paymentupdatedat)
                     select 'o'||i,'secret'||i,'request'||i,'가상 엽서','받는 분','000','보낸 분','001',
@@ -57,9 +59,19 @@ def fixture():
                              ('e','paid','o20','001','보존');
                     update postcard.sms_outbox set state='delivered',next_attempt=null,body=null where id='b';
                 """)
-                # Recreate the historical queue before installing its mock guard.
-                for migration in sorted((ROOT / 'supabase/migrations').glob('20261212*.sql')):
-                    db.query(migration.read_text())
+                # Insert historical SMS before the migration that rejects new mock sends.
+                # Exercise the full integrated SQL when present. Only cron scheduling is omitted.
+                for migration in RELEASE:
+                    db.query(re.sub(r"^select cron\.schedule\(.*?\);$", "", migration.read_text(), flags=re.M))
+                if not RELEASE:
+                    # Standalone pre-integration checkout: model only the private schema
+                    # left behind by steps 02 and 05. Do not simulate public API behavior.
+                    db.query("""alter table postcard.orders add column paymentprovider text default 'mock';
+                        insert into postcard.settings values ('mock_checkout_enabled','0');
+                        alter function public.postcard_request(text,text,text,jsonb,text,text,text)
+                            rename to request_before_guest_checkout;
+                        alter function public.request_before_guest_checkout(text,text,text,jsonb,text,text,text)
+                            set schema postcard""")
                 db.query("update postcard.orders set paymentprovider='real' where orderid='o20'")
             path = Path(private) / 'frozen.sqlite'
             source = sqlite3.connect(path)
@@ -90,7 +102,7 @@ def run(env, sql):
 
 def signatures(env):
     with Session(env) as db:
-        return {t: table_signature(db, t) for t in cleanup.TABLES}
+        return {t: table_signature(db, t) for t in cleanup.check_scope(db)}
 
 
 class Cleanup(unittest.TestCase):
@@ -147,6 +159,65 @@ class Cleanup(unittest.TestCase):
         with self.assertRaises(Stop):
             cleanup.cleanup(env, manifest)
 
+    def test_checkout_api_stays_closed(self):
+        if not RELEASE:
+            self.skipTest('Requires the integrated checkout migrations')
+        with Session(self.env) as db:
+            db.query("""insert into postcard.settings values
+                     ('bridge_sha256',encode(extensions.digest('fixture','sha256'),'hex'))""")
+            for route in ('/api/orders','/api/mock-payment'):
+                result = db.one(f"""select public.postcard_request(
+                    'fixture','POST','{route}','{{}}','secret1',null,'local')""")
+                self.assertEqual(result['__error'], 503)
+            self.assertEqual(db.one("select count(*) from postcard.orders"), 20)
+
+    def test_integrated_history_is_preserved(self):
+        env = self.env
+        original = signatures(env)
+        if 'analytics_orders' not in original:
+            self.skipTest('Requires the integrated fulfillment, SMS and analytics migrations')
+        manifest = cleanup.plan(env, self.evidence, self.path)
+        self.assertEqual(manifest['review']['linked']['analytics_orders']['rows'], 19)
+        self.assertEqual(manifest['review']['linked']['analytics_inquiries']['rows'], 2)
+        for table, insert in [
+            ('admin_phone_audit', "(orderid,party,viewedat,actor) values ('o1','sender',1,'test')"),
+            ('address_events', "(orderid,revision,kind,at) values ('o1',1,'resume',1)"),
+            ('fulfillment_incidents', "(orderid,requestid,kind,reason,followup,at) "
+                                      "values ('o1','r','lost','test','test',1)"),
+            ('sms_attempts', "values ('a',1,'paid','hash',null,now(),10,'delivered',null,null)"),
+            ('sms_attempts', "values ('other',1,'paid','hash','o1',now(),10,'failed',null,null)"),
+            ('analytics_outbox', "(event,properties,distinct_id,occurred_ms,production) "
+                                 "select 'test',jsonb_build_object('order_key',order_key),distinct_id,1,false "
+                                 "from postcard.analytics_orders where orderid='o1'"),
+            ('analytics_outbox', "(event,properties,distinct_id,occurred_ms,production) "
+                                 "select 'test',jsonb_build_object('share_key',share_key),distinct_id,1,false "
+                                 "from postcard.analytics_orders where orderid='o1'")]:
+            run(env, f"insert into postcard.{table} {insert}")
+            snapshot = signatures(env)
+            with self.assertRaisesRegex(Stop, 'Preserve linked history'):
+                cleanup.cleanup(env, manifest)
+            self.assertEqual(signatures(env), snapshot)
+            run(env, f"delete from postcard.{table}")
+        run(env, "update postcard.analytics_orders set production=true where orderid='o1'")
+        with self.assertRaisesRegex(Stop, 'live order analytics'):
+            cleanup.plan(env, self.evidence, self.path)
+        run(env, "update postcard.analytics_orders set production=false where orderid='o1'")
+        self.assertEqual(signatures(env), original)
+        run(env, """insert into postcard.admin_phone_audit(orderid,party,viewedat,actor)
+                        values ('o20','receiver',2,'other');
+                    insert into postcard.address_events(orderid,revision,kind,at) values ('o20',1,'hold',2);
+                    insert into postcard.fulfillment_incidents(orderid,requestid,kind,reason,followup,at)
+                        values ('o20','r2','returned','test','test',2);
+                    insert into postcard.sms_attempts values ('e',1,'paid','hash','o20',now(),10,'delivered',null,null)""")
+        prior = signatures(env)
+        outcome = cleanup.cleanup(env, manifest)
+        after = signatures(env)
+        self.assertEqual(outcome['after']['analytics_orders'], 1)
+        self.assertEqual(outcome['after']['analytics_inquiries'], 3)
+        self.assertGreater(outcome['after']['analytics_outbox'], 0)
+        for table in cleanup.HISTORY + ('analytics_inquiries', 'analytics_outbox'):
+            self.assertEqual(after[table], prior[table])
+
     def test_evidence_and_drift(self):
         env = self.env
         evidence = self.evidence
@@ -164,25 +235,27 @@ class Cleanup(unittest.TestCase):
             ('orders', "message='변경'", "message='가상 엽서'", "orderid='o1'"),
             ('addresses', "detailaddress='변경'", "detailaddress=''", "orderid='o1'"),
             ('inquiry_replies', "body='변경'", "body='답변'", "inquiryid='q1'"),
-            ('sms_outbox', "state='unknown'", "state='queued'", "id='a'"),
-            ('sms_outbox', "lease=gen_random_uuid()", "lease=null", "id='a'"),
-            ('sms_outbox', "state='failed',next_attempt=null", "state='queued',next_attempt=created_at", "id='a'"),
+            ('sms_outbox', "body='변경'", "body='답변'", "id='d'"),
+            ('sms_outbox', "lease_until=now()", "lease_until=null", "id='a'"),
+            ('sms_outbox', "provider_status='4000'", "provider_status=null", "id='a'"),
             ('settings', "value='1'", "value='0'", "key='mock_checkout_enabled'"),
             ('settings', "value='1'", "value='0'", "key='sms_enabled'")]:
-            # Roll back this case by re-creating the historical state only in the test cluster.
             run(env, f'update postcard.{table} set {changed} where {where}')
             with self.assertRaises(Stop):
                 cleanup.cleanup(env, manifest)
-            restore = f'update postcard.{table} set {restored} where {where}'
-            if table == 'sms_outbox':
-                restore = ('begin; alter table postcard.sms_outbox disable trigger exclude_mock_order_sms; '
-                           + restore + '; alter table postcard.sms_outbox enable trigger exclude_mock_order_sms; commit')
-            run(env, restore)
+            run(env, f'update postcard.{table} set {restored} where {where}')
+        run(env, 'alter function postcard.request_before_guest_checkout(text,text,text,jsonb,text,text,text) rename to missing_guard')
+        with self.assertRaisesRegex(Stop, 'guest checkout guard'):
+            cleanup.cleanup(env, manifest)
+        run(env, 'alter function postcard.missing_guard(text,text,text,jsonb,text,text,text) rename to request_before_guest_checkout')
         run(env, 'create table postcard.extra(ref text references postcard.orders on delete cascade)')
         with self.assertRaisesRegex(Stop, 'dependency'):
             cleanup.cleanup(env, manifest)
         run(env, 'drop table postcard.extra')
         self.assertEqual(cleanup.plan(env, evidence, self.path)['review'], manifest['review'])
+        run(env, "update postcard.sms_outbox set state='unknown' where id='a'")
+        with self.assertRaisesRegex(Stop, 'Unresolved'):
+            cleanup.cleanup(env, manifest)
 
 
 if __name__ == '__main__':

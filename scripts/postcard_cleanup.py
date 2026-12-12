@@ -19,7 +19,9 @@ ORDER_TABLES = ('addresses', 'gift_messages', 'address_links', 'postcard_numbers
                 'inbox_messages', 'order_approvals', 'orders')
 PRESERVE = ('inquiries', 'inquiry_replies', 'inquiry_answer_messages')
 TABLES = ORDER_TABLES + PRESERVE + ('sms_outbox',)
-SMS = "kind in ('paid','address','shipped')"
+HISTORY = ('admin_phone_audit', 'address_events', 'fulfillment_incidents', 'sms_attempts')
+ANALYTICS = ('analytics_orders', 'analytics_inquiries', 'analytics_outbox')
+SMS = "kind in ('paid','address','shipped','reminder24','reminder72')"
 # Exactly the old import's orders columns, including SQLite rowid -> orderordinal.
 COLUMNS = ('orderid', 'ownertoken', 'requestid', 'message', 'receivername', 'receiverphone',
            'sendername', 'senderphone', 'amount', 'status', 'dueat', 'createdat',
@@ -41,18 +43,15 @@ def validate(evidence):
     require(ids and len(ids) == len(set(ids)) and
             all(re.fullmatch(r'[A-Za-z0-9_-]{1,128}', i) for i in ids),
             "Missing, duplicate or invalid order IDs.")
-    if evidence['imported']:
-        require(re.fullmatch('[0-9a-f]{64}', evidence['sqliteSha256']), "Missing source checksum.")
-    else:
-        require(evidence['sqliteSha256'] is None, "Unexpected source checksum.")
+    # Also prove that approval-only candidates are absent from the cutover.
+    require(isinstance(evidence['sqliteSha256'], str) and
+            re.fullmatch('[0-9a-f]{64}', evidence['sqliteSha256']), "Missing source checksum.")
     return sorted(ids)
 
 
 def source_proof(evidence, path):
     """Compare with a separately retained, checkpointed SQLite cutover, never a live DB."""
     validate(evidence)
-    if not evidence['imported']:
-        return {}
     require(path and not any(Path(str(path) + suffix).exists() for suffix in ('-wal', '-journal')) and
             digest_file(path) == evidence['sqliteSha256'], "Need the reviewed, frozen SQLite snapshot.")
     source = sqlite3.connect(path.resolve().as_uri() + '?mode=ro&immutable=1', uri=True)
@@ -98,38 +97,58 @@ def inventory(db, ids='true'):
 
 
 def check_scope(db):
-    # Never let an unreviewed cascade remove another team's history. The integrator
-    # must explicitly extend the deletion/retention and verification rules first.
-    allowed = ','.join(f"'postcard.{t}'::regclass" for t in TABLES)
+    # Discover only reviewed relations. No schema-dependent list from the
+    # manifest can decide which tables are locked or deleted.
+    available = set(db.one("select json_agg(tablename) from pg_tables where schemaname='postcard'"))
+    require(set(TABLES) <= available and (not available.intersection(ANALYTICS) or
+            set(ANALYTICS) <= available), "Incomplete cleanup schema.")
+    tables = TABLES + tuple(t for t in HISTORY + ANALYTICS if t in available)
+    allowed = ','.join(f"'postcard.{t}'::regclass" for t in tables)
     require(db.one(f"""select to_json(not exists (
-        select from pg_constraint where contype='f' and confrelid in ({allowed})
-        and (conrelid not in ({allowed}) or confdeltype not in ('a','r')))
+        select from pg_constraint f where contype='f' and confrelid in ({allowed})
+        and (conrelid not in ({allowed}) or (confdeltype not in ('a','r') and not (
+          confdeltype='c' and (
+            (conrelid is not distinct from to_regclass('postcard.analytics_orders')
+                and confrelid='postcard.orders'::regclass)
+            or (conrelid is not distinct from to_regclass('postcard.analytics_inquiries')
+                and confrelid='postcard.inquiries'::regclass)
+          )))))
         and not exists (select from pg_attribute a join pg_class c on c.oid=a.attrelid
         where c.relnamespace='postcard'::regnamespace and c.relkind in ('r','p')
-        and a.attname='orderid' and not a.attisdropped and c.oid not in ({allowed})))"""),
+        and a.attname in ('orderid','order_ref','order_id') and not a.attisdropped
+        and c.oid not in ({allowed})))"""),
         "Unreviewed order dependency. Update the cleanup contract first.")
+    return tables
 
 
 def predicates(ids):
     # validate() restricts order IDs before they enter any SQL.
     values = '(' + ','.join("'" + i + "'" for i in ids) + ')'
-    where = dict.fromkeys(ORDER_TABLES + ('inquiries',), 'orderid in ' + values)
+    where = dict.fromkeys(ORDER_TABLES + ('inquiries','analytics_orders') + HISTORY, 'orderid in ' + values)
     where['sms_outbox'] = f"ref in {values} and {SMS}"
-    for table in PRESERVE[1:]:
+    where['sms_attempts'] = (f"order_ref in {values} or event_id in "
+                             f"(select id from postcard.sms_outbox where {where['sms_outbox']})")
+    for table in PRESERVE[1:] + ('analytics_inquiries',):
         where[table] = f'inquiryid in (select id from postcard.inquiries where orderid in {values})'
+    # Existing historical orders are backfilled with non-production keys only.
+    # A real event against such a key is unexpected. Stop rather than orphaning it.
+    where['analytics_outbox'] = f"""properties->>'order_key' in
+            (select order_key::text from postcard.analytics_orders where orderid in {values})
+        or properties->>'share_key' in
+            (select share_key::text from postcard.analytics_orders where orderid in {values})"""
     return where
 
 
 def inspect(db, evidence, proof):
     ids = validate(evidence)
     where = predicates(ids)
-    check_scope(db)
+    tables = check_scope(db)
     rows = inventory(db, 'o.' + where['orders'])
     require(len(rows) == len(ids) and set(proof) == set(evidence['imported']), "Missing evidence or order.")
     approvals = {r['orderId']: r for r in evidence['approved']}
     for r in rows:
         oid = r['orderId']
-        require(r['status'] == 'paid' and r['linked'] and r['provider'] in (None, 'mock') and
+        require(r['status'] == 'paid' and r['linked'] and r['provider'] == 'mock' and
                 all(t is None or 0 < t <= evidence['cutoffMs'] for t in
                     (r['createdAt'], r['paymentUpdatedAt'], r['recordedPaidAt'])), "Unverified payment or order date.")
         if oid in approvals:
@@ -150,7 +169,22 @@ def inspect(db, evidence, proof):
         order by id),'[]') from postcard.sms_outbox where {where['orders'].replace('orderid', 'ref')}
         and kind not in ('otp','reply')""")
     require(all(m['safe'] for m in messages), "Unresolved or unfamiliar SMS. Stop and reconcile.")
-    return {'linked': {t: table_signature(db, t, where[t]) for t in TABLES}, 'sms': messages}
+    linked = {t: table_signature(db, t, where[t]) for t in tables}
+    for t in HISTORY + ('analytics_outbox',):
+        if t in linked:
+            require(linked[t]['rows'] == 0, f"Preserve linked history in {t}. Reconcile before cleanup.")
+    if 'analytics_orders' in linked:
+        require(linked['analytics_orders']['rows'] == len(ids) and db.one(f"""
+            select to_json(not exists(select from postcard.analytics_orders
+                where {where['analytics_orders']} and production))"""),
+            "Missing analytics mapping or live order analytics.")
+    replies = where['inquiry_replies']
+    preserved = {'replySms': table_signature(db, 'sms_outbox',
+                 "kind='reply' and " + replies.replace('inquiryid', 'ref'))}
+    if 'analytics_inquiries' in linked:
+        preserved['inquiryEvents'] = table_signature(db, 'analytics_outbox',
+            f"properties->>'inquiry_key' in (select inquiry_key::text from postcard.analytics_inquiries where {replies})")
+    return {'linked': linked, 'sms': messages, 'preserved': preserved}
 
 
 def plan(env, evidence, sqlite):
@@ -158,14 +192,14 @@ def plan(env, evidence, sqlite):
     with Session(env) as db:
         db.query('begin isolation level repeatable read read only')
         review = inspect(db, evidence, proof)
-        totals = counts(db)
+        totals = counts(db, review['linked'])
     return dict(version=1, target=target(env), createdAt=int(time.time()), evidence=evidence,
                 importedProof=proof, review=review, before=totals)
 
 
-def counts(db):
+def counts(db, tables):
     return db.one("select json_build_object(" + ','.join(
-        f"'{t}',(select count(*) from postcard.{t})" for t in TABLES) + ")")
+        f"'{t}',(select count(*) from postcard.{t})" for t in tables) + ")")
 
 
 def cleanup(env, manifest):
@@ -173,41 +207,47 @@ def cleanup(env, manifest):
     evidence = manifest['evidence']
     where = predicates(validate(evidence))
     with Session(env) as db:
-        db.query("begin; select pg_advisory_xact_lock(480116,1); lock table postcard.settings, " +
-                 ','.join('postcard.' + t for t in TABLES) + " in share row exclusive mode")
+        db.query("begin; select pg_advisory_xact_lock(480116,1)")
+        tables = check_scope(db)
+        db.query("lock table postcard.settings, " +
+                 ','.join('postcard.' + t for t in tables) + " in share row exclusive mode")
         require(db.one(f"""select to_json(
-            (select count(*)=2 from postcard.settings where key in ('mock_checkout_enabled','sms_enabled')
+            to_regprocedure('postcard.request_before_guest_checkout(text,text,text,jsonb,text,text,text)') is not null
+            and (select count(*)=2 from postcard.settings where key in ('mock_checkout_enabled','sms_enabled')
              and value='0') and not exists (select from postcard.orders o where {where['orders']}
              and to_jsonb(o)->>'paymentprovider' is distinct from 'mock'))"""),
-            "Require disabled mock checkout, paused SMS and explicit mock providers.")
+            "Require guest checkout guard, disabled mock checkout, paused SMS and explicit mock providers.")
         review = inspect(db, evidence, manifest['importedProof'])
-        require(review == manifest['review'], "Target data changed. Repeat review and rehearsal.")
-        before = counts(db)
+        require(set(review['linked']) == set(tables) and review == manifest['review'],
+                "Target data changed. Repeat review and rehearsal.")
+        remove = ('sms_outbox',) + (('analytics_orders',) if 'analytics_orders' in tables else ()) + ORDER_TABLES
+        before = counts(db, tables)
         # Compare every surviving row, including the body and metadata of detached inquiries.
         survivors = {}
-        for t in TABLES:
+        for t in tables:
             if t == 'inquiries':
                 row = f"""case when {where[t]} then to_jsonb(t)||'{{"orderid":null}}'::jsonb
                           else to_jsonb(t) end"""
                 survivors[t] = table_signature(db, t, row=row)
             else:
-                keep = 'true' if t in PRESERVE else 'not (' + where[t] + ')'
+                keep = 'not (' + where[t] + ')' if t in remove else 'true'
                 survivors[t] = table_signature(db, t, keep)
         db.query('update postcard.inquiries set orderid=null where ' + where['inquiries'])
-        for t in ('sms_outbox',) + ORDER_TABLES:
+        for t in remove:
             db.query(f'delete from postcard.{t} where {where[t]}')
         db.query('set constraints all immediate')
-        for t in TABLES:
+        for t in tables:
             require(table_signature(db, t) == survivors[t], "Row verification failed. Rolling back.")
-        after = counts(db)
+        after = counts(db, tables)
         db.query('commit')
     return {'completedAt': int(time.time()), 'before': before, 'after': after,
             'detached': review['linked']['inquiries']['rows'], 'verified': True}
 
 
 def apply_reviewed(env, manifest_path, confirm, archive, receipt, sqlite):
-    require(digest_file(manifest_path) == confirm, "Manifest confirmation mismatch.")
-    manifest = json.loads(private(manifest_path).read_text())
+    raw = private(manifest_path).read_bytes()
+    require(hashlib.sha256(raw).hexdigest() == confirm, "Manifest confirmation mismatch.")
+    manifest = json.loads(raw)
     report = json.loads(private(receipt).read_text())
     require(manifest['version'] == 1 and manifest['target'] == target(env) == report['target'] and
             report['verified'] is True and report['manifestSha256'] == confirm and
@@ -230,7 +270,7 @@ def main():
     dry.add_argument('--evidence', type=Path, required=True)
     apply = commands.add_parser('apply')
     for command in (dry, apply):
-        command.add_argument('--sqlite', type=Path)
+        command.add_argument('--sqlite', type=Path, required=True)
         command.add_argument('--manifest', type=Path, required=True)
     apply.add_argument('--confirm', required=True)
     apply.add_argument('--archive', type=Path, required=True)

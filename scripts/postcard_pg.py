@@ -81,6 +81,11 @@ def connection(purpose):
 
 def target(env):
     name = [env[k] for k in ('PGHOST', 'PGPORT', 'PGDATABASE')]
+    # A shared session pooler can route role.project users to different tenants.
+    if '.pooler.supabase.com' in env['PGHOST']:
+        project = env['PGUSER'].partition('.')[2]
+        require(project, "Missing pooler project reference.")
+        name.append(project)
     return hashlib.sha256(json.dumps(name).encode()).hexdigest()
 
 
