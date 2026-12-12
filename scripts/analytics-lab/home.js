@@ -51,8 +51,13 @@ start.addEventListener('click', event => {
                     // Exclude SDK/config/plugin metadata. Collapse local asset and
                     // document origins in full snapshots as well as mutation frames.
                     const frames = event.properties.$snapshot_data.filter(frame => [0, 1, 2, 3, 4].includes(frame.type));
-                    event.properties.$snapshot_data = JSON.parse(JSON.stringify(frames, (key, value) =>
-                        typeof value === 'string' && value.startsWith(location.origin) ? '/' : value));
+                    event.properties.$snapshot_data = JSON.parse(JSON.stringify(frames, (key, value) => {
+                        if (typeof value !== 'string') return value;
+                        // rrweb records metadata attributes and absolute url()s in
+                        // stylesheets independently of the visible-text mask.
+                        if (/^(?:content|href|src|srcset|alt|title|action|placeholder|aria-label|data-.*)$/i.test(key)) return '';
+                        return value.replace(/https?:\/\/[^\s"'()]+/gi, '/');
+                    }));
                 }
                 return event;
             },
