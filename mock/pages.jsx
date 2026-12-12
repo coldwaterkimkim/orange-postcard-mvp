@@ -1,3 +1,4 @@
+import './cloud-runtime.js';
 import React from 'react';
 import { createRoot } from 'react-dom/client';
 import { Pay, Complete } from './payment.jsx';

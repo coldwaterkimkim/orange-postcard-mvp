@@ -48,3 +48,31 @@ html:has(#home-menu-panel[open]), body:has(#home-menu-panel[open]) { overflow: h
 }
 @keyframes homeMenuEnter { from { transform: translateX(-100%); } to { transform: translateX(0); } }
 @keyframes homeMenuShade { from { opacity: 0; } to { opacity: 1; } }
+
+/* Same width, margins, type scale and backdrop as the order confirmation dialog. */
+#browser-prompt {
+    box-sizing: border-box; width: min(375px, calc(100% - 24px)); max-width: none;
+    max-height: calc(100vh - 32px); max-height: calc(100dvh - 32px);
+    overflow: auto; overscroll-behavior: contain; margin: auto; padding: 24px;
+    border: 1px solid #dedad5; border-radius: 12px; background: #f9f8f6; color: #1a1a1a;
+    font: 16px/1.55 Pretendard, -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", sans-serif;
+    word-break: keep-all; overflow-wrap: anywhere;
+}
+#browser-prompt::backdrop { background: rgb(22 18 14 / .56); }
+html:has(#browser-prompt[open]), body:has(#browser-prompt[open]) { overflow: hidden; overscroll-behavior: none; }
+#browser-prompt header { text-align: right; margin: -10px 0 4px; }
+#browser-close { min-width: 44px; min-height: 44px; text-align: right; color: #635e58; font-size: 14px; text-decoration: underline; text-underline-offset: 3px; }
+#browser-title { margin: 0; font-size: clamp(26px, 7vw, 32px); font-weight: 800; letter-spacing: -.045em; line-height: 1.24; text-wrap: balance; }
+#browser-prompt p { margin: 10px 0 24px; color: #635e58; }
+#browser-prompt #browser-help { border-top: 1px solid #dedad5; padding-top: 16px; margin-bottom: 16px; color: #1a1a1a; }
+#browser-prompt .browser-primary, #browser-continue {
+    width: 100%; min-height: 48px; padding: 16px; line-height: 1.35; letter-spacing: -.01em;
+    font-size: 18px; font-weight: 700; background: #1a1a1a; color: #fff;
+}
+#browser-continue { margin-top: 10px; padding: 12px; border: 1px solid #beb9b3; font-size: 16px; font-weight: 600; background: white; color: #1a1a1a; }
+#browser-prompt button:not(#browser-close):active { background: #ff4500; color: white; }
+#browser-prompt :is(button, input):focus-visible { outline: 2px solid #aa3513; outline-offset: 3px; }
+#browser-prompt :is(h2, p):focus { outline: none; }
+#browser-prompt [role="status"] { font-size: 14px; margin: 8px 0; }
+#browser-prompt [role="status"]:empty { display: none; }
+#browser-prompt input { width: 100%; min-width: 0; min-height: 44px; padding: 8px; border: 1px solid #beb9b3; background: #fff; }

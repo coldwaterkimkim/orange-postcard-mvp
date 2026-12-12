@@ -5,7 +5,7 @@ import { homeMetadata } from './site-metadata.mjs';
 
 // Publish only the files served by the two pages.
 const publicFiles = [
-  'index.html', 'write/index.html', 'favicon.ico',
+  'write/index.html', 'favicon.ico',
   'style.css', 'marquee.css', 'main.js', 'marquee.js', 'carousel.js', 'tracking.js',
   'build/tailwind.css', 'build/write.js',
 ];

@@ -1,7 +1,9 @@
+import './cloud-runtime.js';
 import React from 'react';
 import { createRoot } from 'react-dom/client';
 import Wizard from '../write/app.jsx';
 import OrderReview from './review.jsx';
+import { enterWriter } from './handoff.mjs';
 import { api, orderPath } from './client.js';
 import { readDraft, saveDraft, readAttempt, finishPaidDraft, takeRetry } from './draft.js';
 
@@ -11,6 +13,7 @@ async function start() {
         root.render(<Wizard />);
         return;
     }
+    enterWriter();
     const attempt = readAttempt();
     if (attempt?.ownerToken) {
         root.render(<p className="page-status" role="status">이전 주문을 확인하고 있어요…</p>);

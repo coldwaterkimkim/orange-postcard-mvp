@@ -1,3 +1,6 @@
+import './cloud-runtime.js';
+import { setupBrowserPrompt } from './browser-prompt.js';
+
 function setupMenu(menu) {
     const toggle = menu.querySelector('#home-menu-toggle');
     const panel = menu.querySelector('dialog');
@@ -53,4 +56,7 @@ function setupMenu(menu) {
     menu.hidden = false;
 }
 
-if (window.__POSTCARD_MOCK__ === true) setupMenu(document.getElementById('home-menu'));
+if (window.__POSTCARD_MOCK__ === true) {
+    setupMenu(document.getElementById('home-menu'));
+    setupBrowserPrompt();
+}
