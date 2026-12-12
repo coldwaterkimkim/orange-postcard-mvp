@@ -5,6 +5,10 @@ import { useVisibleRefresh } from './visible-refresh.js';
 import { AddressActions } from './admin-address.jsx';
 import { AdminContacts } from './admin-contacts.jsx';
 import { AdminInquiries } from './admin-inquiries.jsx';
+import { TestOrderEntry, TestOrderPanel } from './admin-test-orders.jsx';
+
+const localTools = typeof __POSTCARD_INCLUDE_INBOX__ === 'undefined' || __POSTCARD_INCLUDE_INBOX__
+    ? { TestOrderEntry, TestOrderPanel } : null;
 
 const filters = [
     ['ready_to_produce', '제작할 엽서'],
@@ -243,7 +247,12 @@ function OrderDesk({ orders, refreshing, reload, onUpdate, onDenied }) {
     </div>;
 }
 
-export function Admin() {
+export function Admin({ token }) {
+    const sample = localTools && window.__POSTCARD_SANDBOX__ && /^test-order=([a-f0-9-]{36})$/.exec(token);
+    return sample ? <localTools.TestOrderEntry id={sample[1]} /> : <AdminDesk />;
+}
+
+function AdminDesk() {
     const [screen, setScreen] = useState('checking');
     const [tab, setTab] = useState('orders');
     const [orders, setOrders] = useState([]);
@@ -346,6 +355,9 @@ export function Admin() {
                 aria-controls={'admin-panel-' + key} onClick={() => setTab(key)} onKeyDown={e => changeTab(e, index)}>{name}</button>)}</div>
         {error && <p role="alert" className="error">{error}</p>}
         <section id="admin-panel-orders" role="tabpanel" aria-labelledby="admin-tab-orders" hidden={tab !== 'orders'}>
+            {tab === 'orders' && !window.__POSTCARD_SANDBOX__ && (localTools && window.__POSTCARD_LOCAL_ADMIN__
+                ? <localTools.TestOrderPanel onDenied={onDenied} />
+                : <p className="admin-tests-note">테스트 주문은 로컬 관리자에서만 만들 수 있어요.</p>)}
             {tab === 'orders' && <OrderDesk orders={orders} refreshing={refreshing} reload={reload} onUpdate={updateOrder} onDenied={onDenied} />}
         </section>
         <section id="admin-panel-inquiries" role="tabpanel" aria-labelledby="admin-tab-inquiries" hidden={tab !== 'inquiries'}>

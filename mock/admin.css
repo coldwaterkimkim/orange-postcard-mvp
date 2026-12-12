@@ -121,3 +121,25 @@
 .admin-address-actions summary { display: list-item; cursor: pointer; }
 .admin-address-actions input[readonly] { width: 100%; min-width: 0; font: inherit; }
 .admin-address-actions .text-button { min-height: 44px; }
+
+.admin-tests-note { margin: 0 0 16px; color: var(--muted); font-size: 14px; }
+.admin-tests { margin-bottom: 20px; border: 1px solid var(--line); border-radius: 8px; background: white; }
+.admin-tests-toggle { display: flex; width: 100%; align-items: center; justify-content: space-between; padding: 12px 16px; font-weight: 700; }
+.admin-tests-toggle span + span { color: var(--orange); font-size: 20px; line-height: 1; }
+#test-orders-panel { padding: 0 16px 8px; }
+.admin-tests p { margin: 0; font-size: 14px; }
+.admin-tests .secondary { margin: 14px 0 20px; border-radius: 4px; }
+.admin-tests :is(.secondary, .action) { max-width: 380px; }
+.admin-tests fieldset { padding: 0; margin: 0 0 12px; min-width: 0; }
+.admin-tests legend { margin-bottom: 4px; color: var(--muted); font-weight: 600; font-size: 14px; }
+.admin-tests-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: 0 12px; }
+.admin-tests-options label { display: flex; align-items: center; gap: 8px; min-height: 44px; cursor: pointer; }
+.admin-tests-options input { accent-color: var(--orange); width: 17px; height: 17px; }
+.admin-tests :is(.admin-tests-ready, .admin-tests-confirm, [role="alert"], [role="status"]) { margin-top: 12px; }
+.admin-tests-ready { padding: 12px 16px 4px; border-radius: 6px; background: var(--paper); }
+.admin-tests-ready p span { white-space: nowrap; }
+.admin-tests-ready p[role="status"] { margin: 0 0 4px; }
+.admin-tests-ready nav, .admin-tests-confirm { display: flex; flex-wrap: wrap; gap: 0 18px; }
+.admin-tests-ready a { display: inline-flex; align-items: center; min-height: 44px; color: var(--orange); font-size: 14px; font-weight: 650; text-decoration: underline; text-underline-offset: 3px; }
+.admin-tests-confirm p { width: 100%; }
+.admin-tests-confirm button:last-child { color: #982716; }

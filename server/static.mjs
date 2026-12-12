@@ -74,11 +74,17 @@ export async function servePublic(req, res, path, context, roots) {
                 .replace(/<head\b[^>]*>/i, match => match + config);
             if (sandbox) {
                 // Keep the test label on the writer, sender, recipient, admin and inbox pages.
-                const banner = `<aside aria-label="로컬 테스트" style="position:sticky;top:0;z-index:100;display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:0 16px;padding:0 8px;background:#713110;color:white;font:14px/40px sans-serif">
+                const banner = `<style>
+                    #sandbox-nav { position: sticky; top: 0; z-index: 100; display: flex; flex-wrap: wrap;
+                        justify-content: center; align-items: center; gap: 0 16px; padding: 0 8px;
+                        background: #713110; color: white; font: 14px/44px sans-serif; }
+                    #sandbox-nav a { color: inherit; text-decoration: underline; }
+                    #home-menu-toggle { top: calc(44px + var(--menu-top)); }
+                </style><aside id="sandbox-nav" aria-label="로컬 테스트">
                     <strong>로컬 테스트</strong>
-                    <a style="text-decoration:underline" href="${context.sandboxAdmin}/admin/#test-orders">테스트 설정</a>
-                    <a style="text-decoration:underline" href="/admin/">주문 관리</a>
-                    <a style="text-decoration:underline" href="/inbox/">문자함</a>
+                    <a href="${context.sandboxAdmin}/admin/#test-orders">테스트 설정</a>
+                    <a href="/admin/">주문 관리</a>
+                    <a href="/inbox/">문자함</a>
                 </aside>`;
                 html = html.replace(/<link\b[^>]*href="https?:[^>]*>/gi, '')
                     .replace(/<title>/i, '<title>[로컬 테스트] ')

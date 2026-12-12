@@ -15,6 +15,17 @@ async function start() {
         return;
     }
     enterWriter();
+    if (window.__POSTCARD_SANDBOX__ && new URLSearchParams(location.search).get('fresh') === '1') {
+        history.replaceState(null, '', '/write/');
+        // Returning via the sandbox banner can reuse the same tab after a failed checkout.
+        // Leave drafts in other tabs intact, but never retry the preceding order here.
+        try {
+            for (const name of ['tab', 'checkout', 'retry', 'order-access']) sessionStorage.removeItem('postcard.mock.' + name);
+            sessionStorage.setItem('postcard.mock.fresh', '1');
+        } catch { /* Checkout will report unavailable storage before submission. */ }
+        root.render(<Wizard checkout={{ draft: null, retry: '', saveDraft, Review: OrderReview }} />);
+        return;
+    }
     const attempt = readAttempt();
     if (attempt?.ownerToken) {
         root.render(<p className="page-status" role="status">이전 주문을 확인하고 있어요…</p>);
