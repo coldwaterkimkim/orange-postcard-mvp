@@ -3,6 +3,7 @@
 -- deliberately requires unused settings keys and leaves no rows on completion.
 begin;
 set local plpgsql.check_asserts = on;
+update postcard.settings set value='1' where key='mock_checkout_enabled';
 
 insert into postcard.settings(key,value) values
     ('bridge_sha256', postcard.customer_digest('fixture-bridge')),
@@ -47,10 +48,10 @@ begin
         raise exception 'Web role can read private order data';
     exception when insufficient_privilege then null; end;
     assert public.postcard_request('wrong','GET','/api/order','{}',null,null,'fixture')->>'__error'='403', 'Bridge secret';
-    assert pg_temp.rpc('POST','orders',draft)->>'__error'='401', 'Order requires OTP verification';
-    assert pg_temp.rpc('POST','orders',draft,null,repeat('c',64))->>'__error'='401', 'Expired session cannot create an order';
-    assert pg_temp.rpc('POST','orders',draft,null,other_customer)->>'__error'='401', 'Verified name must match';
-
+    state := pg_temp.rpc('POST','orders',draft);
+    assert state->>'checkoutUrl'='/pay/' and not (state ? '__session'), 'Guest order issues no customer session';
+    assert pg_temp.rpc('POST','orders',draft,null,repeat('c',64))=state, 'Expired session ignored';
+    assert pg_temp.rpc('POST','orders',draft,null,other_customer)=state, 'Other name ignored for checkout only';
     -- No orders are needed to authenticate or ask a question.
     assert pg_temp.rpc('GET','lookup/inquiries')->>'__error'='401', 'Hide private previews';
     state := pg_temp.rpc('POST','lookup/verify',jsonb_build_object('challengeId',repeat('a',48),'code','042364'));
@@ -62,7 +63,7 @@ begin
     assert other_phone_session ~ '^[a-f0-9]{64}$', 'Independent OTP for second phone';
     state := pg_temp.rpc('POST','lookup/start','{"senderName":"보내는이","senderPhone":"01022222222"}');
     assert state->>'challengeId' ~ '^[0-9a-f]{48}$' and not (state ? 'code'), 'Independent OTP request for second phone';
-    assert pg_temp.rpc('POST','orders',draft,null,other_phone_session)->>'__error'='401', 'Verified phone must match';
+    assert pg_temp.rpc('POST','orders',draft,null,other_phone_session)->>'checkoutUrl'='/pay/', 'Customer session is independent';
     other_order := pg_temp.rpc('POST','orders',draft || '{"senderPhone":"01022222222","requestId":"isolated-request-0002"}'::jsonb,null,other_phone_session);
     assert other_order->>'ownerToken' ~ '^[0-9a-f]{64}$', 'Second verified customer can order';
     assert pg_temp.rpc('GET','lookup/orders','{}',null,customer)='{"orders":[]}'::jsonb, 'No-order lookup';
@@ -83,18 +84,16 @@ begin
     assert token ~ '^[0-9a-f]{64}$' and order_id is not null and state->>'amount'='3900', 'New order';
     assert pg_temp.rpc('POST','orders',draft,null,customer)->>'ownerToken'=token, 'Idempotent order';
     assert pg_temp.rpc('POST','orders',draft || '{"message":"변경"}'::jsonb,null,customer)->>'__error'='409', 'Order request conflict';
-    assert pg_temp.rpc('POST','mock-payment','{"outcome":"approve"}',token)->>'__error'='401', 'Bearer alone cannot trigger a payment SMS';
-    assert pg_temp.rpc('POST','mock-payment','{"outcome":"approve"}',token,other_customer)->>'__error'='401', 'Different name cannot authorise payment';
-    assert pg_temp.rpc('POST','mock-payment','{"outcome":"approve"}',token,other_phone_session)->>'__error'='401', 'Different phone cannot authorise payment';
-    assert pg_temp.rpc('POST','mock-payment','{"outcome":"approve"}',other_order->>'ownerToken',customer)->>'__error'='401', 'Session cannot be reused for someone else’s order';
-    assert pg_temp.rpc('POST','mock-payment','{"outcome":"fail"}',token,customer)->>'status'='failed', 'Failed payment';
+    assert pg_temp.rpc('POST','mock-payment','{"outcome":"cancel"}',token,other_customer)->>'status'='cancelled', 'Only the order bearer is required';
+    assert pg_temp.rpc('POST','mock-payment','{"outcome":"fail"}',token)->>'status'='failed', 'Guest retry';
+    assert pg_temp.rpc('POST','mock-payment','{"outcome":"approve"}',null,customer)->>'__error'='404', 'Cookie alone grants no payment authority';
     state := pg_temp.rpc('GET','lookup/inquiry-orders','{}',null,customer);
     assert state #>> '{orders,0,status}'='failed', 'Failed orders eligible for inquiry';
     inquiry_draft := inquiry_draft || jsonb_build_object('requestId','isolated-inquiry-0002','orderId',order_id);
     assert pg_temp.rpc('POST','lookup/inquiries',inquiry_draft,null,other_customer)->>'__error'='404', 'Reject foreign order';
     assert pg_temp.rpc('POST','lookup/inquiries',inquiry_draft,null,customer)->>'id' is not null, 'Eligible owner';
 
-    assert pg_temp.rpc('POST','mock-payment','{"outcome":"approve"}',token,customer)->>'status'='paid', 'Approve after failure';
+    assert pg_temp.rpc('POST','mock-payment','{"outcome":"approve"}',token)->>'status'='paid', 'Guest approval after failure';
     assert pg_temp.rpc('POST','mock-payment','{"outcome":"approve"}',token,customer)->>'status'='paid', 'Duplicate approval';
     state := pg_temp.rpc('GET','order','{}',token);
     share := state->>'shareToken';

@@ -4,7 +4,6 @@ import { rememberOrder } from './order-access.js';
 import { orderFields, prepareAttempt, readAttempt, saveAttempt } from './draft.js';
 import { NameField, PhoneField, contactReady, displayPhone } from '../write/phone-field.jsx';
 import { useMessageInput } from '../write/message-input.js';
-import { VerifySender } from './verify-sender.jsx';
 
 function MessageEditor({ review, setReview, onSave, onCancel, overflowsPaper }) {
     const { fieldProps, warning, canContinue } = useMessageInput(review.message,
@@ -84,7 +83,6 @@ export default function OrderReview({ formData, review, setReview, onClose, onSa
     const working = useRef(false);
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState('');
-    const [verifySender, setVerifySender] = useState(false);
     const [retryOrderId] = useState(() => retry ? readAttempt()?.orderId : null);
     const editing = review.mode !== 'summary';
     const editingMessage = review.mode === 'message';
@@ -137,48 +135,26 @@ export default function OrderReview({ formData, review, setReview, onClose, onSa
         setError('');
         try {
             const attempt = prepareAttempt(formData);
-            const route = window.__POSTCARD_PREVIEW__ ? 'lookup/checkout' : 'orders';
-            const order = await api(route, { body: { ...orderFields(formData), requestId: attempt.requestId } });
+            const order = await api('orders', { body: { ...orderFields(formData), requestId: attempt.requestId } });
             saveAttempt({ ...attempt, ownerToken: order.ownerToken, orderId: order.orderId });
             rememberOrder(order.ownerToken);
             location.assign(order.checkoutUrl);
         } catch (e) {
-            const mustVerify = window.__POSTCARD_PREVIEW__ && e.status === 401;
-            if (mustVerify && !verifySender) {
-                setVerifySender(true);
-                title.current?.focus();
-            } else {
-                setVerifySender(false);
-                setError(mustVerify ? '보내는 분의 이름과 전화번호를 확인하고 다시 인증해 주세요.' : e.message);
-            }
+            setError(e.status === 503 ? '지금은 결제를 시작할 수 없어요. 작성한 내용을 보관했어요.' : e.message);
             setBusy(false);
             working.current = false;
         }
-    }
-
-    function backToSummary() {
-        setVerifySender(false);
-        setError('');
-        title.current?.focus();
     }
 
     return <dialog className="order-dialog" ref={dialog} aria-labelledby="review-title"
         onCancel={event => {
             event.preventDefault();
             if (working.current) return;
-            if (verifySender) backToSummary();
-            else if (editing) setReview({ mode: 'summary' });
+            if (editing) setReview({ mode: 'summary' });
             else onClose();
         }} onKeyDown={keepFocus}>
-        <div className="panel-heading"><h2 ref={title} tabIndex={-1} id="review-title">{verifySender ? '보내는 분 확인' : '주문 확인'}</h2>
+        <div className="panel-heading"><h2 ref={title} tabIndex={-1} id="review-title">주문 확인</h2>
             <button type="button" disabled={busy} className="text-button" onClick={onClose}>닫기</button></div>
-        {verifySender ? <>
-            <VerifySender fixedContact={{ senderName: formData.senderName.trim(), senderPhone: formData.senderPhone }}
-                intro="주문 안내를 받을 휴대전화 번호를 인증해 주세요."
-                verifyLabel="인증하고 결제창 열기" onVerified={pay} />
-            {error && <p role="alert" className="error">{error}</p>}
-            <button className="text-button" type="button" disabled={busy} onClick={backToSummary}>주문 확인으로 돌아가기</button>
-        </> : <>
         <p className="intro">엽서 1장</p>
         {retry && <p role="status" className="status-line">{retry}</p>}
         {retryOrderId && !busy && !editing && <a className="text-link"
@@ -195,10 +171,10 @@ export default function OrderReview({ formData, review, setReview, onClose, onSa
         </section>
         {['receiver', 'sender'].map(role => <ContactRow key={role} role={role} formData={formData}
             review={review} setReview={setReview} onSave={onSaveFields} locked={busy || editing} />)}
+        {!editing && <p className="field-help">주문 안내 문자를 <strong>{displayPhone(formData.senderPhone)}</strong>로 보내요. 내 번호가 맞는지 다시 확인해 주세요.</p>}
         <div className="order-total"><span>총 결제 금액</span><strong>3,900원</strong></div>
         {window.__POSTCARD_PREVIEW__ && <p className="field-help">미리보기용 모의 결제이며 실제로 청구되지 않아요.</p>}
         {error && <p role="alert" className="error">{error}</p>}
         <button type="button" className="postcard-cta action" disabled={busy || editing || !canPay} onClick={pay}>{busy ? '주문 확인 중…' : '3,900원 결제하기'}</button>
-        </>}
     </dialog>;
 }

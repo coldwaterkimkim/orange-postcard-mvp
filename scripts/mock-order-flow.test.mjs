@@ -115,71 +115,37 @@ async function openMyPostcards(page, origin) {
   await expect(page).toHaveURL(origin + '/my-postcards/');
 }
 
-test('운영 결제는 주문한 번호를 인증하고, 결제창에서 세션이 만료돼도 같은 주문을 이어간다', async () => {
+test('미리보기에서도 주문과 실패·취소 재시도에 OTP가 없고 조회 세션을 만들지 않는다', async () => {
   await withMockShop(webkit, async ({ origin, device }) => {
     const ctx = await device({ viewport: { width: 375, height: 812 } });
     await ctx.addInitScript(() => { window.__POSTCARD_PREVIEW__ = true; });
-    const attempts = [], outcomes = [], contacts = [];
-    let authenticated = false;
-    let status = 'pending';
-    const orderId = randomUUID();
-    const ownerToken = 'f'.repeat(64);
-    await ctx.route(origin + '/api/**', async route => {
-      const request = route.request(), path = new URL(request.url()).pathname;
-      const ok = json => route.fulfill({ json });
-      if (path === '/api/lookup/checkout') {
-        attempts.push(request.postDataJSON());
-        if (!authenticated) return route.fulfill({ status: 401, json: {} });
-        return ok({ orderId, ownerToken, checkoutUrl: origin + '/pay/' });
-      }
-      if (path === '/api/lookup/start') {
-        contacts.push(request.postDataJSON());
-        return ok({ challengeId: 'fixture' });
-      }
-      if (path === '/api/lookup/verify') {
-        authenticated = request.postDataJSON().code === '012345';
-        return authenticated ? ok({}) : route.fulfill({ status: 401, json: {} });
-      }
-      if (path === '/api/lookup/checkout-payment') {
-        outcomes.push(request.postDataJSON().outcome);
-        if (!authenticated) return route.fulfill({ status: 401, json: {} });
-        status = 'paid';
-        return ok({});
-      }
-      if (path === '/api/order') return ok({ orderId, amount: 3900, status, receiverName: draft.receiverName });
-      return route.fulfill({ status: 404, json: {} });
+    const attempts = [], outcomes = [], lookup = [];
+    ctx.on('request', request => {
+      const path = new URL(request.url()).pathname;
+      if (path === '/api/orders') attempts.push(request.postDataJSON());
+      if (path === '/api/mock-payment') outcomes.push(request.postDataJSON().outcome);
+      if (path.startsWith('/api/lookup/')) lookup.push(path);
     });
     const page = await ctx.newPage();
     await fillPostcard(page, origin);
     const review = await openReview(page);
-    await review.getByRole('button', { name: '3,900원 결제하기' }).click();
-    await expect(review.getByRole('heading', { name: '보내는 분 확인' })).toBeVisible();
-    assert.deepEqual(contacts, []);
-    await review.getByRole('button', { name: '인증번호 받기' }).click();
-    await review.getByLabel('인증번호', { exact: true }).fill('012345');
-    await review.getByRole('button', { name: '인증하고 결제창 열기' }).click();
-    await page.waitForURL('**/pay/**');
-    assert.equal(attempts.length, 2);
-    assert.deepEqual(attempts[0], attempts[1]);
-    assert.equal(attempts[1].message, draft.message);
-    assert.deepEqual(contacts, [{ senderName: draft.senderName, senderPhone: draft.senderPhone }]);
-    authenticated = false;
-    await page.getByRole('button', { name: '모의 승인' }).click();
-    await page.locator('#lookup-name').fill(draft.senderName);
-    await page.locator('#lookup-phone').fill(draft.senderPhone);
-    await page.getByRole('button', { name: '인증번호 받기' }).click();
-    await page.getByLabel('인증번호', { exact: true }).fill('012345');
-    await page.getByRole('button', { name: '인증하고 계속하기' }).click();
+    await expect(review.getByText(/내 번호가 맞는지/)).toContainText('010-0000-0000');
+    for (const action of ['결제 실패', '결제 취소', '모의 승인']) {
+      await submitReview(page, review);
+      assert.equal(page.url(), origin + '/pay/');
+      await page.getByRole('button', { name: action, exact: true }).click();
+      if (action !== '모의 승인') await expect(review).toContainText(draft.message);
+    }
     await page.waitForURL('**/complete/**');
     await expect(page.locator('.paid-entry-title')).toBeVisible();
-    assert.equal(new URL(page.url()).hash, '');
-    assert.deepEqual(outcomes, ['approve', 'approve']);
-    assert.deepEqual(contacts[0], contacts[1]);
-    status = 'pending';
-    await fillPostcard(page, origin);
-    await submitReview(page, await openReview(page));
-    assert.equal(contacts.length, 2);
+    assert.equal(page.url(), origin + '/complete/');
     assert.equal(attempts.length, 3);
+    assert.deepEqual(attempts, Array(3).fill({ ...draft, requestId: attempts[0].requestId }));
+    assert.deepEqual(outcomes, ['fail', 'cancel', 'approve']);
+    assert.deepEqual(lookup, []);
+    assert.equal((await ctx.request.get(origin + '/api/lookup/orders')).status(), 401);
+    const messages = (await (await ctx.request.get(origin + '/api/inbox')).json()).messages;
+    assert.deepEqual(messages.map(message => message.type), ['paid']);
     await ctx.close();
   });
 });

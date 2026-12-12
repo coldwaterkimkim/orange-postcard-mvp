@@ -105,7 +105,7 @@ npm run test:mock
 
 ## 배포
 
-Vercel은 정적 빌드와 개발용 주문 화면을 조합한 뒤 `scripts/prepare-preview.mjs`로 임시 PIN 화면을 추가합니다. PIN은 브라우저 탭에서 확인합니다. 주문과 문의에는 기존 주문 링크·휴대전화 인증, 관리자에는 별도 로그인을 사용합니다. 로컬 개발 메시지함은 Mac의 `http://127.0.0.1:8000/inbox/`에서만 엽니다.
+Vercel은 정적 빌드와 개발용 주문 화면을 조합한 뒤 `scripts/prepare-preview.mjs`로 임시 PIN 화면을 추가합니다. PIN은 브라우저 탭에서 확인합니다. 처음 주문하거나 결제를 재시도할 때는 휴대전화 인증이 없습니다. 주문과 문의를 다시 조회할 때는 이름·전화번호·인증번호를 확인하며, 관리자에게는 별도 로그인을 요구합니다. 클라우드에서는 결제 연동 전까지 주문 생성과 모의 결제를 기본 차단합니다. 격리된 테스트 DB에서만 `postcard.settings.mock_checkout_enabled` 값이 `1`인 경우 모의 주문과 승인을 허용합니다. 운영 DB에서는 이 값을 변경하지 않습니다. 로컬 개발 메시지함은 Mac의 `http://127.0.0.1:8000/inbox/`에서만 엽니다.
 
 운영 미리보기 `orangepostcard.vercel.app`은 Vercel이 제공하고, `api/bridge.mjs`가 같은 출처의 요청을 서울 Supabase 프로젝트 `orage_postcard`의 주문 RPC로 전달합니다. 주문 생성과 모의 승인, 주소 등록, 제작·발송, 고객 인증, 문의·답변은 PostgreSQL 안에서 처리합니다. 지연 모의 승인은 처리할 주문이 있을 때만 임시 예약 작업을 실행합니다. 우편번호 검색용 도메인은 기존 `orangepostcard-postcode.vercel.app`입니다.
 

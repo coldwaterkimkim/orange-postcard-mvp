@@ -8,7 +8,6 @@ import { ShareOptions } from './share.jsx';
 import { forgetPendingOrder } from './pending-orders.js';
 import { finishPaidDraft, rememberRetry } from './draft.js';
 import { orderNumberLabel, recipientLabel } from './order-label.mjs';
-import { VerifySender } from './verify-sender.jsx';
 
 const statuses = {
     pending: '결제 대기', processing: '결제 확인 중', paid: '결제 완료',
@@ -96,7 +95,6 @@ export function Pay({ token }) {
     const { order, error, refresh } = useOrder(token);
     const [busy, setBusy] = useState(false);
     const [actionError, setActionError] = useState('');
-    const [pendingOutcome, setPendingOutcome] = useState(null);
     const working = useRef(false);
 
     useEffect(() => {
@@ -109,17 +107,9 @@ export function Pay({ token }) {
         setBusy(true);
         setActionError('');
         try {
-            const route = window.__POSTCARD_PREVIEW__ ? 'lookup/checkout-payment' : 'mock-payment';
-            await api(route, { token, body: { outcome } });
-            setPendingOutcome(null);
+            await api('mock-payment', { token, body: { outcome } });
         } catch (e) {
-            if (window.__POSTCARD_PREVIEW__ && e.status === 401) {
-                if (pendingOutcome) setActionError('주문할 때 입력한 보내는 분의 이름과 번호로 다시 인증해 주세요.');
-                setPendingOutcome(outcome);
-            } else {
-                setPendingOutcome(null);
-                setActionError(e.message);
-            }
+            setActionError(e.status === 503 ? '결제 결과를 확인하지 못했어요. 잠시 후 다시 확인해 주세요.' : e.message);
         } finally {
             const confirmed = await refresh();
             if (['cancelled', 'failed'].includes(confirmed?.status) && rememberRetry(token, confirmed.status)) {
@@ -143,17 +133,12 @@ export function Pay({ token }) {
                 {order.status === 'processing' && ' · 서버의 승인 결과를 기다리고 있어요.'}
                 {['failed', 'cancelled'].includes(order.status) && ' · 작성한 엽서는 그대로예요. 다시 결제할 수 있어요.'}</p>
             {actionError && <p className="error" role="alert">{actionError}</p>}
-            {pendingOutcome && !['paid', 'processing'].includes(order.status) ? <>
-                <VerifySender intro="결제를 계속하려면 주문할 때 입력한 보내는 분의 이름과 휴대전화 번호로 인증해 주세요."
-                    verifyLabel="인증하고 계속하기" onVerified={() => submit(pendingOutcome)} />
-                <button type="button" className="text-button" disabled={busy}
-                    onClick={() => { setPendingOutcome(null); setActionError(''); }}>결제창으로 돌아가기</button>
-            </> : <div className="actions">
+            <div className="actions">
                 <button className="postcard-cta action" disabled={locked} onClick={() => submit('approve')}>모의 승인</button>
                 <button className="secondary" disabled={locked} onClick={() => submit('delay')}>지연 승인</button>
                 <div className="paired"><button className="secondary" disabled={locked} onClick={() => submit('cancel')}>결제 취소</button>
                     <button className="secondary" disabled={locked} onClick={() => submit('fail')}>결제 실패</button></div>
-            </div>}
+            </div>
             {!locked && <a className="text-link" href="/write/">작성 화면으로 돌아가기</a>}
             <div><OrderInquiryLink orderId={order.orderId} /></div>
         </>}
