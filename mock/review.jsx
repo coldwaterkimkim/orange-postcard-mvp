@@ -3,6 +3,7 @@ import { api } from './client.js';
 import { rememberOrder } from './order-access.js';
 import { orderFields, prepareAttempt, readAttempt, saveAttempt } from './draft.js';
 import { NameField, PhoneField, contactReady, displayPhone } from '../write/phone-field.jsx';
+import { CustomerNotices } from './customer-notices.jsx';
 import { useMessageInput } from '../write/message-input.js';
 
 function MessageEditor({ review, setReview, onSave, onCancel, overflowsPaper }) {
@@ -173,7 +174,7 @@ export default function OrderReview({ formData, review, setReview, onClose, onSa
             review={review} setReview={setReview} onSave={onSaveFields} locked={busy || editing} />)}
         {!editing && <p className="field-help">주문 안내 문자를 <strong>{displayPhone(formData.senderPhone)}</strong>로 보내요. 내 번호가 맞는지 다시 확인해 주세요.</p>}
         <div className="order-total"><span>총 결제 금액</span><strong>3,900원</strong></div>
-        {window.__POSTCARD_PREVIEW__ && <p className="field-help">미리보기용 모의 결제이며 실제로 청구되지 않아요.</p>}
+        {!editing && <CustomerNotices />}
         {error && <p role="alert" className="error">{error}</p>}
         <button type="button" className="postcard-cta action" disabled={busy || editing || !canPay} onClick={pay}>{busy ? '주문 확인 중…' : '3,900원 결제하기'}</button>
     </dialog>;

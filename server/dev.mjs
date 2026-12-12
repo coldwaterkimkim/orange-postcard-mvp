@@ -7,6 +7,7 @@ import { SESSION_SECONDS } from './lookup.mjs';
 import { fields, HttpError } from './input.mjs';
 import { adminAuth, ADMIN_SESSION_SECONDS, cliAdminPassword } from './admin-auth.mjs';
 import { networkPolicy } from './network.mjs';
+import { isMockProvider } from './sales-policy.mjs';
 import { mockPayment } from './mock-payment.mjs';
 import { openStore } from './orders.mjs';
 import { testSamples, testOrders } from './test-orders.mjs';
@@ -125,6 +126,9 @@ async function api(req, res, path, store, auth, origin, tests) {
     if (req.method === 'POST' && path === '/api/analytics') {
         await screenEvent(await readJson(req)); // Local requests never leave this process.
         return { ok: true };
+    }
+    if (req.method === 'POST' && (path === '/api/orders' || path === '/api/mock-payment') && !isMockProvider()) {
+        throw new HttpError(503, '아직 유료 주문을 받지 않아요.');
     }
     if (req.method === 'POST' && path === '/api/lookup/start') {
         return store.lookup.start(await readJson(req), req.socket.remoteAddress);

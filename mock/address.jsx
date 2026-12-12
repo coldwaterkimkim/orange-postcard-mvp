@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { api } from './client.js';
+import { CustomerNotices } from './customer-notices.jsx';
 import { pairedOrigin } from './postcode-origin.js';
 import { recipientMessage } from './recipient-links.mjs';
 
@@ -205,6 +206,7 @@ function AddressForm({ token, addressRevision, onRegistered, draft, onClose, tri
                 {mode === 'search' && <iframe title="카카오 우편번호 검색" className="postcode-frame" ref={frame}
                     referrerPolicy="no-referrer" sandbox="allow-same-origin allow-scripts allow-forms" src={helperURL.href} />}
                 {!sender && !fields && manualButton}
+                {!sender && <CustomerNotices recipient />}
                 {notice && <p role="status" className="field-help">{notice}</p>}
                 {fields && <div className="address-fields">
                     <label htmlFor="postcode">우편번호</label>

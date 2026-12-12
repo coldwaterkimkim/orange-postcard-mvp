@@ -2,6 +2,10 @@ import { copyFile, cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { basename } from 'node:path';
 import { PREVIEW_APP_ORIGIN as origin } from '../mock/preview-origins.mjs';
 import { homeMetadata } from './site-metadata.mjs';
+import { withCustomerFooter } from './customer-footer.mjs';
+import { assertMockBuild } from '../server/sales-policy.mjs';
+
+assertMockBuild();
 
 // Publish only the files served by the two pages.
 const publicFiles = [
@@ -10,9 +14,11 @@ const publicFiles = [
   'build/tailwind.css', 'build/write.js',
 ];
 
+const home = withCustomerFooter(await readFile('index.html', 'utf8'));
 await rm('dist', { recursive: true, force: true });
 await mkdir('dist/write', { recursive: true });
 await mkdir('dist/build', { recursive: true });
+await writeFile('dist/index.html', homeMetadata(home, origin));
 for (const file of publicFiles) {
   await copyFile(file, `dist/${file}`);
 }
@@ -21,7 +27,6 @@ await cp('assets', 'dist/assets', {
   filter: (path) => !basename(path).startsWith('.'),
 });
 
-await writeFile('dist/index.html', homeMetadata(await readFile('index.html', 'utf8'), origin));
 // Let crawlers read noindex on private HTML. API endpoints are never search destinations.
 await writeFile('dist/robots.txt', `User-agent: *
 Disallow: /api/

@@ -32,3 +32,48 @@
     @apply cursor-not-allowed bg-gray-200 text-gray-500;
   }
 }
+
+/* Shared by the static home, the order review and both recipient forms. */
+.policy-footer, .customer-notices {
+  font-size: 14px;
+  line-height: 1.55;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+  color: #554e49;
+}
+.policy-footer {
+  max-width: 42rem;
+  margin: 0 auto;
+  border-top: 1px solid #dedad5;
+  padding: 28px 24px calc(max(110px, min(14vw, 240px)) + env(safe-area-inset-bottom));
+}
+.policy-footer h2 { font-size: 18px; font-weight: 750; color: #1a1a1a; }
+.policy-footer > p { margin: 6px 0 18px; }
+.policy-footer details { border-bottom: 1px solid #dedad5; }
+.policy-footer summary, .policy-footer a {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 46px;
+  cursor: pointer;
+  list-style: none;
+}
+.policy-footer summary::-webkit-details-marker { display: none; }
+.policy-footer summary::after { content: ''; width: 8px; height: 8px; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); margin-right: 4px; }
+.policy-footer details[open] summary::after { transform: rotate(225deg); }
+.policy-footer a { margin-top: 8px; text-decoration: underline; text-underline-offset: 3px; }
+.policy-footer :focus-visible { outline: 2px solid #a83b14; outline-offset: 2px; }
+.policy-footer .policy-copy { padding: 4px 0 18px; }
+.policy-copy p + p { margin-top: 10px; }
+.customer-notices { margin: 0 0 8px; scroll-margin-block: 12px; }
+.address-form .customer-notices { margin: 12px 0 4px; }
+.policy-choices { display: grid; grid-template-columns: 1fr 1fr; column-gap: 8px; margin-top: 6px; }
+.policy-choices button { min-height: 40px; text-align: left; text-decoration: underline; text-underline-offset: 3px; }
+.policy-choices button[aria-expanded="true"] { color: #a83b14; text-decoration-thickness: 2px; }
+.policy-choices button:first-child, .policy-footer details:first-of-type summary { font-weight: 750; }
+.customer-notices .policy-copy { border-left: 2px solid #dc6525; margin-top: 6px; padding: 2px 0 2px 12px; }
+
+/* Keep the total, disclosures and action together on short review screens. */
+.order-dialog:has(> .review-row) > .intro { margin: 4px 0 10px; }
+.order-dialog:has(> .review-row) > .review-row { padding: 6px 0 10px; }
+.order-dialog:has(> .review-row) > .order-total { padding: 12px 0; }

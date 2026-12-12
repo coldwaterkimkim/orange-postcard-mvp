@@ -1,6 +1,7 @@
 import analytics from './analytics.mjs';
 import { checkoutAnalytics, addressAnalytics } from '../server/analytics.mjs';
 import { fields, giftMessageInput, guestInquiryInput, HttpError, inquiryInput, inquiryReplyInput, lookupInput, orderInput } from '../server/input.mjs';
+import { isMockProvider } from '../server/sales-policy.mjs';
 
 import { smsCommand } from '../server/sms-control.mjs';
 
@@ -56,6 +57,9 @@ export default async function bridge(req, res) {
     if ((req.headers.origin && req.headers.origin !== site) ||
         (req.headers['sec-fetch-site'] && !['same-origin','none'].includes(req.headers['sec-fetch-site']))) {
         return fail(403,'같은 사이트에서 다시 시도해 주세요.');
+    }
+    if (isPost && (route === 'orders' || route === 'mock-payment') && !isMockProvider()) {
+        return fail(503, '아직 유료 주문을 받지 않아요.');
     }
     let payload = {};
     if (isPost) {

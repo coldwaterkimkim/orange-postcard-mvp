@@ -4,6 +4,9 @@ import { join, relative, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { build } from 'esbuild';
 import { PREVIEW_APP_ORIGIN } from '../mock/preview-origins.mjs';
+import { assertMockBuild } from '../server/sales-policy.mjs';
+
+assertMockBuild();
 
 const overlay = 'dist-dev';
 const helper = 'build/mock-postcode.html';

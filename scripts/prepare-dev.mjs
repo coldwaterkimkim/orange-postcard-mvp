@@ -2,6 +2,10 @@ import { cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { build } from 'esbuild';
 import { homeMetadata, shareTags } from './site-metadata.mjs';
 import { recipientLinks } from '../mock/recipient-links.mjs';
+import { withCustomerFooter } from './customer-footer.mjs';
+import { assertMockBuild } from '../server/sales-policy.mjs';
+
+assertMockBuild();
 
 // The mock server overlays dist-dev on dist. Vercel only publishes dist.
 const out = 'dist-dev';
@@ -47,7 +51,7 @@ const home = (await readFile('index.html', 'utf8'))
     </dialog>
 </div>`);
 const origin = '__POSTCARD_PREVIEW_ORIGIN__';
-await writeFile(out + '/index.html', homeMetadata(home, origin));
+await writeFile(out + '/index.html', homeMetadata(withCustomerFooter(home, { inquiries: true }), origin));
 const writer = await readFile('write/index.html', 'utf8');
 const writerStyles = writer.match(/<style>[\s\S]*?<\/style>/)[0];
 const routes = { write: '편지 쓰기', pay: '개발용 결제창', complete: '내 주문', inbox: '개발 메시지함', 'my-postcards': '내 엽서 확인하기', inquiries: '1:1 문의', admin: '관리자' };
