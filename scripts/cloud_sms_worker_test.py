@@ -95,6 +95,14 @@ class WorkerTests(unittest.TestCase):
         self.provider.send.assert_not_called()
         self.assertEqual(self.queue.call.call_args[1]['p_status_code'], '4000')
 
+    def test_receipt_timeout_never_turns_into_a_failed_send(self):
+        self.provider.delivery.side_effect = TimeoutError()
+        self.queue.call.side_effect = [dict(self.job, action='receipt', messageId=self.mid), {'ok': True}]
+        process_one(self.queue, self.sender)
+        self.provider.send.assert_not_called()
+        self.assertEqual(self.queue.call.call_args[1]['p_state'], 'accepted')
+        self.assertEqual(self.queue.call.call_args[1]['p_message_id'], self.mid)
+
     def test_queue_empty_and_invalid_phone(self):
         self.queue.call.side_effect = [None]
         self.assertFalse(process_one(self.queue, self.sender))

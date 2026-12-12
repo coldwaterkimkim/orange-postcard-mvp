@@ -93,14 +93,21 @@ def process_one(queue, sender):
             result = {'state': 'unknown'}
     elif job['action'] == 'match' and MESSAGE_ID.fullmatch(job.get('messageId', '')):
         mid = job['messageId']
-        report = sender.provider.delivery(mid, expected_dispatch=ref)
+        try:
+            report = sender.provider.delivery(mid, expected_dispatch=ref)
+        except (OSError, http.client.HTTPException):
+            report = {}
         state = {'delivered': 'delivered', 'failed': 'failed', 'pending': 'accepted'}.get(
             report.get('delivery'), 'unknown')
         result = {'state': state, 'messageId': mid if state != 'unknown' else None,
                   'statusCode': report.get('statusCode')}
     elif job['action'] == 'receipt' and MESSAGE_ID.fullmatch(job.get('messageId', '')):
         mid = job['messageId']
-        report = sender.provider.delivery(mid)
+        try:
+            report = sender.provider.delivery(mid)
+        except (OSError, http.client.HTTPException):
+            # Back off this receipt in the queue, not the whole worker. Keep the message id.
+            report = {}
         delivery = report.get('delivery')
         result = {'state': delivery if delivery in ('delivered', 'failed') else 'accepted',
                   'messageId': mid, 'statusCode': report.get('statusCode')}

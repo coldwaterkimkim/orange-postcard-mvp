@@ -89,6 +89,23 @@ begin
     update postcard.sms_attempts set estimated=15000,phone_hash='other' where attempt=2;
     assert postcard.sms_budget(item,now(),49.5)='daily_cost';
 end $$;
+-- A queued order becoming mock must never dispatch. An already accepted receipt
+-- still needs a read-only result even after the order is no longer eligible.
+insert into postcard.sms_outbox(id,kind,ref,phone,body)
+ select postcard.new_token(32),'address',orderid,senderphone,'obsolete' from postcard.orders where paymentprovider='fixture';
+insert into postcard.sms_outbox(id,kind,ref,phone,state,message_id,reserved_at)
+ select postcard.new_token(32),'shipped',orderid,senderphone,'accepted','M333333333333',now()
+ from postcard.orders where paymentprovider='fixture';
+update postcard.orders set paymentprovider=' Mock ';
+do $$
+declare token text := repeat('a',64); job jsonb;
+begin
+    job := public.postcard_sms_pull(token);
+    assert job->>'action'='receipt' and not job ? 'text';
+    perform public.postcard_sms_ack(token,job->>'id',(job->>'lease')::uuid,'delivered','M333333333333','4000');
+    assert public.postcard_sms_pull(token) is null;
+    assert exists(select from postcard.sms_outbox where kind='address' and state='expired');
+end $$;
 delete from postcard.sms_attempts;
 insert into postcard.lookup_challenges values
     ('old','s','01000000000','local',postcard.now_ms()-180000,5,'000000',null),
@@ -102,7 +119,7 @@ begin
     update postcard.lookup_challenges set remaining=0;
     assert public.postcard_sms_confirm(token,job->>'id',(job->>'lease')::uuid)->>'send'='false';
     assert public.postcard_sms_pull(token) is null;
-    assert (select count(*) from postcard.sms_outbox where state='expired' and body is null)=3;
+    assert (select count(*) from postcard.sms_outbox where kind='otp' and state='expired' and body is null)=3;
     update postcard.sms_health set heartbeat=now()-interval '2 minutes 1 second';
     result := public.postcard_request('bridge','POST','/api/lookup/start',
         '{"senderName":"합성","senderPhone":"01099999999"}',null,null,'local');
