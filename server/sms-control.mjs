@@ -19,7 +19,7 @@ export function smsCommand(body) {
 
 // Local simulations never call an SMS transport. A row is a durable event in the
 // development inbox. Its simulated processing state is kept separately from the reply.
-export function openSmsControl(db, transaction) {
+export function openSmsControl(db, transaction, clock) {
     db.exec(`
         CREATE TABLE IF NOT EXISTS local_sms_pauses(kind TEXT PRIMARY KEY) STRICT;
         CREATE TABLE IF NOT EXISTS local_sms_events(
@@ -34,7 +34,27 @@ export function openSmsControl(db, transaction) {
             ON CONFLICT(kind,ref) DO NOTHING;
         END;
     `);
+    for (const [kind, table, ref, stamp] of [
+        ['otp', 'lookup_challenges', 'NEW.id', 'NEW.issuedAt'],
+        ['paid', 'order_approvals', 'NEW.orderId', 'NEW.approvedAt'],
+        ['address', 'addresses', 'NEW.orderId', "CAST(unixepoch('subsec')*1000 AS INTEGER)"],
+    ]) {
+        db.exec(`CREATE TRIGGER IF NOT EXISTS local_${kind}_event AFTER INSERT ON ${table}
+            BEGIN
+              INSERT OR IGNORE INTO local_sms_events(id,kind,ref,createdAt,state,reason)
+                SELECT lower(hex(randomblob(32))),'${kind}',${ref},coalesce(${stamp},0),
+                    CASE WHEN stopped THEN 'held' ELSE 'simulated' END,
+                    CASE WHEN stopped THEN 'paused' END
+                FROM (SELECT EXISTS(SELECT 1 FROM local_sms_pauses WHERE kind IN ('all','${kind}')) AS stopped);
+            END;`);
+    }
+    const expire = db.prepare(`UPDATE local_sms_events SET state='expired',reason='expired'
+        WHERE kind='otp' AND state='held' AND NOT EXISTS (
+            SELECT 1 FROM lookup_challenges c WHERE c.id=ref AND c.remaining>0 AND c.issuedAt>?)`);
     const pauses = db.prepare('SELECT kind FROM local_sms_pauses ORDER BY kind');
+    const withheld = db.prepare(`SELECT kind,CASE WHEN kind='otp' THEN 'lookup-'||c.rowid ELSE ref END AS ref
+        FROM local_sms_events e LEFT JOIN lookup_challenges c ON e.kind='otp' AND e.ref=c.id
+        WHERE state<>'simulated'`);
     const find = db.prepare("SELECT * FROM local_sms_events WHERE kind='reply' AND ref=?");
     function decorate(item) {
         if (item.notificationStatus !== 'sent') return item;
@@ -45,10 +65,11 @@ export function openSmsControl(db, transaction) {
     function command(input) {
         const { action, kind, id, attempts } = smsCommand(input);
         return transaction(() => {
+            expire.run(clock()-180000);
             if (action === 'pause') db.prepare('INSERT OR IGNORE INTO local_sms_pauses VALUES(?)').run(kind);
             else if (action === 'resume') {
                 db.prepare('DELETE FROM local_sms_pauses WHERE kind=?').run(kind);
-                db.exec(`UPDATE local_sms_events SET state='simulated' WHERE state='held'
+                db.exec(`UPDATE local_sms_events SET state='simulated',reason=NULL WHERE state='held'
                     AND NOT EXISTS (SELECT 1 FROM local_sms_pauses p WHERE p.kind IN ('all',local_sms_events.kind))`);
             } else if (action !== 'retry' || !db.prepare(`
                     UPDATE local_sms_events SET state=CASE WHEN EXISTS
@@ -63,7 +84,18 @@ export function openSmsControl(db, transaction) {
         });
     }
     return {
-        command, decorate, paused: () => pauses.all().map(row => row.kind),
-        visible: item => item.type !== 'inquiry-answer' || (find.get(item.inquiryId)?.state ?? 'simulated') === 'simulated',
+        command, decorate, paused() {
+            expire.run(clock()-180000);
+            return pauses.all().map(row => row.kind);
+        },
+        projectInbox({ messages }) {
+            const hidden = new Set(withheld.all().map(row => row.kind + ':' + row.ref));
+            if (!hidden.size) return { messages };
+            return { messages: messages.filter(row => {
+                if (row.type === 'lookup-code') return !hidden.has('otp:' + row.id);
+                if (row.type === 'inquiry-answer') return !hidden.has('reply:' + row.inquiryId);
+                return !hidden.has(row.type + ':' + row.orderId);
+            }) };
+        },
     };
 }

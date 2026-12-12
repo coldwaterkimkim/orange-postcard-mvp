@@ -5,6 +5,7 @@ import { useRefreshPace, useVisibleRefresh } from './visible-refresh.js';
 import { ShipConfirmation, ShippingHistory } from './admin-shipping.jsx';
 import { AddressActions } from './admin-address.jsx';
 import { AdminContacts } from './admin-contacts.jsx';
+import { AdminOperations } from './admin-operations.jsx';
 import { AdminInquiries } from './admin-inquiries.jsx';
 import { TestOrderEntry, TestOrderPanel } from './admin-test-orders.jsx';
 
@@ -372,9 +373,10 @@ function AdminDesk() {
             : <p role="status">로그인 상태를 확인하고 있어요…</p>}
     </article>;
 
-    const tabs = [['orders', '주문 관리'], ['inquiries', '문의 관리']];
+    const tabs = [['orders', '주문 관리'], ['inquiries', '문의 관리'], ['operations', '운영 현황']];
     function changeTab(event, index) {
-        const next = { ArrowLeft: 1 - index, ArrowRight: 1 - index, Home: 0, End: 1 }[event.key];
+        const next = { ArrowLeft: (index + tabs.length - 1) % tabs.length,
+            ArrowRight: (index + 1) % tabs.length, Home: 0, End: tabs.length - 1 }[event.key];
         if (next === undefined) return;
         event.preventDefault();
         setTab(tabs[next][0]);
@@ -393,6 +395,9 @@ function AdminDesk() {
                 ? <localTools.TestOrderPanel onDenied={onDenied} />
                 : <p className="admin-tests-note">테스트 주문은 로컬 관리자에서만 만들 수 있어요.</p>)}
             {tab === 'orders' && <OrderDesk queue={queue} query={query} refreshing={refreshing} reload={reload} onUpdate={updateOrder} onDenied={onDenied} />}
+        </section>
+        <section id="admin-panel-operations" role="tabpanel" aria-labelledby="admin-tab-operations" hidden={tab !== 'operations'}>
+            {tab === 'operations' && <AdminOperations onDenied={onDenied} dateFormat={dateFormat} OrderDetail={OrderDetail} />}
         </section>
         <section id="admin-panel-inquiries" role="tabpanel" aria-labelledby="admin-tab-inquiries" hidden={tab !== 'inquiries'}>
             {tab === 'inquiries' && <AdminInquiries onDenied={onDenied} dateFormat={dateFormat} />}

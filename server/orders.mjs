@@ -6,6 +6,7 @@ import { checkoutLifetime, paidLifetime, openOrderAccess } from './order-access.
 import { openLookup } from './lookup.mjs';
 import { openInquiries } from './inquiries.mjs';
 import { openFulfillment } from './fulfillment.mjs';
+import { openOperations } from './operations.mjs';
 import { openSmsControl } from './sms-control.mjs';
 import { openInbox } from './inbox.mjs';
 import { openPostcardNumbers } from './postcard-numbers.mjs';
@@ -40,7 +41,8 @@ export function openStore(filename, clock = Date.now, smsFrom = null) {
         const inquiries = openInquiries(db, clock, lookup.withSender, settleDue, transaction, smsFrom);
         return { numbers, addresses, inbox, fulfillment, lookup, inquiries, byOwner };
     });
-    const sms = transaction(() => openSmsControl(db, transaction));
+    const sms = transaction(() => openSmsControl(db, transaction, clock));
+    const operations = openOperations(db, clock, transaction, settleDue, sms);
     const analytics = transaction(() => openAnalytics(db, clock));
     let timer;
 
@@ -95,6 +97,7 @@ export function openStore(filename, clock = Date.now, smsFrom = null) {
     return {
         lookup,
         sms,
+        operations,
         inquiries,
         fulfillment,
         create(body) {
@@ -198,7 +201,8 @@ export function openStore(filename, clock = Date.now, smsFrom = null) {
         inbox() {
             return transaction(() => {
                 settleDue();
-                return inbox.list([...lookup.messages(), ...inquiries.messages().filter(sms.visible)]);
+                const result = inbox.list([...lookup.messages(), ...inquiries.messages(), ...operations.reminders()]);
+                return sms.projectInbox(result);
             });
         },
         preview(body) {

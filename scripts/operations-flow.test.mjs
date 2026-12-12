@@ -1,0 +1,51 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { chromium } from 'playwright';
+import { expect } from 'playwright/test';
+import { start } from '../server/dev.mjs';
+import { draft } from '../server/tests/helpers.mjs';
+
+test('a narrow operator screen opens the filtered order, returns to the summary and controls SMS', async t => {
+    const password = 'synthetic-only-operations';
+    const shop = await start({host:'127.0.0.1',port:0,filename:':memory:',adminPassword:password});
+    t.after(() => shop.close());
+    const origin = 'http://127.0.0.1:' + shop.port;
+    const browser = await chromium.launch();
+    t.after(() => browser.close());
+    const page = await browser.newPage({ baseURL: origin, viewport: { width: 360, height: 780 } });
+    await page.route('**/*', r => new URL(r.request().url()).origin === origin ? r.continue() : r.abort());
+    const post = async (path, data, token) => {
+        const res = await page.request.post('/api/'+path, { headers: {Origin:origin,
+            ...(token && {Authorization:'Bearer '+token})}, data });
+        assert.equal(res.status(),200);
+        return res.json();
+    };
+    const order = await post('orders', draft());
+    await post('mock-payment', {outcome:'approve'},order.ownerToken);
+    await post('inquiries', {requestId:crypto.randomUUID(),senderName:'테스트',senderPhone:'01000000000',body:'접수했나요?'});
+    await page.goto('/admin/');
+    await page.locator('input[type=password]').fill(password);
+    const click = name => page.getByRole('button',{name}).click({timeout:4000});
+    await click('로그인');
+    await page.getByRole('tab',{name:'운영 현황'}).click();
+    await expect(page.getByText('아직 발송하지 못한 엽서')).toContainText('1장');
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),true);
+    await click(/주소 대기.*1건/);
+    await click(/엽서.*주소 대기/);
+    await expect(page.getByRole('heading',{ name:'주문 상세' })).toBeVisible();
+    await click('목록으로');
+    await click('현황으로');
+    await click(/미답변 문의.*1건/);
+    await click(/문의번호 끝/);
+    await expect(page.getByText('접수했나요?')).toBeVisible();
+    await click('목록으로');
+    await click('현황으로');
+    await page.getByText(/문자 발송 중지·재개/).click();
+    await click(/인증번호.*중지/);
+    await expect(page.getByText('발송 중지 중 · 인증번호')).toBeVisible();
+    await click(/인증번호.*재개/);
+    await expect(page.getByText('발송 중지 중 · 인증번호')).toHaveCount(0);
+    await page.setViewportSize({width:1120,height:940});
+    await page.getByText(/문자 발송 중지·재개/).click();
+    await expect(page.getByRole('heading',{name:'오늘의 주문'})).toBeVisible();
+});

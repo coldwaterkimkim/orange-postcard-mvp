@@ -4,12 +4,15 @@ import { queueInput, incidentInput } from '../server/fulfillment-ops.mjs';
 import { fields, giftMessageInput, guestInquiryInput, HttpError, inquiryInput, inquiryReplyInput, lookupInput, orderInput } from '../server/input.mjs';
 import { isMockProvider } from '../server/sales-policy.mjs';
 
+import { opsFilter } from '../server/operations.mjs';
 import { smsCommand } from '../server/sms-control.mjs';
 
 const site = 'https://orangepostcard.vercel.app';
 const uuid = '[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}';
 const gets = new Set(['lookup/order','lookup/address','order','address','gift-address','lookup/orders','lookup/inquiry-orders','lookup/inquiries','admin/orders','admin/inquiries']);
 const posts = new Set(['lookup/address','lookup/order/save-link','lookup/order/recipient-link-copied','lookup/order/gift-message','orders','mock-payment','address','order/save-link','order/recipient-link-copied','order/gift-message','inquiries','lookup/start','lookup/verify','lookup/logout','lookup/inquiries','admin/login','admin/logout']);
+gets.add('admin/operations');
+posts.add('admin/operations');
 posts.add('admin/sms');
 posts.add('admin/orders/search');
 const detail = new RegExp('^(?:lookup/inquiries|admin/(?:orders|inquiries))/' + uuid + '$');
@@ -23,6 +26,7 @@ const sessions = {
 
 function payloadFor(route, body) {
     if (route.startsWith('lookup/order/') || route === 'lookup/address') route = route.slice('lookup/'.length);
+    if (route === 'admin/operations') return opsFilter(body);
     if (route === 'admin/sms') return smsCommand(body);
     if (route === 'orders') {
         const { analytics, ...order } = body ?? {};

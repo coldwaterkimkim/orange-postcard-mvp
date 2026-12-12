@@ -155,3 +155,42 @@
 .admin-page .admin-ship-dialog { max-width: min(420px, 92vw); padding: 20px; }
 .admin-ship-dialog h3 { margin-top: 0; }
 .admin-ship-dialog .secondary { width: 100%; }
+
+.admin-page .admin-tabs { flex-wrap: wrap; }
+.admin-operations .admin-panel-heading { flex-wrap: wrap; column-gap: 8px; }
+.admin-operations .admin-panel-heading h2 { flex: 1 0 auto; }
+.admin-operations .admin-panel-heading h2:focus { outline: none; }
+.admin-operations .ops-time, .ops-section p, .ops-list p, .ops-list small {
+    margin: 6px 0 14px;
+    color: var(--muted);
+    font-size: 14px;
+    overflow-wrap: anywhere;
+}
+.ops-summary { margin: 20px 0 8px; padding: 16px 20px; background: #f4eae0; border-radius: 8px; }
+.ops-summary > button { min-height: 44px; text-align: left; font-size: 19px; font-weight: 650; }
+.ops-summary > button strong { font-size: 24px; font-variant-numeric: tabular-nums; }
+.ops-summary > div, .ops-grid { display: grid; gap: 0 28px; }
+.ops-section { margin-top: 24px; }
+.ops-section h3 { padding-bottom: 8px; margin: 0; font-size: 17px; border-bottom: 1px solid var(--ink); }
+.ops-section .admin-facts { margin: 16px 0; }
+.ops-section .admin-facts dd { text-align: right; font-variant-numeric: tabular-nums; }
+.ops-link { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 15px; width: 100%; min-height: 44px; text-align: left; border-bottom: 1px solid var(--line); }
+.ops-link strong { font-variant-numeric: tabular-nums; }
+.ops-link strong::after { content: ' ›'; margin-left: 3px; color: var(--muted); }
+.ops-link:hover, .ops-list > li > button:first-child:hover { background: #f6f1eb; }
+.ops-controls { border-block: 1px solid var(--line); }
+.ops-controls summary { padding: 12px 0; font-size: 15px; font-weight: 650; cursor: pointer; }
+.ops-alerts, .ops-section p.error { padding: 12px; color: #84331f; background: #fcf0e9; font-size: 14px; }
+.ops-list { padding: 0; list-style: none; }
+.ops-list li { border-bottom: 1px solid var(--line); padding: 12px 0; }
+.ops-list li > button:first-child { min-height: 44px; width: 100%; text-align: left; }
+.ops-list small { display: block; margin: 4px 0; }
+.ops-list li > button.secondary { display: block; margin-top: 6px; }
+@media (min-width: 720px) {
+    .ops-summary > div { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+    .ops-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 48px; }
+}
+@media (max-width: 540px) {
+    .admin-page .admin-tabs button { padding-inline: 10px; font-size: 14px; }
+    .ops-summary { padding: 12px; }
+}

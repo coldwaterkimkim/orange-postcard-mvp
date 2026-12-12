@@ -76,7 +76,7 @@ function setSession(res, token, { cookie, path, seconds } = lookupSession) {
         '; Path=' + path + '; HttpOnly; SameSite=Strict; Max-Age=' + (token ? seconds : 0));
 }
 
-async function adminApi(req, res, path, { fulfillment, inquiries, sms }, auth, origin, tests) {
+async function adminApi(req, res, path, { fulfillment, inquiries, sms, operations }, auth, origin, tests) {
     const token = sessionToken(req, adminSession);
     if (req.method === 'POST' && path === '/api/admin/login') {
         setSession(res, auth.login(await readJson(req), token), adminSession);
@@ -92,6 +92,7 @@ async function adminApi(req, res, path, { fulfillment, inquiries, sms }, auth, o
     }
     const testRoute = /^\/api\/admin\/test-orders(?:\/(open|reset))?$/.exec(path);
     if (tests.handle && testRoute && req.method === 'POST') return tests.handle(testRoute[1] || 'create', body, origin);
+    if (path === '/api/admin/operations' && ['GET', 'POST'].includes(req.method)) return operations.read(body);
     if (req.method === 'POST' && path === '/api/admin/sms') return sms.command(body);
     if (req.method === 'GET' && path === '/api/admin/orders') return fulfillment.list();
     if (req.method === 'POST' && path === '/api/admin/orders/search') return fulfillment.list(body);
@@ -132,7 +133,8 @@ async function api(req, res, path, store, auth, origin, tests) {
         throw new HttpError(503, '아직 유료 주문을 받지 않아요.');
     }
     if (req.method === 'POST' && path === '/api/lookup/start') {
-        return store.lookup.start(await readJson(req), req.socket.remoteAddress);
+        const result = store.lookup.start(await readJson(req), req.socket.remoteAddress);
+        return store.sms.paused().some(kind => kind === 'all' || kind === 'otp') ? { ...result, smsDelayed: true } : result;
     }
     if (req.method === 'POST' && path === '/api/lookup/verify') {
         const token = store.lookup.verify(await readJson(req), req.socket.remoteAddress, sessionToken(req));

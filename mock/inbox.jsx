@@ -3,6 +3,7 @@ import { api, inquiryPath } from './client.js';
 import { displayPhone } from '../write/phone-field.jsx';
 
 const eventNames = {
+    reminder24: '주소 미등록 1차 안내', reminder72: '주소 미등록 2차 안내',
     paid: '결제 완료', address: '주소 등록 완료', reminder: '주소 입력 안내',
     resend: '주문 링크 다시 받기', shipped: '우편 접수 안내', saved: '나중에 주소 입력하기',
     'lookup-code': '내 엽서 조회 인증번호', 'inquiry-answer': '문의 답변 도착',
@@ -31,6 +32,7 @@ function Message({ message }) {
         {message.fromPhone && <p className="message-to">보낸 번호 · {displayPhone(message.fromPhone)}</p>}
         {message.phone && <p className="message-to">받는 번호 · {displayPhone(message.phone)}</p>}
         <p className="message-body">{message.text}</p>
+        {['reminder24','reminder72'].includes(message.type) && <a className="text-link" href={message.link}>내 엽서 확인하기</a>}
         {message.type === 'inquiry-answer'
             ? message.inquiryId && <a className="text-link" href={answerLink(message)}>답변 확인하기</a>
             : message.orderId && <>

@@ -46,7 +46,7 @@ function useInquiryRead(path, receive, onDenied, poll, mutation) {
     return { refresh, cancel, loading, error };
 }
 
-function InquiryDetail({ id, summary, onBack, onUpdate, onDenied, dateFormat }) {
+export function InquiryDetail({ id, summary, onBack, onUpdate, onDenied, dateFormat }) {
     const path = 'admin/inquiries/' + encodeURIComponent(id);
     const [detail, setDetail] = useState(null);
     const [draft, setDraft] = useState('');
