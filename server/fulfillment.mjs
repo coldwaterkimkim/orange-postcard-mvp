@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { fields, HttpError } from './input.mjs';
 
 export function fulfillmentStatus(payment, registered, producedAt, shippedAt) {
@@ -6,6 +7,13 @@ export function fulfillmentStatus(payment, registered, producedAt, shippedAt) {
     if (shippedAt !== null) return 'shipped';
     if (producedAt !== null) return 'ready_to_ship';
     return 'ready_to_produce';
+}
+
+function maskPhone(phone) {
+    const area = phone.startsWith('02') ? 2 : 3;
+    return /^0\d{8,10}$/.test(phone)
+        ? phone.slice(0, area) + '-' + '*'.repeat(phone.length - area - 4) + '-' + phone.slice(-4)
+        : '번호 미확인';
 }
 
 const iso = time => time === null ? null : new Date(time).toISOString();
@@ -56,6 +64,10 @@ export function openFulfillment(db, clock, transaction) {
         db.exec('ALTER TABLE orders ADD COLUMN recordedPaidAt INTEGER');
         restoreRecordedTimes(db, clock());
     }
+    db.exec(`CREATE TABLE IF NOT EXISTS admin_phone_audit (
+        id INTEGER PRIMARY KEY, orderId TEXT NOT NULL REFERENCES orders(orderId),
+        party TEXT NOT NULL CHECK(party IN ('sender','receiver')), viewedAt INTEGER NOT NULL, actor TEXT NOT NULL
+    ) STRICT`);
     const summary = `o.orderId,o.senderName,o.receiverName,o.status,o.createdAt,o.paymentUpdatedAt,
         p.day,p.sequence,coalesce(approval.approvedAt,o.recordedPaidAt) AS paidAt,a.orderId IS NOT NULL AS registered,
         a.readyAt,a.producedAt,a.shippedAt`;
@@ -64,7 +76,7 @@ export function openFulfillment(db, clock, transaction) {
     const list = db.prepare(`SELECT ${summary} ${tables}
         ORDER BY (o.status='paid' AND a.orderId IS NOT NULL AND a.producedAt IS NULL) DESC,
             CASE WHEN a.producedAt IS NULL THEN a.readyAt END ASC NULLS LAST, o.rowid ASC`);
-    const one = db.prepare(`SELECT ${summary},o.message,a.postcode,a.baseAddress,a.detailAddress
+    const one = db.prepare(`SELECT ${summary},o.message,o.senderPhone,o.receiverPhone,a.postcode,a.baseAddress,a.detailAddress
         ${tables} WHERE o.orderId=?`);
     const produce = db.prepare('UPDATE addresses SET producedAt=max(?,coalesce(readyAt,?)) WHERE orderId=? AND producedAt IS NULL');
     const ship = db.prepare('UPDATE addresses SET shippedAt=max(?,producedAt) WHERE orderId=? AND producedAt IS NOT NULL AND shippedAt IS NULL');
@@ -79,11 +91,27 @@ export function openFulfillment(db, clock, transaction) {
     function detail(orderId) {
         const row = one.get(orderId);
         if (!row) throw new HttpError(404, '주문을 찾을 수 없어요.');
+        row.senderPhone = maskPhone(row.senderPhone);
+        row.receiverPhone = maskPhone(row.receiverPhone);
         return { order: project(row) };
     }
     return {
         list() { return { orders: list.all().map(project) }; },
         detail,
+        contact(orderId, body, session) {
+            fields(body, ['party']);
+            const { party } = body;
+            if (!['sender', 'receiver'].includes(party)) throw new HttpError(400, '조회할 연락처를 선택해 주세요.');
+            return transaction(() => {
+                const row = db.prepare(`SELECT CASE WHEN ?='sender' THEN senderPhone ELSE receiverPhone END AS phone
+                    FROM orders WHERE orderId=?`).get(party, orderId);
+                if (!row) throw new HttpError(404, '주문을 찾을 수 없어요.');
+                const actor = createHash('sha256').update('audit:' + session).digest('hex').slice(0, 16);
+                db.prepare('INSERT INTO admin_phone_audit(orderId,party,viewedAt,actor) VALUES (?,?,?,?)')
+                    .run(orderId, party, clock(), actor);
+                return { phone: row.phone };
+            });
+        },
         advance(orderId, action, body) {
             fields(body, []);
             return transaction(() => {

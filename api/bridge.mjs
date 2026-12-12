@@ -5,7 +5,7 @@ const uuid = '[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}';
 const gets = new Set(['lookup/order','lookup/address','order','address','gift-address','lookup/orders','lookup/inquiry-orders','lookup/inquiries','admin/orders','admin/inquiries']);
 const posts = new Set(['lookup/address','lookup/order/save-link','lookup/order/recipient-link-copied','lookup/order/gift-message','orders','mock-payment','address','order/save-link','order/recipient-link-copied','order/gift-message','inquiries','lookup/start','lookup/verify','lookup/logout','lookup/inquiries','admin/login','admin/logout']);
 const detail = new RegExp('^(?:lookup/inquiries|admin/(?:orders|inquiries))/' + uuid + '$');
-const action = new RegExp('^admin/(?:orders/' + uuid + '/(?:produce|ship)|inquiries/' + uuid + '/(?:answer|notify))$');
+const action = new RegExp('^admin/(?:orders/' + uuid + '/(?:produce|ship|contact)|inquiries/' + uuid + '/(?:answer|notify))$');
 const enroll = new RegExp('^lookup/inquiries/' + uuid + '/notifications$');
 const token = /^[a-f0-9]{64}$/;
 const sessions = {
@@ -23,6 +23,7 @@ function payloadFor(route, body) {
     if (route.endsWith('/answer')) return {body: inquiryReplyInput(body)};
     if (route === 'address') fields(body, ['postcode','baseAddress','detailAddress']);
     else if (route === 'mock-payment') fields(body,['outcome']);
+    else if (route.endsWith('/contact')) fields(body,['party']);
     else if (route === 'admin/login') fields(body,['password']);
     else if (route === 'lookup/verify') fields(body,['challengeId','code']);
     else fields(body,[]);

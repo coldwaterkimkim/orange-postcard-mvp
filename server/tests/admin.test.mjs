@@ -106,6 +106,7 @@ test('admin list and detail expose scoped fields and the four fulfillment stages
     const before = (await ops(path)).body.order;
     assert.deepEqual(before, { orderId: buyer.orderId, status: 'pending', senderName: '보낸분', receiverName: '첫받는분',
         fulfillmentStatus: null, createdAt, paymentUpdatedAt: null, paidAt: null, readyAt: null, producedAt: null, shippedAt: null,
+        senderPhone: '010-****-0000', receiverPhone: '02-***-0000',
         message: '합성 테스트 엽서', postcode: null, baseAddress: null, detailAddress: null });
     assert.equal((await ops(path + '/produce', {})).status, 409);
     assert.equal((await ops('/missing')).status, 404);
@@ -133,7 +134,7 @@ test('admin list and detail expose scoped fields and the four fulfillment stages
         fulfillmentStatus: 'ready_to_produce', status: 'paid' });
     const rows = (await ops()).body.orders;
     assert.deepEqual(rows.map(o => o.orderId), [older.orderId, buyer.orderId]);
-    const { message, postcode, baseAddress, detailAddress, ...summary } = ready;
+    const { senderPhone, receiverPhone, message, postcode, baseAddress, detailAddress, ...summary } = ready;
     assert.deepEqual(rows[1], summary);
     await app.call('/api/inbox/preview', { body: { orderId: buyer.orderId, type: 'shipped' } });
     const inbox = await app.call('/api/inbox');
@@ -209,4 +210,31 @@ test('legacy records recover distinct address times before inbox backfill, keep 
     await app.boot();
     headers = await login(app);
     assert.deepEqual(await read(), rows);
+});
+
+test('phone disclosure rechecks the admin session, returns only the selected phone and audits no raw data', async t => {
+    let now = Date.now();
+    const app = await fixture(t, { adminPassword: password, clock: () => now });
+    const { orderId, ownerToken } = await app.create({ receiverPhone: '0311234567' });
+    const headers = await login(app);
+    const path = root + '/' + orderId;
+    const reveal = (body, credentials = { headers }) => app.call(path + '/contact', { body, ...credentials });
+    assert.doesNotMatch(JSON.stringify((await app.call(root, { headers })).body), /Phone|01000000000|0311234567/);
+    const detail = (await app.call(path, { headers })).body.order;
+    assert.equal(detail.senderPhone, '010-****-0000');
+    assert.equal(detail.receiverPhone, '031-***-4567');
+    assert.equal((await reveal({ party: 'sender' }, { token: ownerToken })).status, 401);
+    for (const body of [{}, { party: 'both' }, { party: 'sender', orderId }]) assert.equal((await reveal(body)).status, 400);
+    assert.deepEqual((await reveal({ party: 'receiver' })).body, { phone: '0311234567' });
+    assert.deepEqual((await reveal({ party: 'sender' })).body, { phone: '01000000000' });
+    now += 3600000;
+    assert.equal((await reveal({ party: 'receiver' })).status, 401);
+    const db = new DatabaseSync(app.filename, { readOnly: true });
+    try {
+        const audit = db.prepare('SELECT * FROM admin_phone_audit ORDER BY id').all();
+        assert.deepEqual(audit.map(row => row.party), ['receiver', 'sender']);
+        assert.equal(audit[0].actor, audit[1].actor);
+        assert.match(audit[0].actor, /^[a-f0-9]{16}$/);
+        assert.doesNotMatch(JSON.stringify(audit), /01000000000|0311234567/);
+    } finally { db.close(); }
 });

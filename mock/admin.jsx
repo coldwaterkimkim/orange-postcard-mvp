@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from
 import { api } from './client.js';
 import { orderNumberLabel } from './order-label.mjs';
 import { useVisibleRefresh } from './visible-refresh.js';
+import { AdminContacts } from './admin-contacts.jsx';
 import { AdminInquiries } from './admin-inquiries.jsx';
 
 const filters = [
@@ -154,8 +155,7 @@ function OrderDetail({ id, summary, onBack, onUpdate, onDenied }) {
             <div className="admin-detail-summary"><strong>{orderNumberLabel(order)}</strong><span>{stageName(order)}</span></div>
             <dl className="admin-facts">
                 <dt>주문번호</dt><dd>{order.orderId}</dd>
-                <dt>보내는 분</dt><dd>{order.senderName || '미입력'}</dd>
-                <dt>받는 분</dt><dd>{order.receiverName || '미입력'}</dd>
+                <AdminContacts path={path} order={order} onDenied={onDenied} />
                 <dt>우편번호</dt><dd>{order.postcode || '미등록'}</dd>
                 <dt>주소</dt><dd>{order.baseAddress || '미등록'}{order.detailAddress && <><br />{order.detailAddress}</>}</dd>
             </dl>

@@ -113,3 +113,5 @@
 @media (max-width: 719.98px) {
     .admin-workspace.has-detail .admin-queue { display: none; }
 }
+.admin-phone { display: flex; flex-wrap: wrap; align-items: center; gap: 0 10px; font-variant-numeric: tabular-nums; }
+.admin-phone .text-button { min-height: 44px; font-size: 14px; }
