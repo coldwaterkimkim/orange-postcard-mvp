@@ -74,15 +74,13 @@ def process_one(queue, sender):
     ref = job.get('journalId', job['id'])
     if not isinstance(ref, str) or not re.fullmatch(r'[0-9a-f]{64}', ref):
         raise ValueError('Invalid journal reference')
-    if job['action'] in ('send', 'retry'):
-        if job.get('journalId'):
-            # Re-read consent, order state, OTP lifetime, quiet hours and stops at dispatch.
-            checked = queue.call('confirm', p_id=job['id'], p_lease=job['lease'])
-            if not isinstance(checked, dict) or checked.get('send') is not True:
-                return True
+    if job['action'] in ('prepare', 'retry') and job.get('journalId'):
+        # Only the active lease can be authorized, exactly once, before the provider call.
+        checked = queue.call('confirm', p_id=job['id'], p_lease=job['lease'])
+        if not isinstance(checked, dict) or checked.get('send') is not True:
+            return True
         try:
-            result = sender.send({'id': ref, 'to': job['to'], 'text': job['text']},
-                                 tag='journalId' in job)
+            result = sender.send({'id': ref, 'to': job['to'], 'text': job['text']}, tag=True)
         except RequestError as exc:
             result = {'state': 'unknown' if exc.status == 409 else 'failed'}
     elif job['action'] == 'recover':
@@ -122,13 +120,23 @@ def process_one(queue, sender):
     return True
 
 
+def quota_count(value):
+    if value is None or value != int(value) or not 0 <= value <= 2147483647:
+        return None
+    return int(value)
+
+
 def report_account(queue, provider, env):
     balance = provider.account('/cash/v1/balance', 'balance')
-    remaining = provider.account(env.get('POSTCARD_SOLAPI_QUOTA_PATH', '/messages/v4/quotas'),
-                                 env.get('POSTCARD_SOLAPI_QUOTA_REMAINING_FIELD', 'remaining'))
-    if remaining is not None and (remaining != int(remaining) or remaining > 2147483647):
-        remaining = None
-    queue.call('account', p_balance=balance, p_remaining=None if remaining is None else int(remaining))
+    total = quota_count(provider.account('/quota/v1/me', 'quota'))
+    # Only a separately verified contract can provide an actual remaining count.
+    path = env.get('POSTCARD_SOLAPI_QUOTA_PATH', '').strip()
+    field = env.get('POSTCARD_SOLAPI_QUOTA_REMAINING_FIELD', '').strip()
+    remaining = None
+    if path and field and field.split('.')[-1].lower() != 'quota':
+        remaining = quota_count(provider.account(path, field))
+    queue.call('account', p_balance=balance, p_remaining=remaining,
+               p_quota_total=total, p_expect_remaining=bool(path or field))
 
 
 def main():

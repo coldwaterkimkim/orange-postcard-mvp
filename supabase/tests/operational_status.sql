@@ -70,7 +70,7 @@ begin
     assert pg_temp.ops('{"filter":"unknown","offset":0}')->>'__error'='400';
     assert public.postcard_request('bridge','GET','/api/admin/operations','{}',null,null,'local')->>'__error'='401';
     assert public.postcard_sms_alerts(repeat('d',64)) ? 'worker';
-    update postcard.sms_health set heartbeat=now(),balance=100,remaining=1,checked_at=now();
+    update postcard.sms_health set heartbeat=now(),balance=100,remaining=1,checked_at=now(),balance_at=now(),remaining_at=now(),expect_remaining=true;
     assert not public.postcard_sms_alerts(repeat('d',64)) ? 'worker';
     assert public.postcard_sms_alerts(repeat('d',64)) ?& array['balance','quota'];
     insert into postcard.lookup_challenges values('slow','s','01000000000','local',postcard.now_ms(),5,'999999',null);

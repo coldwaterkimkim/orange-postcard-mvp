@@ -56,7 +56,12 @@ begin
     update postcard.lookup_challenges set code='',sendername='',remaining=0
         where issuedat<=stamp-180000 and code<>'';
     update postcard.sms_outbox q set state='expired',body=null,next_attempt=null,lease_until=null
-        where kind='otp' and state='queued' and (lease_until is null or lease_until<=now())
+        where kind='otp' and state in ('queued','held') and lease is null
+          and not exists (select from postcard.lookup_challenges c where c.id=q.ref and c.remaining>0
+                          and c.issuedat>stamp-180000);
+    -- Retire the secret even when a lost acknowledgement still needs reconciliation.
+    update postcard.sms_outbox q set body=null
+        where kind='otp' and lease is not null and body is not null
           and not exists (select from postcard.lookup_challenges c where c.id=q.ref and c.remaining>0
                           and c.issuedat>stamp-180000);
 end $$;

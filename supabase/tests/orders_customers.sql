@@ -117,7 +117,7 @@ begin
     assert pg_temp.rpc('GET','lookup/orders','{}',null,customer)#>>'{orders,0,fulfillmentStatus}'='shipped', 'Shared shipment status';
 
     state := pg_temp.rpc('POST',admin_path || '/answer','{"body":"시험 답변"}',null,admin);
-    assert state#>>'{inquiry,notificationStatus}'='sent', 'Answer registers durable message';
+    assert state#>>'{inquiry,notificationStatus}'='failed', 'Disabled queue keeps registration retryable';
     perform pg_temp.rpc('POST',admin_path || '/notify','{}',null,admin);
     assert pg_temp.rpc('POST',admin_path || '/answer','{"body":"다른 답변"}',null,admin)->>'__error'='409', 'Immutable answer';
     assert pg_temp.rpc('GET',customer_path,'{}',null,customer)#>>'{inquiry,reply,body}'='시험 답변', 'Customer can revisit answer';
@@ -131,7 +131,7 @@ reset role;
 do $$
 begin
     assert (select count(*) from postcard.order_approvals)=1, 'Exactly one approval';
-    assert (select count(*) from postcard.inquiry_answer_messages)=1, 'Exactly one answer event';
+    assert (select count(*) from postcard.inquiry_answer_messages)=0, 'No orphan answer event';
 end
 $$;
 rollback;

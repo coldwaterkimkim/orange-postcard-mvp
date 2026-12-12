@@ -41,7 +41,7 @@ declare
 begin
     assert (select count(*) from postcard.sms_outbox)=1,'mock order must not enqueue';
     job := public.postcard_sms_pull(token);
-    assert job->>'action'='send' and job->>'to'='01000000000' and job->>'text' like '%/my-postcards/#r=%';
+    assert job->>'action'='prepare' and job->>'to'='01000000000' and job->>'text' like '%/my-postcards/#r=%';
     id := job->>'id';
     assert public.postcard_sms_pull(token) is null;
     perform pg_temp.manage('{"action":"pause","kind":"paid"}');
@@ -66,6 +66,7 @@ begin
     assert pg_temp.manage(payload)->>'__error'='409';
     retry := public.postcard_sms_pull(token);
     assert retry->>'action'='retry' and retry->>'journalId'<>job->>'journalId';
+    assert public.postcard_sms_confirm(token,id,(retry->>'lease')::uuid)->>'send'='true';
     perform public.postcard_sms_ack(token,id,(retry->>'lease')::uuid,'accepted','M200000000000');
     perform public.postcard_sms_ack(token,id,(retry->>'lease')::uuid,'failed');
     assert exists(select from postcard.sms_outbox where state='accepted' and body is null);
@@ -79,9 +80,25 @@ begin
     select * into item from postcard.sms_outbox limit 1;
     perform public.postcard_sms_account(token,10,200);
     assert postcard.sms_budget(item,now(),49.5)='balance';
+    update postcard.sms_health set balance_at=now()-interval '20 minutes';
+    perform public.postcard_sms_account(token,null,200);
+    assert postcard.sms_budget(item,now(),49.5)='balance';
+    assert exists(select from postcard.sms_health where balance=10 and balance_failed_at is not null
+        and balance_at=now()-interval '20 minutes');
+    assert postcard.sms_system()->>'balance' is null and postcard.sms_system()->>'remaining'='200';
     perform public.postcard_sms_account(token,10000,0);
     assert postcard.sms_budget(item,now(),49.5)='quota';
     perform public.postcard_sms_account(token,null,null);
+    assert postcard.sms_budget(item,now(),49.5)='quota';
+    assert postcard.sms_system()->>'remaining' is null and postcard.sms_system()->'alerts' ? 'account';
+    perform public.postcard_sms_account(token,10000,200,2);
+    assert postcard.sms_budget(item,now(),49.5)='quota';
+    perform public.postcard_sms_account(token,10000,null,null,false);
+    assert postcard.sms_budget(item,now(),49.5)='quota';
+    perform public.postcard_sms_account(token,10000,null,3,false);
+    assert postcard.sms_budget(item,now(),49.5) is null;
+    assert postcard.sms_system()->>'remaining' is null and postcard.sms_system()->>'quotaTotal'='3'
+        and postcard.sms_system()->>'reservedToday'='2' and not postcard.sms_system()->'alerts' ? 'account';
     update postcard.sms_attempts set estimated=400 where attempt=2;
     assert postcard.sms_budget(item,now(),49.5)='order_cost';
     update postcard.sms_attempts set estimated=1000,order_ref=null where attempt=2;

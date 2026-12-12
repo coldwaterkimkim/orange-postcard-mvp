@@ -90,6 +90,7 @@ begin
     end loop;
     result := public.postcard_sms_ack(token,event->>'id',gen_random_uuid(),'unknown');
     if (result->>'ok')::boolean then raise exception 'Wrong lease approved'; end if;
+    assert public.postcard_sms_confirm(token,event->>'id',(event->>'lease')::uuid)->>'send'='true';
     perform public.postcard_sms_ack(token,event->>'id',(event->>'lease')::uuid,'accepted','M123456789');
     perform public.postcard_sms_ack(token,event->>'id',(event->>'lease')::uuid,'accepted','M123456789');
     loop

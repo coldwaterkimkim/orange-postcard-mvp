@@ -72,19 +72,23 @@ create function postcard.sms_system() returns jsonb
 language sql stable set search_path=pg_catalog,postcard,pg_temp as $$
     with health as (
         select *,coalesce(heartbeat<=now()-interval '60 seconds',true) as offline,
-            coalesce(checked_at<=now()-interval '15 minutes',true) as stale
+            balance_failed_at is null and balance_at>now()-interval '15 minutes' as balance_ok,
+            expect_remaining and remaining_failed_at is null and remaining_at>now()-interval '15 minutes' as remaining_ok,
+            quota_failed_at is null and quota_at>now()-interval '15 minutes' as quota_ok
         from sms_health
     ), backlog as (
         select min(created_at) as oldest,min(created_at) filter(where kind='otp') as otp,
             count(*) as n,coalesce(sum(case when kind='otp' then 19.8 else 49.5 end),0) as estimate
         from ops_messages where state in ('queued','held')
     ), cost as (
-        select coalesce(sum(estimated),0) as total from sms_attempts where reserved_at>=sms_day(now())
+        select coalesce(sum(estimated),0) as total,count(*) as reserved_today
+        from sms_attempts where reserved_at>=sms_day(now()) and state<>'cancelled'
     )
     select jsonb_build_object(
         'local',false,'enabled',exists(select from settings where key='sms_enabled' and value='1'),
         'heartbeat',heartbeat,'checkedAt',checked_at,'paused',paused,
-        'balance',case when not stale then balance end,'remaining',case when not stale then remaining end,
+        'balance',case when balance_ok then balance end,'remaining',case when remaining_ok then remaining end,
+        'quotaTotal',case when quota_ok then quota_total end,'reservedToday',reserved_today,
         'cost',total,'dailyCap',15000,
         'oldestSeconds',coalesce(greatest(0,floor(extract(epoch from now()-oldest))),0),
         'backupAt',(select case when value ~ '^[0-9]{13}$' then to_timestamp(value::bigint/1000.0) end from settings
@@ -92,9 +96,10 @@ language sql stable set search_path=pg_catalog,postcard,pg_temp as $$
         'alerts',array_remove(array[
             case when offline then 'worker' end,
             case when otp<=now()-interval '30 seconds' then 'otp' end,
-            case when stale or balance is null or remaining is null then 'account' end,
-            case when not stale and balance<greatest(1000,estimate) then 'balance' end,
-            case when not stale and remaining<greatest(20,n) then 'quota' end,
+            case when balance_ok is not true or quota_ok is not true
+                or (expect_remaining and remaining_ok is not true) then 'account' end,
+            case when balance<greatest(1000,estimate) then 'balance' end,
+            case when remaining<greatest(20,n) or quota_total-reserved_today<greatest(20,n) then 'quota' end,
             case when total+estimate>=15000 then 'budget' end,
             case when exists(select from ops_messages where state in ('failed','unknown')) then 'failure' end
         ],null)

@@ -13,6 +13,9 @@ create index sms_open on postcard.sms_outbox (state,kind,created_at)
 create table postcard.sms_health(
     singleton boolean primary key default true check (singleton),
     heartbeat timestamptz, checked_at timestamptz, balance numeric, remaining integer,
+    balance_at timestamptz, balance_failed_at timestamptz,
+    expect_remaining boolean not null default false, remaining_at timestamptz, remaining_failed_at timestamptz,
+    quota_total integer, quota_at timestamptz, quota_failed_at timestamptz,
     paused text[] not null default '{}'
 );
 insert into postcard.sms_health default values;
@@ -20,6 +23,7 @@ create table postcard.sms_attempts(
     event_id text not null, attempt integer not null, kind text not null,
     phone_hash text not null, order_ref text, reserved_at timestamptz not null,
     estimated numeric(8,1) not null, state text not null, provider_status text, message_id text,
+    approved_at timestamptz,
     primary key(event_id,attempt)
 );
 create index sms_estimate_time on postcard.sms_attempts(reserved_at);
@@ -118,41 +122,83 @@ language sql set search_path='' as $$
         where id=q.id
 $$;
 
+-- Reuse the unique event only after a correction and with a complete history
+-- proving no send was authorized. Legacy, uncertain and delivered events stay put.
+create function postcard.restore_unsent_address_sms() returns trigger
+language plpgsql set search_path=pg_catalog,postcard,pg_temp as $$
+begin
+    update sms_outbox q set state='queued',reason=null,body=sms_text('address',new.orderid),
+        next_attempt=now(),reserved_at=null
+    where q.kind='address' and q.ref=new.orderid and q.state='expired' and q.reason='ineligible'
+      and q.lease is null and q.lease_until is null and q.reported_at is null
+      and q.message_id is null and q.provider_status is null and q.candidate_id is null
+      and exists(select from address_events where orderid=new.orderid and kind='reissue')
+      and q.attempts=(select count(*) from sms_attempts a where a.event_id=q.id
+                      and a.state='cancelled' and a.approved_at is null)
+      and exists(select from settings where key='sms_enabled' and value='1')
+      and coalesce(sms_stop(q,clock_timestamp()),'ok') in ('ok','paused');
+    return new;
+end $$;
+revoke all on function postcard.restore_unsent_address_sms() from public,anon,authenticated,service_role;
+create trigger restore_unsent_address_sms after insert on postcard.addresses
+    for each row execute function postcard.restore_unsent_address_sms();
+
 -- Upper bounds include uncertain and failed attempts, not only successful receipts.
 -- Cost units are won including VAT. Serialize reservations across all worker processes.
 create function postcard.sms_budget(q postcard.sms_outbox, stamp timestamptz, cost numeric) returns text
 language plpgsql set search_path = pg_catalog,postcard,pg_temp as $$
-declare h sms_health; today numeric; per_phone numeric; per_kind integer; recent numeric; used integer;
+declare
+    h sms_health; today numeric; per_phone numeric; per_kind integer;
+    recent numeric; used integer; daily_count integer;
+    midnight timestamptz := sms_day(stamp);
 begin
     select * into h from sms_health;
-    select coalesce(sum(estimated),0),
-        coalesce(sum(estimated) filter(where phone_hash=customer_digest(q.phone)),0),
+    select coalesce(sum(estimated) filter(where reserved_at>=midnight),0),
+        coalesce(sum(estimated) filter(where reserved_at>=midnight and phone_hash=customer_digest(q.phone)),0),
         count(*) filter(where kind=q.kind and reserved_at>stamp-interval '1 minute'),
-        coalesce(sum(estimated) filter(where reserved_at>=h.checked_at),0),
-        count(*) filter(where reserved_at>=h.checked_at)
-    into today,per_phone,per_kind,recent,used from sms_attempts where reserved_at>=sms_day(stamp);
+        coalesce(sum(estimated) filter(where state='reserved' or coalesce(approved_at,reserved_at)>=h.balance_at),0),
+        count(*) filter(where state='reserved' or coalesce(approved_at,reserved_at)>=h.remaining_at),
+        count(*) filter(where reserved_at>=midnight)
+    into today,per_phone,per_kind,recent,used,daily_count from sms_attempts
+    where state<>'cancelled' and reserved_at>=least(midnight,h.balance_at,h.remaining_at,stamp)-interval '1 minute'
+      and not (event_id=q.id and attempt=q.attempts and state='reserved');
     if q.kind not in ('otp','reply') and
-        (select coalesce(sum(estimated),0) from sms_attempts where order_ref=q.ref)+cost>396 then return 'order_cost'; end if;
+        (select coalesce(sum(estimated),0) from sms_attempts where order_ref=q.ref
+            and not (event_id=q.id and attempt=q.attempts and state='reserved'))+cost>396 then return 'order_cost'; end if;
     if per_phone+cost>990 then return 'phone_cost'; end if;
     if today+cost>15000 then return 'daily_cost'; end if;
     if per_kind>=30 then return 'burst'; end if;
-    if h.checked_at>stamp-interval '15 minutes' then
-        if h.balance<recent+cost then return 'balance'; end if;
-        if h.remaining<=used then return 'quota'; end if;
-    end if;
+    -- A failed or stale reading never clears a known shortage.
+    if h.balance<recent+cost then return 'balance'; end if;
+    if h.remaining<=used or h.quota_total<=daily_count then return 'quota'; end if;
     return null;
 end $$;
 
-create function public.postcard_sms_account(p_token text, p_balance numeric, p_remaining integer)
+create function public.postcard_sms_account(p_token text, p_balance numeric, p_remaining integer,
+        p_quota_total integer default null, p_expect_remaining boolean default true)
 returns jsonb language plpgsql security definer set search_path='' as $$
 begin
     perform postcard.require_sms_worker(p_token);
-    if p_balance<0 or p_balance>1e10 or p_remaining<0 then raise exception 'Invalid account snapshot'; end if;
-    update postcard.sms_health set balance=p_balance,remaining=p_remaining,checked_at=now();
+    if p_balance<0 or p_balance>1e10 or p_remaining<0 or p_quota_total<0 then
+        raise exception 'Invalid account snapshot';
+    end if;
+    update postcard.sms_health set
+        balance=coalesce(p_balance,balance),
+        balance_at=case when p_balance is not null then now() else balance_at end,
+        balance_failed_at=case when p_balance is null then now() end,
+        expect_remaining=coalesce(p_expect_remaining,true),
+        remaining=coalesce(p_remaining,remaining),
+        remaining_at=case when p_remaining is not null then now() else remaining_at end,
+        remaining_failed_at=case when p_remaining is null and p_expect_remaining then now() end,
+        quota_total=coalesce(p_quota_total,quota_total),
+        quota_at=case when p_quota_total is not null then now() else quota_at end,
+        quota_failed_at=case when p_quota_total is null then now() end,
+        checked_at=case when p_balance is not null and (p_remaining is not null or p_quota_total is not null)
+                        then now() else checked_at end;
     return '{"ok":true}'::jsonb;
 end $$;
-revoke all on function public.postcard_sms_account(text,numeric,integer) from public,anon,authenticated,service_role;
-grant execute on function public.postcard_sms_account(text,numeric,integer) to anon;
+revoke all on function public.postcard_sms_account(text,numeric,integer,integer,boolean) from public,anon,authenticated,service_role;
+grant execute on function public.postcard_sms_account(text,numeric,integer,integer,boolean) to anon;
 
 create or replace function public.postcard_sms_pull(p_token text, p_probe boolean default false)
 returns jsonb language plpgsql security definer set search_path = pg_catalog,postcard,pg_temp as $$
@@ -178,8 +224,15 @@ begin
     loop
         if job.state='accepted' then action := 'receipt';
         elsif job.state='unknown' then action := 'match';
-        elsif job.lease is not null then action := 'recover';
+        elsif job.lease is not null and not exists (
+            select from sms_attempts a where a.event_id=job.id and a.attempt=job.attempts
+              and a.state='reserved' and a.approved_at is null
+        ) then action := 'recover';
         else
+            if job.lease is not null then
+                update sms_attempts set state='cancelled',estimated=0
+                    where event_id=job.id and attempt=job.attempts;
+            end if;
             why := sms_stop(job,clock_timestamp());
             cost := case when job.kind='otp' then 19.8 else 49.5 end;
             if why is null then why := sms_budget(job,now(),cost); end if;
@@ -192,7 +245,7 @@ begin
                 continue;
             end if;
             job.attempts := job.attempts+1;
-            action := case when job.attempts=1 then 'send' else 'retry' end;
+            action := case when job.attempts=1 then 'prepare' else 'retry' end;
             insert into sms_attempts(event_id,attempt,kind,phone_hash,order_ref,reserved_at,estimated,state)
               values(job.id,job.attempts,job.kind,customer_digest(job.phone),
                      case when job.kind not in ('otp','reply') then job.ref end,now(),cost,'reserved');
@@ -202,7 +255,7 @@ begin
         end if;
         update sms_outbox set lease=claim,lease_until=now()+interval '60 seconds' where id=job.id;
         return jsonb_build_object('id',job.id,'lease',claim,'action',action,'journalId',sms_journal(job)) ||
-            case when action in ('send','retry') then jsonb_build_object('to',job.phone,'text',content)
+            case when action in ('prepare','retry') then jsonb_build_object('to',job.phone,'text',content)
                  when action in ('receipt','match') then jsonb_build_object('messageId',coalesce(job.candidate_id,job.message_id))
                  else '{}'::jsonb end;
     end loop;
@@ -216,14 +269,21 @@ begin
     perform require_sms_worker(p_token);
     select * into job from sms_outbox where id=p_id and lease=p_lease and state='queued'
         and lease_until>clock_timestamp() for update;
-    if not found then return '{"send":false}'::jsonb; end if;
+    if not found or not exists(select from sms_attempts where event_id=job.id and attempt=job.attempts
+        and state='reserved' and approved_at is null) then return '{"send":false}'::jsonb; end if;
     why := sms_stop(job,clock_timestamp());
+    -- Account limits can change after pull. Exclude this reservation when checking it again.
+    if why is null then
+        why := sms_budget(job,now(),case when job.kind='otp' then 19.8 else 49.5 end);
+    end if;
     if why is null and job.body is distinct from sms_text(job.kind,job.ref) then why := 'changed'; end if;
     if why is not null then
         update sms_attempts set state='cancelled',estimated=0 where event_id=job.id and attempt=job.attempts;
         perform sms_hold(job,why);
         return '{"send":false}'::jsonb;
     end if;
+    update sms_attempts set approved_at=clock_timestamp(),state='approved'
+        where event_id=job.id and attempt=job.attempts;
     return '{"send":true}'::jsonb;
 end $$;
 revoke all on function public.postcard_sms_confirm(text,text,uuid) from public,anon,authenticated,service_role;
@@ -238,6 +298,8 @@ begin
     select * into job from sms_outbox where id=p_id and lease=p_lease for update;
     if not found then return '{"ok":false}'::jsonb; end if;
     if job.lease_until is null then return '{"ok":true}'::jsonb; end if;
+    if job.state='queued' and exists(select from sms_attempts where event_id=job.id
+        and attempt=job.attempts and approved_at is null) then return '{"ok":false}'::jsonb; end if;
     if p_state is null or p_state not in ('accepted','unknown','failed','delivered') or
        (p_message_id is not null and p_message_id !~ '^M[A-Za-z0-9_-]{8,95}$') or
        (p_status_code is not null and p_status_code !~ '^[0-9]{4}$') or
@@ -322,8 +384,7 @@ begin
         insert into inquiry_answer_messages(inquiryid,phone,fromphone,createdat)
             values (item.id,item.senderphone,(select value from settings where key='sms_from'),now_ms())
             on conflict (inquiryid) do nothing;
-        if exists(select from settings where key='sms_enabled' and value='1')
-           and not exists(select from sms_outbox where kind='reply' and ref=item.id) then
+        if not exists(select from sms_outbox where kind='reply' and ref=item.id and phone=item.senderphone) then
             raise exception 'No durable SMS event';
         end if;
         update inquiry_replies set notificationstatus='sent' where inquiryid=item.id;
