@@ -102,7 +102,8 @@ begin
     assert pg_temp.rpc('GET',customer_path,'{}',share)->>'__error'='401', 'Address link cannot read inquiry';
     assert pg_temp.rpc('POST','address','{"postcode":"00000","baseAddress":"시험로","detailAddress":""}',share)
         ='{"registered":true}'::jsonb, 'Register using recipient link';
-    assert pg_temp.rpc('GET','address','{}',share)='{"registered":true}'::jsonb, 'No address exposure on revisit';
+    assert pg_temp.rpc('GET','address','{}',share)=jsonb_build_object('registered',true,
+        'analyticsKey',state->>'analyticsKey','shareKey',state->>'shareKey'), 'No address exposure on revisit';
     assert pg_temp.rpc('GET','lookup/orders','{}',null,customer)#>>'{orders,0,fulfillmentStatus}'='ready_to_produce', 'Customer order list';
 
     assert pg_temp.rpc('GET','admin/orders','{}',null,customer)->>'__error'='401', 'Check admin session';

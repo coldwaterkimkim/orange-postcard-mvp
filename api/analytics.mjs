@@ -42,9 +42,8 @@ export function analyticsHandler({ env = process.env, sanitize, send } = {}) {
             const config = captureConfig(env);
             const { traffic_type, environment } = body.properties;
             if (!config || env.VERCEL_ENV !== 'production' ||
-                (environment && environment !== 'production') ||
-                (traffic_type && traffic_type !== 'customer') ||
-                /bot\b|crawler|spider|kakaotalk-scrap|headless/i.test(headers['user-agent'] || '')) return finish(202);
+                environment !== 'production' || traffic_type !== 'customer' ||
+                /bot\b|crawler|spider|kakaotalk-scrap|kakaostory-scrap|facebookexternalhit|preview\/|slurp|headless/i.test(headers['user-agent'] || '')) return finish(202);
             await capture(config, item, 'browser', send);
             return finish(202);
         } catch (error) {

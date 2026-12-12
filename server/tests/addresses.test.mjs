@@ -22,15 +22,15 @@ test('only a paid owner gets a persistent link restricted to that order’s addr
     await app.pay(buyer.ownerToken, 'approve');
     const paid = (await app.call('/api/order', { token: buyer.ownerToken })).body;
     assert.equal(paid.receiverName, receiverName);
-    const { shareToken } = paid;
+    const { shareToken, analyticsKey, shareKey } = paid;
     assert.match(shareToken, /^[0-9a-f]{64}$/);
     assert.notEqual(shareToken, buyer.ownerToken);
     assert.equal((await app.call('/api/order', { token: shareToken })).status, 404);
     assert.equal((await app.pay(shareToken, 'approve')).status, 404);
     assert.equal((await app.call('/api/address', { token: shareToken, body: { ...sample, orderId: other.orderId } })).status, 400);
-    assert.deepEqual((await app.call('/api/address', { token: buyer.ownerToken })).body, { registered: false, senderName: '보낸분' });
+    assert.deepEqual((await app.call('/api/address', { token: buyer.ownerToken })).body, { registered: false, senderName: '보낸분', analyticsKey, shareKey });
     for (const path of ['/api/address', '/api/gift-address']) {
-        assert.deepEqual(await app.call(path, { token: shareToken }), { status: 200, body: { registered: false, senderName: '보낸분' } });
+        assert.deepEqual(await app.call(path, { token: shareToken }), { status: 200, body: { registered: false, senderName: '보낸분', analyticsKey, shareKey } });
     }
     await app.stop();
     await app.boot();
@@ -40,11 +40,13 @@ test('only a paid owner gets a persistent link restricted to that order’s addr
     assert.equal(updated.addressRegistered, true);
     assert.equal(updated.receiverName, receiverName);
     for (const path of ['/api/address', '/api/gift-address']) {
-        assert.deepEqual(await app.call(path, { token: shareToken }), { status: 200, body: { registered: true } });
+        assert.deepEqual(await app.call(path, { token: shareToken }), { status: 200, body: { registered: true, analyticsKey, shareKey } });
     }
-    assert.deepEqual((await app.call('/api/address', { token: buyer.ownerToken })).body, { registered: true });
+    assert.deepEqual((await app.call('/api/address', { token: buyer.ownerToken })).body, { registered: true, analyticsKey, shareKey });
     await app.pay(other.ownerToken, 'approve');
-    assert.deepEqual((await app.call('/api/address', { token: other.ownerToken })).body, { registered: false, senderName: '보낸분' });
+    const otherOrder = (await app.call('/api/order', { token: other.ownerToken })).body;
+    assert.deepEqual((await app.call('/api/address', { token: other.ownerToken })).body,
+        { registered: false, senderName: '보낸분', analyticsKey: otherOrder.analyticsKey, shareKey: otherOrder.shareKey });
 });
 
 test('simultaneous owner and shared submissions save only the first address and never return it', async t => {
@@ -71,7 +73,7 @@ test('simultaneous owner and shared submissions save only the first address and 
         assert.equal(stored[0].detailAddress, competing[winner].detailAddress);
     } finally { db.close(); }
     const state = (await app.call('/api/order', { token: ownerToken })).body;
-    assert.deepEqual(Object.keys(state).sort(), ['addressRegistered', 'amount', 'fulfillmentStatus', 'orderId', 'postcardNumber', 'receiverName', 'senderName', 'shareToken', 'status']);
+    assert.deepEqual(Object.keys(state).sort(), ['addressRegistered', 'amount', 'analyticsKey', 'fulfillmentStatus', 'orderId', 'postcardNumber', 'receiverName', 'senderName', 'shareKey', 'shareToken', 'status']);
     assert.match(state.postcardNumber.day, /^\d{4}-\d{2}-\d{2}$/);
     assert.equal(state.postcardNumber.sequence, 1);
     assert.equal(state.addressRegistered, true);
@@ -85,8 +87,9 @@ test('existing paid orders gain address access when upgrading a stage-one databa
     const db = new DatabaseSync(app.filename);
     try { db.exec('DROP TABLE addresses; DROP TABLE address_links'); } finally { db.close(); }
     await app.boot();
-    const { shareToken } = (await app.call('/api/order', { token: ownerToken })).body;
-    assert.deepEqual((await app.call('/api/address', { token: shareToken })).body, { registered: false, senderName: '보낸분' });
+    const paid = (await app.call('/api/order', { token: ownerToken })).body;
+    const { shareToken, analyticsKey, shareKey } = paid;
+    assert.deepEqual((await app.call('/api/address', { token: shareToken })).body, { registered: false, senderName: '보낸분', analyticsKey, shareKey });
 });
 
 test('postcode helper uses its own origin for localhost and LAN and serves two public files', async t => {
@@ -201,7 +204,7 @@ test('hold, resume and correction serialize stale link, stale producer and compe
     assert.equal((await submit(current.shareToken, updated)).status, 200);
     assert.equal((await submit(ownerToken, { ...updated, addressRevision: 4, submissionId: 'synthetic-submit-5678' })).status, 409);
     assert.equal((await submit(current.shareToken, { ...updated, detailAddress: '다른 주소' })).status, 409);
-    assert.deepEqual((await app.call('/api/address', { token: current.shareToken })).body, { registered: true });
+    assert.deepEqual((await app.call('/api/address', { token: current.shareToken })).body, { registered: true, analyticsKey: current.analyticsKey, shareKey: current.shareKey });
     assert.equal((await owner()).fulfillmentStatus, 'ready_to_produce');
     assert.equal((await op('produce')).status, 409);
     assert.equal((await op('produce', { addressRevision: 4 })).body.order.rework, 'envelope');

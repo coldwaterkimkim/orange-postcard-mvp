@@ -156,7 +156,8 @@ test('admin list and detail expose scoped fields and the four fulfillment stages
     assert.deepEqual(await ops(path + '/produce', {}), shipped);
     assert.equal((await owner()).body.fulfillmentStatus, 'shipped');
     assert.equal((await ops('/' + older.orderId)).body.order.fulfillmentStatus, 'ready_to_produce');
-    assert.deepEqual((await app.call('/api/address', { token: shareToken })).body, { registered: true });
+    const { analyticsKey, shareKey } = (await owner()).body;
+    assert.deepEqual((await app.call('/api/address', { token: shareToken })).body, { registered: true, analyticsKey, shareKey });
     const after = await app.call('/api/inbox');
     const shipments = after.body.messages.filter(message => message.type === 'shipped');
     assert.equal(shipments.length, 1);

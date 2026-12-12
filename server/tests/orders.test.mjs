@@ -26,7 +26,9 @@ test('concurrent checkout retries share one durable order and the server owns pr
     assert.equal((await app.call('/api/orders', { body: draft({ amount: 1 }) })).status, 400);
     const db = new DatabaseSync(app.filename, { readOnly: true });
     try { assert.equal(db.prepare('SELECT COUNT(*) AS n FROM orders').get().n, 1); } finally { db.close(); }
-    assert.deepEqual((await app.call('/api/order', { token: order.ownerToken })).body,
+    const { analyticsKey, ...state } = (await app.call('/api/order', { token: order.ownerToken })).body;
+    assert.match(analyticsKey, /^[a-f0-9-]{36}$/);
+    assert.deepEqual(state,
         { orderId: order.orderId, status: 'pending', amount: 3900, addressRegistered: false, fulfillmentStatus: null });
 });
 

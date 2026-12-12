@@ -157,7 +157,10 @@ async function api(req, res, path, store, auth, origin, tests) {
         }
     }
     const inquiry = /^\/api\/lookup\/inquiries\/([^/]+)$/.exec(path);
-    if (req.method === 'GET' && inquiry) return store.inquiries.detail(sessionToken(req), inquiry[1]);
+    if (req.method === 'GET' && inquiry) {
+        const detail = store.inquiries.detail(sessionToken(req), inquiry[1]);
+        return { inquiry: { ...detail.inquiry, analyticsKey: store.inquiryKey(inquiry[1]) } };
+    }
     if (req.method === 'POST' && path === '/api/lookup/logout') {
         store.lookup.logout(sessionToken(req));
         setSession(res, null, lookup);

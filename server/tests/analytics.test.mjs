@@ -8,7 +8,7 @@ const headers = { origin: 'https://orangepostcard.vercel.app', 'content-type': '
     cookie: 'postcard_lookup=do-not-forward', 'x-vercel-forwarded-for': '192.0.2.5' };
 const env = { POSTCARD_ANALYTICS_ENABLED: '1', POSTCARD_ANALYTICS_ENV: 'production',
     VERCEL_ENV: 'production', POSTCARD_POSTHOG_KEY: 'fixture' };
-const body = { event: 'landing_viewed', properties: { page: '/', message: '개인 편지', code: '012345', phone: '01000000000' },
+const body = { event: 'landing_viewed', properties: { page: '/', environment: 'production', traffic_type: 'customer', message: '개인 편지', code: '012345', phone: '01000000000' },
     distinct_id: randomUUID(), uuid: randomUUID() };
 const sanitize = (event, props) => props.page === '/' ? { page: '/' } : null;
 async function post(overrides = {}, request = {}) {
@@ -54,7 +54,7 @@ test('origin, traffic and independent kill switches gate screen egress, with opa
         assert.equal((await post({}, { headers: { ...headers, ...extra } })).sent.length, 0);
     }
     for (const traffic_type of ['internal', 'automation', 'admin']) {
-        assert.equal((await post({}, { body: { ...body, properties: { page: '/', traffic_type } } })).sent.length, 0);
+        assert.equal((await post({}, { body: { ...body, properties: { page: '/', environment: 'production', traffic_type } } })).sent.length, 0);
     }
     assert.equal((await post({}, { method: 'GET' })).code, 405);
     assert.equal((await post({}, { body: 'x'.repeat(8193) })).code, 413);

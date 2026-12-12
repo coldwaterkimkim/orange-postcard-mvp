@@ -72,7 +72,7 @@ test('schema upgrade retires previously mailed control links without rotating re
     assert.equal(detail.shareToken, shareToken);
     assert.equal(detail.ownerToken, undefined);
     assert.equal((await app.call('/api/address', { token: shareToken, body: address })).status, 200);
-    assert.deepEqual((await app.call('/api/address', { token: shareToken })).body, { registered: true });
+    assert.deepEqual((await app.call('/api/address', { token: shareToken })).body, { registered: true, analyticsKey: detail.analyticsKey, shareKey: detail.shareKey });
     await app.call('/api/lookup/logout', { headers, body: {} });
     assert.equal((await app.call('/api/lookup/order', { headers, token })).status, 401);
 });

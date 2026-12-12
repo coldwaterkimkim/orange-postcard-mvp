@@ -51,8 +51,10 @@ test('an authenticated sender with no orders can submit once, recover a lost res
     const detailPath = root + '/' + original.body.id;
     const saved = body.body.trim().replaceAll('\r\n', '\n');
     const createdAt = new Date(now).toISOString();
-    assert.deepEqual(await app.call(detailPath, { headers }), {
-        status: 200, body: { inquiry: { id: original.body.id, body: saved, status: 'pending', createdAt, relatedOrder: null, reply: null, replySmsEnabled: true } },
+    const detail = await app.call(detailPath, { headers });
+    assert.match(detail.body.inquiry.analyticsKey, /^[a-f0-9-]{36}$/);
+    assert.deepEqual(detail, {
+        status: 200, body: { inquiry: { analyticsKey: detail.body.inquiry.analyticsKey, id: original.body.id, body: saved, status: 'pending', createdAt, relatedOrder: null, reply: null, replySmsEnabled: true } },
     });
     assert.deepEqual((await app.call(root, { headers })).body, {
         inquiries: [{ id: original.body.id, status: 'pending', createdAt, preview: '첫 문의' }],

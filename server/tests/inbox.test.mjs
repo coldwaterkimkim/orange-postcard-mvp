@@ -82,7 +82,9 @@ test('preview eligibility follows payment and address registration, even for a p
     assert.equal((await preview('paid')).status, 400);
     assert.equal((await preview('shipped')).status, 409);
     assert.deepEqual(await preview('reminder'), { status: 200, body: { created: true } });
-    assert.deepEqual((await app.call('/api/address', { token: order.ownerToken })).body, { registered: false, senderName: '보낸분' });
+    const { analyticsKey, shareKey } = (await app.call('/api/order', { token: order.ownerToken })).body;
+    assert.deepEqual((await app.call('/api/address', { token: order.ownerToken })).body,
+        { registered: false, senderName: '보낸분', analyticsKey, shareKey });
     await app.call('/api/address', { token: order.ownerToken, body: address });
     assert.equal((await preview('reminder')).status, 409);
     assert.deepEqual(await preview('resend'), { status: 200, body: { created: true } });

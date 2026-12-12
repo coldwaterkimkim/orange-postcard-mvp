@@ -51,7 +51,9 @@ export async function screenEvent(body, sanitize) {
     const clean = sanitize(event, properties);
     if (!clean || typeof clean !== 'object' || Array.isArray(clean)) throw invalid();
     if (Object.keys(clean).some(key => key.startsWith('$') || ['__proto__', 'constructor', 'prototype'].includes(key))) throw invalid();
-    return { event, properties: clean, distinct_id, uuid, timestamp: new Date().toISOString() };
+    const occurred = Date.parse(clean.occurred_at);
+    const timestamp = Math.abs(Date.now() - occurred) < 86400000 ? new Date(occurred) : new Date();
+    return { event, properties: clean, distinct_id, uuid, timestamp: timestamp.toISOString() };
 }
 
 export function captureConfig(env) {

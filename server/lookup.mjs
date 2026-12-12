@@ -10,7 +10,7 @@ export const SESSION_SECONDS = 30 * 60;
 const sessionHash = token => createHash('sha256').update(token).digest('hex');
 const limitError = () => new HttpError(429, '요청이 많아요. 잠시 뒤 다시 시도해 주세요.');
 
-export function openLookup(db, clock, transaction, settleDue, smsFrom) {
+export function openLookup(db, clock, transaction, settleDue, smsFrom, recordResult) {
     db.exec(`
         CREATE TABLE IF NOT EXISTS lookup_challenges (
             id TEXT PRIMARY KEY, senderName TEXT NOT NULL, senderPhone TEXT NOT NULL,
@@ -104,9 +104,9 @@ export function openLookup(db, clock, transaction, settleDue, smsFrom) {
                     ON CONFLICT(peer) DO UPDATE SET attempts=attempts+1 WHERE attempts<30`).run(peer, now);
                 if (!budget.changes) throw limitError();
                 const row = challenge.get(challengeId, now - CODE_TTL);
-                if (!row) return;
-                if (!timingSafeEqual(Buffer.from(code), Buffer.from(row.code))) {
-                    db.prepare('UPDATE lookup_challenges SET remaining=remaining-1 WHERE id=?').run(challengeId);
+                if (!row || !timingSafeEqual(Buffer.from(code), Buffer.from(row.code))) {
+                    recordResult('verification_failed', { purpose: 'lookup', reason_code: 'invalid_or_expired' });
+                    if (row) db.prepare('UPDATE lookup_challenges SET remaining=remaining-1 WHERE id=?').run(challengeId);
                     return;
                 }
                 db.prepare('UPDATE lookup_challenges SET remaining=0 WHERE id=?').run(challengeId);
@@ -114,6 +114,7 @@ export function openLookup(db, clock, transaction, settleDue, smsFrom) {
                 const token = randomBytes(32).toString('hex');
                 db.prepare('INSERT INTO lookup_sessions(digest,senderName,senderPhone,expiresAt) VALUES (?,?,?,?)')
                     .run(sessionHash(token), row.senderName, row.senderPhone, now + SESSION_SECONDS * 1000);
+                recordResult('verification_succeeded', { purpose: 'lookup', duration: Math.max(0, Math.floor((now - row.issuedAt) / 1000)) });
                 return token;
             });
             // Reject outside the transaction so failed attempts count, including after a restart.

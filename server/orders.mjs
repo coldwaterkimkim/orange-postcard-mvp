@@ -1,4 +1,6 @@
 import { randomBytes, randomUUID } from 'node:crypto';
+import { openAnalytics } from './analytics-store.mjs';
+import { checkoutAnalytics, addressAnalytics } from './analytics.mjs';
 import { DatabaseSync } from 'node:sqlite';
 import { checkoutLifetime, paidLifetime, openOrderAccess } from './order-access.mjs';
 import { openLookup } from './lookup.mjs';
@@ -34,11 +36,12 @@ export function openStore(filename, clock = Date.now, smsFrom = null) {
         const addresses = openAddresses(db, clock, byOwner);
         const fulfillment = openFulfillment(db, clock, transaction);
         const inbox = openInbox(db, smsFrom);
-        const lookup = openLookup(db, clock, transaction, settleDue, smsFrom);
+        const lookup = openLookup(db, clock, transaction, settleDue, smsFrom, (...args) => analytics.record(...args));
         const inquiries = openInquiries(db, clock, lookup.withSender, settleDue, transaction, smsFrom);
         return { numbers, addresses, inbox, fulfillment, lookup, inquiries, byOwner };
     });
     const sms = transaction(() => openSmsControl(db, transaction));
+    const analytics = transaction(() => openAnalytics(db, clock));
     let timer;
 
     function transaction(fn) {
@@ -53,6 +56,11 @@ export function openStore(filename, clock = Date.now, smsFrom = null) {
         }
     }
 
+    function recipientInfo(token, state) {
+        const { orderId } = typeof token === 'object' ? byOwner(token) : db.prepare(`SELECT orderId FROM address_links WHERE shareToken=?
+            UNION ALL SELECT orderId FROM orders WHERE ownerToken=?`).get(token, token);
+        return { ...state, ...analytics.keys(orderId) };
+    }
     function markPaid(orderId) {
         const approvedAt = clock();
         db.prepare(`UPDATE orders SET status='paid', dueAt=NULL, paymentUpdatedAt=?,
@@ -90,7 +98,9 @@ export function openStore(filename, clock = Date.now, smsFrom = null) {
         inquiries,
         fulfillment,
         create(body) {
-            const input = orderInput(body);
+            const { analytics: ids, ...order } = body ?? {};
+            const input = orderInput(order);
+            const context = checkoutAnalytics(ids);
             return transaction(() => {
                 settleDue();
                 let row = db.prepare('SELECT * FROM orders WHERE requestId=?').get(input.requestId);
@@ -102,11 +112,11 @@ export function openStore(filename, clock = Date.now, smsFrom = null) {
                     if (!input.senderName) throw new HttpError(400, '보내는 분 이름을 입력해 주세요.');
                     const orderId = randomUUID();
                     const ownerToken = randomBytes(32).toString('hex');
-                    db.prepare(`INSERT INTO orders
+                    analytics.withContext(context, () => db.prepare(`INSERT INTO orders
                         (orderId,ownerToken,requestId,message,receiverName,receiverPhone,senderName,senderPhone,amount,status,createdAt,ownerExpiresAt,locator)
                         VALUES (?,?,?,?,?,?,?,?,?,'pending',?,?,lower(hex(randomblob(32))))`)
                         .run(orderId, ownerToken, input.requestId, input.message, input.receiverName,
-                            input.receiverPhone, input.senderName, input.senderPhone, AMOUNT, clock(), clock() + checkoutLifetime);
+                            input.receiverPhone, input.senderName, input.senderPhone, AMOUNT, clock(), clock() + checkoutLifetime));
                     row = byOwner(ownerToken);
                 }
                 if (!(row.ownerExpiresAt > clock())) throw new HttpError(409, '주문 권한이 만료됐어요. 내 엽서에서 확인해 주세요.');
@@ -117,14 +127,18 @@ export function openStore(filename, clock = Date.now, smsFrom = null) {
             return transaction(() => {
                 settleDue();
                 const { orderId, amount, status, receiverName, senderName } = byOwner(token);
-                if (status !== 'paid') return { orderId, amount, status, addressRegistered: false, fulfillmentStatus: null };
-                const order = { orderId, amount, status, receiverName, senderName, ...addresses.info(orderId) };
+                const keys = analytics.keys(orderId, status === 'paid');
+                if (status !== 'paid') return { orderId, amount, status, ...keys, addressRegistered: false, fulfillmentStatus: null };
+                const order = { orderId, amount, status, ...keys, receiverName, senderName, ...addresses.info(orderId) };
                 const number = numbers.get(orderId);
                 if (number) order.postcardNumber = { ...number };
                 return order;
             });
         },
-        giftAddress: addresses.giftAddress,
+        giftAddress(token) {
+            return transaction(() => recipientInfo(token, addresses.giftAddress(token)));
+        },
+        inquiryKey: analytics.inquiryKey,
         markRecipientLinkCopied(token, body) {
             fields(body, ['addressRevision']);
             return transaction(() => {
@@ -154,13 +168,16 @@ export function openStore(filename, clock = Date.now, smsFrom = null) {
         address(token) {
             return transaction(() => {
                 settleDue();
-                return addresses.state(token);
+                return recipientInfo(token, addresses.state(token));
             });
         },
         registerAddress(token, body) {
             return transaction(() => {
                 settleDue();
-                return addresses.register(token, body);
+                const { analytics: ids, ...data } = body ?? {};
+                const actor = typeof token === 'object' ? 'verified_sender' :
+                    db.prepare('SELECT 1 FROM address_links WHERE shareToken=?').get(token) ? 'recipient_link' : 'sender';
+                return analytics.withContext({ ...addressAnalytics(ids), actor }, () => addresses.register(token, data));
             });
         },
         applyPaymentResult(token, { status, dueAt }) {

@@ -79,7 +79,7 @@ test('only local operators can answer; the customer sees one immutable reply and
     const second = await create(app, other); // Same clock tick: insertion order breaks the tie.
     now += 1000;
     const third = await create(app, customer);
-    const customerDetail = (await app.call(customerApi + '/' + id, { headers: customer })).body.inquiry;
+    const { analyticsKey, ...customerDetail } = (await app.call(customerApi + '/' + id, { headers: customer })).body.inquiry;
     assert.deepEqual((await app.call(path, { headers: admin })).body.inquiry,
         { ...customerDetail, ...sender, notificationStatus: null });
     assert.deepEqual(Object.keys(customerDetail.relatedOrder).sort(),
@@ -120,7 +120,7 @@ test('only local operators can answer; the customer sees one immutable reply and
     assert.equal(finalQueue[2].notificationStatus, 'sent');
     const detail = customerApi + '/' + id;
     assert.deepEqual((await app.call(detail, { headers: customer })).body.inquiry,
-        { ...customerDetail, status: 'answered', reply: winner.reply });
+        { ...customerDetail, analyticsKey, status: 'answered', reply: winner.reply });
     assert.equal((await app.call(detail)).status, 401);
     assert.equal((await app.call(detail, { headers: admin })).status, 401);
     assert.equal((await app.call(detail, { headers: other })).status, 404);

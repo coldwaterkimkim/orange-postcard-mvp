@@ -36,7 +36,7 @@ test('only the paid owner can acknowledge a copy; retries change just that order
     assert.deepEqual(await order(app, buyer.ownerToken), { ...before, recipientLinkCopied: true });
     assert.deepEqual(await order(app, other.ownerToken), otherBefore);
     for (const path of ['/api/address', '/api/gift-address']) {
-        assert.deepEqual(await app.call(path, { token: before.shareToken }), { status: 200, body: { registered: false, senderName: '보낸분' } });
+        assert.deepEqual(await app.call(path, { token: before.shareToken }), { status: 200, body: { registered: false, senderName: '보낸분', analyticsKey: before.analyticsKey, shareKey: before.shareKey } });
     }
     assert.deepEqual(await app.call('/api/inbox'), inboxBefore);
     await app.stop();
@@ -71,7 +71,8 @@ test('legacy links retain their data; copies before or after address registratio
     assert.deepEqual(await order(app, buyer.ownerToken), { ...before, addressRegistered: true,
         fulfillmentStatus: 'ready_to_produce', recipientLinkCopied: true });
     for (const path of ['/api/address', '/api/gift-address']) {
-        assert.deepEqual(await app.call(path, { token: before.shareToken }), registered);
+        assert.deepEqual(await app.call(path, { token: before.shareToken }),
+            { status: 200, body: { registered: true, analyticsKey: before.analyticsKey, shareKey: before.shareKey } });
     }
     const [addressMessage, ...previous] = (await app.call('/api/inbox')).body.messages;
     assert.equal(addressMessage.type, 'address');
