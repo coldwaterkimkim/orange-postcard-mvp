@@ -3,9 +3,9 @@ import { basename } from 'node:path';
 import { PREVIEW_APP_ORIGIN as origin } from '../mock/preview-origins.mjs';
 import { homeMetadata } from './site-metadata.mjs';
 import { withCustomerFooter } from './customer-footer.mjs';
-import { assertMockBuild } from '../server/sales-policy.mjs';
+import { assertSalesBuild } from '../server/sales-policy.mjs';
 
-assertMockBuild();
+assertSalesBuild();
 
 // Publish only the files served by the two pages.
 const publicFiles = [

@@ -3,7 +3,8 @@ import { join, relative, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { build } from 'esbuild';
 import { PREVIEW_APP_ORIGIN } from '../mock/preview-origins.mjs';
-import { assertMockBuild } from '../server/sales-policy.mjs';
+import { assertSalesBuild, isMockProvider } from '../server/sales-policy.mjs';
+import { captureConfig } from '../server/analytics.mjs';
 
 const overlay = 'dist-dev';
 
@@ -18,14 +19,21 @@ function cloudPage(html, file) {
             throw new Error('Expected a local external script in ' + file);
         }
     }
+    const paid = !isMockProvider();
+    const collect = paid && !file.startsWith('admin/') && process.env.VERCEL_ENV === 'production' &&
+        captureConfig(process.env);
+    const tags = '<meta name="postcard-runtime" content="cloud">' +
+        (paid ? '<meta name="postcard-payment" content="payapp">' : '') +
+        (collect ? '<meta name="postcard-analytics" content="production">' : '');
     return html.replaceAll('__POSTCARD_PREVIEW_ORIGIN__', PREVIEW_APP_ORIGIN)
-        .replace('<meta name="postcard-analytics" content="test">', '')
-        .replace(/<\/head>/i, '<meta name="postcard-runtime" content="cloud"></head>');
+        .replace(/<meta name="postcard-analytics" content="[^"]*">/g, '')
+        .replace('개발용 결제창 ·', paid ? '결제 확인 ·' : '모의 결제 ·')
+        .replace(/<\/head>/i, tags + '</head>');
 }
 
 // Run after build and build:dev. Never publish local test tools or the old static writer.
 export async function buildPublic(output) {
-    assertMockBuild();
+    assertSalesBuild();
     await cp(overlay, output, {
         recursive: true,
         filter: path => relative(overlay, path).split(sep)[0] !== 'inbox',

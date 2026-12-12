@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { readFileSync } from 'node:fs';
 import { chromium, webkit } from 'playwright';
 import { expect } from 'playwright/test';
 import { customerPolicy } from '../mock/customer-policy.mjs';
@@ -8,18 +9,99 @@ import { withCustomerFooter } from './customer-footer.mjs';
 
 const topics = ['개인정보 처리방침', '배송·취소·환불', '이용약관', '사업자 정보'];
 
-test('홈 푸터는 네 가지 안내를 순서대로 표시하고 보관 기간이나 청약철회 제한을 확약하지 않는다', () => {
+test('홈 푸터 네 항목은 판매 전 초안이며, 최초 주문과 재조회·모의 결제와 페이앱을 구분한다', () => {
     const notices = customerPolicy();
     assert.deepEqual(notices.map(item => item.title), topics);
-    const text = notices.flatMap(item => item.paragraphs).join(' ');
-    assert.match(text, /언제까지 보관/);
-    assert.match(text, /통신판매업 신고/);
-    assert.match(text, /손으로 옮겨/);
-    assert.match(text, /편지 원문과 주소/);
-    assert.doesNotMatch(text, /환불 불가|철회 불가|취소 불가|동의한 것으로|\d+일/);
-    const footer = withCustomerFooter('<!-- customer-notices -->');
+    for (const item of notices) assert.match(item.paragraphs[0], /초안|확정 전/);
+    const [privacy, shipping, terms] = notices.map(item => item.paragraphs.join(' '));
+    assert.match(terms, /휴대전화 인증 없이 주문/);
+    assert.match(terms, /내 엽서 확인하기.*본인 확인/);
+    assert.match(terms, /모의 결제.*청구되지 않아요.*모의 승인 후에도.*발송될 수 있어요/);
+    assert.match(terms, /페이앱 결제창/);
+    assert.match(privacy, /마지막으로 본문을 수정한 뒤 최대 24시간/);
+    assert.match(privacy, /편지 원문과 주소를 언제까지 보관.*확정 전/);
+    assert.match(privacy, /손으로 옮겨/);
+    for (const partner of ['솔라피', '페이앱', 'PostHog']) assert.ok(privacy.includes(partner));
+    assert.match(shipping, /주문제작이라는 이유만으로 철회가 제한되지는 않아요/);
+    assert.match(shipping, /반송·분실/);
+    assert.match(shipping, /제안 단계/);
+    assert.match(shipping, /국내 우편료 포함 3,900원/);
+    assert.match(shipping, /주소 등록 후 1~2영업일.*제작.*발송.*목표.*우편 배달.*별도/);
+    assert.match(shipping, /잘못 제작.*재발송 비용은 저희가 부담/);
+    assert.match(shipping, /원래 결제 수단.*취소.*결제사에 요청/);
+    assert.match(shipping, /1:1 문의.*본인 확인 후.*관련 엽서.*선택.*주문번호를 직접 적지 않아도/);
+    assert.match(shipping, /환급 기한.*3영업일/);
+    assert.doesNotMatch(shipping, /환불 불가|철회 불가|취소 불가|동의한 것으로/);
+
+    const footer = withCustomerFooter('<!-- customer-notices -->', { env: {} });
     for (const topic of topics) assert.ok(footer.includes('<summary>' + topic + '</summary>'));
     assert.doesNotMatch(footer, /\/inquiries\//);
+});
+
+test('판매자 정보는 공개용 여섯 항목만 사용하며 누락된 값과 운영자를 구분한다', () => {
+    const sellerText = seller => customerPolicy(seller).find(item => item.id === 'seller').paragraphs.join('\n');
+    const initial = sellerText();
+    assert.match(initial, /서비스명 · 오렌지포스트카드/);
+    assert.match(initial, /운영자 · 김찬수/);
+    assert.match(initial, /통신판매업 신고 · 신고 대상 여부 확인 중/);
+    assert.match(initial, /1:1 문의/);
+    assert.doesNotMatch(initial, /대표자 · 김찬수|@|\d{2,3}-\d{2,4}-\d{4}/);
+    assert.equal(sellerText(null), initial);
+    assert.equal(sellerText({ company: '  ', registration: 123, report: null, phone: {}, email: ['비공개'] }), initial);
+    assert.equal(sellerText(Object.create({ address: '비공개' })), initial);
+    const supplied = sellerText({
+        company: '  예시상호  ', registration: '예시등록', report: '예시신고', address: '예시사업장',
+        phone: '예시대표번호', email: 'support@example.invalid', personalPhone: '비공개', home: '비공개',
+    });
+    for (const line of ['상호 · 예시상호', '사업자등록번호 · 예시등록', '통신판매업 신고 · 예시신고',
+        '사업장 주소 · 예시사업장', '고객 문의 전화 · 예시대표번호', '고객 문의 이메일 · support@example.invalid']) {
+        assert.ok(supplied.split('\n').includes(line));
+    }
+    assert.match(supplied, /초안/);
+    assert.doesNotMatch(supplied, /공개 정보 준비 중|신고 대상 여부 확인 중|비공개/);
+    assert.equal(sellerText(), initial);
+});
+
+const paidEnv = {
+    POSTCARD_PAYMENT_PROVIDER: 'payapp', POSTCARD_POLICY_APPROVED: '1',
+    PAYAPP_USERID: 'private-test-user', PAYAPP_LINKKEY: 'private-test-key',
+    PAYAPP_LINKVAL: 'private-test-link', PAYAPP_REQUESTKEY: 'private-test-request',
+    POSTCARD_SELLER_COMPANY: '예시상호 <공개> $&', POSTCARD_SELLER_REGISTRATION: '예시등록',
+    POSTCARD_SELLER_REPORT: '예시신고', POSTCARD_SELLER_ADDRESS: '예시사업장',
+    POSTCARD_SELLER_PHONE: '예시대표번호', POSTCARD_SELLER_EMAIL: 'support@example.invalid',
+};
+
+test('홈 푸터는 승인과 페이앱 설정, 여섯 공개값이 모두 있을 때만 판매용 안내를 보여 준다', () => {
+    const home = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+    const footer = home.match(/<footer class="policy-footer">[\s\S]*?<\/footer>/)[0];
+    const render = env => withCustomerFooter(footer, { inquiries: true, env });
+    const paid = render(paidEnv);
+    assert.doesNotMatch(paid, /판매 준비|판매 전|초안|확정 전|확정되지|미확정|제안 단계|검토 중|준비 중|확인 중|모의|private-test|customer-notices/);
+    assert.match(paid, /예시상호 &lt;공개&gt; \$&amp;/);
+    for (const value of ['예시등록', '예시신고', '예시사업장', '예시대표번호', 'support@example.invalid']) {
+        assert.ok(paid.includes(value));
+    }
+    assert.match(paid, /페이앱 결제창/);
+    assert.match(paid, /국내 우편료 포함 3,900원/);
+    assert.match(paid, /1~2영업일/);
+    assert.match(paid, /PostHog 미국 수집 서버/);
+    assert.match(paid, /href="\/inquiries\/"/);
+    assert.equal((paid.match(/<details>/g) || []).length, 4);
+    const eu = render({ ...paidEnv, POSTCARD_POSTHOG_REGION: 'eu' });
+    assert.match(eu, /PostHog 유럽연합\(EU\) 수집 서버/);
+    assert.doesNotMatch(eu, /PostHog 미국/);
+
+    const drafts = [
+        {}, { ...paidEnv, POSTCARD_PAYMENT_PROVIDER: 'mock' }, { ...paidEnv, POSTCARD_POLICY_APPROVED: '0' },
+        ...Object.keys(paidEnv).map(key => ({ ...paidEnv, [key]: undefined })),
+    ];
+    for (const env of drafts) {
+        const draft = render(env);
+        assert.match(draft, /판매 준비 중/);
+        assert.match(draft, /검토 중인 초안/);
+        assert.match(draft, /모의 결제는 실제 금액이 청구되지 않아요/);
+        assert.doesNotMatch(draft, /private-test/);
+    }
 });
 
 async function expectNoPolicies(page) {

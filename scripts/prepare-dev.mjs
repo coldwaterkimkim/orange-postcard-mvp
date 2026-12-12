@@ -3,9 +3,9 @@ import { build } from 'esbuild';
 import { homeMetadata, recipientMetadata, shareTags } from './site-metadata.mjs';
 import { recipientLinks } from '../mock/recipient-links.mjs';
 import { withCustomerFooter } from './customer-footer.mjs';
-import { assertMockBuild } from '../server/sales-policy.mjs';
+import { assertSalesBuild } from '../server/sales-policy.mjs';
 
-assertMockBuild();
+assertSalesBuild();
 
 // The mock server overlays dist-dev on dist. Vercel only publishes dist.
 const out = 'dist-dev';
