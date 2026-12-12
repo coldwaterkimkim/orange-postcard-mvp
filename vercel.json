@@ -1,7 +1,7 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "installCommand": "npm ci --include=dev",
-  "buildCommand": "npm run build && npm run build:dev && node scripts/prepare-preview.mjs",
+  "buildCommand": "npm run build && npm run build:dev && node scripts/prepare-public.mjs",
   "outputDirectory": "dist",
   "regions": [
     "icn1"

@@ -10,7 +10,7 @@ const allowed = ['/', '/write/', '/pay/', '/complete/', '/address/', '/gift-addr
     !/bot\b|spider|crawler|kakao(?:talk|story)[ -]?scrap|facebookexternalhit|preview\/|slurp/i.test(ua) &&
     !navigator.globalPrivacyControl &&
     (environment === 'test' || (environment === 'production' && location.protocol === 'https:' && !local &&
-        !document.querySelector('meta[name="postcard-preview-pin"]') && !navigator.webdriver));
+        document.querySelector('meta[name="postcard-runtime"]')?.content === 'cloud' && !navigator.webdriver));
 const traffic = navigator.webdriver ? 'automation' : environment === 'test' ? 'internal' : 'customer';
 
 function read(name, persistent = false) {

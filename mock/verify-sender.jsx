@@ -102,7 +102,8 @@ export function VerifySender({
                 {!fixedContact && <button type="button" className="text-button" onClick={editContact}>이름·번호 수정</button>}
             </div>}
         </fieldset>
-        {challenge && !preview && <p className="lookup-help">{localInbox
+        {(typeof __POSTCARD_INCLUDE_INBOX__ === 'undefined' || __POSTCARD_INCLUDE_INBOX__) &&
+            challenge && !preview && <p className="lookup-help">{localInbox
             ? <a className="text-link" href="/inbox/" target="_blank" rel="noreferrer">개발 메시지함 열기 (새 창)</a>
             : '서버를 실행한 Mac의 개발 메시지함에서 모의 문자를 확인해 주세요.'}</p>}
     </form>;

@@ -29,7 +29,7 @@ test('설정이 없거나 mock일 때만 기존 모의 경로를 유지한다', 
 test('출시 점검과 모든 배포 파일 생성 단계가 미승인 판매 설정을 거부한다', async t => {
     const cwd = await mkdtemp('.policy-test-');
     t.after(() => rm(cwd, { recursive: true, force: true }));
-    for (const script of ['check-sales-policy', 'prepare-dist', 'prepare-dev', 'prepare-preview']) {
+    for (const script of ['check-sales-policy', 'prepare-dist', 'prepare-dev', 'prepare-public']) {
         // A regression must never replace the actual build directories.
         const run = spawnSync(process.execPath, [fileURLToPath(new URL('../../scripts/' + script + '.mjs', import.meta.url))], {
             cwd, encoding: 'utf8', env: { POSTCARD_PAYMENT_PROVIDER: 'live' },

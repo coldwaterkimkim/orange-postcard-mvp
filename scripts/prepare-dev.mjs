@@ -26,7 +26,7 @@ await cp('mock/lookup.css', out + '/build/mock-lookup.css');
 await cp('mock/admin.css', out + '/build/mock-admin.css');
 await cp('mock/inquiries.css', out + '/build/mock-inquiries.css');
 
-// Opt-in only. Preview locks and local builds never default to production collection.
+// Opt-in only. Local and public builds never default to production collection.
 const analytics = ['test', 'production'].includes(process.env.POSTCARD_ANALYTICS)
     ? '<meta name="postcard-analytics" content="' + process.env.POSTCARD_ANALYTICS + '">' : '';
 
