@@ -75,4 +75,10 @@ export async function capture(config, item, source, send = fetch) {
     const response = await send(config.url, { method: 'POST', headers: { 'Content-Type': 'application/json' },
         body, redirect: 'error', signal: AbortSignal.timeout(4000) });
     if (!response.ok) throw Error('Analytics capture unavailable');
+    const receipt = (await response.text()).trim();
+    if (receipt && receipt !== '1') {
+        let accepted = false;
+        try { accepted = JSON.parse(receipt)?.status === 1; } catch { /* Unknown receipt, retry safely. */ }
+        if (!accepted) throw Error('Analytics capture not confirmed');
+    }
 }

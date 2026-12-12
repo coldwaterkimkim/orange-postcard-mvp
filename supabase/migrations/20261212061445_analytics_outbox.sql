@@ -347,3 +347,110 @@ revoke all on function public.postcard_request(text,text,text,jsonb,text,text,te
 grant execute on function public.postcard_request(text,text,text,jsonb,text,text,text),
     public.postcard_analytics_worker(text,text,uuid,uuid) to anon;
 notify pgrst,'reload schema';
+
+-- Internal reconciliation only. Business timestamps determine the KST window,
+-- not queue or delivery time. Approval cohorts and event-time totals differ
+-- when a customer completes a step on another day.
+create function postcard.analytics_report(first_day date, last_day date, measured_ms bigint default postcard.now_ms())
+returns jsonb language plpgsql stable set search_path=pg_catalog,postcard,pg_temp as $$
+declare
+    start_ms bigint := (extract(epoch from (first_day::timestamp at time zone 'Asia/Seoul'))*1000)::bigint;
+    end_ms bigint := least(measured_ms+1,(extract(epoch from ((last_day+1)::timestamp at time zone 'Asia/Seoul'))*1000)::bigint);
+    report jsonb;
+begin
+    if first_day is null or last_day is null or last_day<first_day or measured_ms is null then
+        raise exception 'Invalid analytics reporting period';
+    end if;
+    with orders_live as materialized (
+        select o.orderid,o.sendername,o.senderphone,o.createdat,o.paymentupdatedat,o.amount,o.status,
+            a.order_key::text as key,p.approvedat,addr.readyat,addr.producedat,addr.shippedat
+        from orders o left join analytics_orders a using(orderid) left join order_approvals p using(orderid)
+            left join addresses addr using(orderid)
+        where lower(btrim(o.paymentprovider)) not in ('','mock')
+    ), history as (
+        select o.key,h.kind,h.at,h.previousreadyat,h.previousproducedat
+        from address_events h join orders_live o using(orderid)
+    ), registrations as (
+        select key,readyat,producedat from orders_live
+        union all select key,previousreadyat,previousproducedat from history where kind='reissue'
+    ), first_address as (
+        select key,min(readyat) as registered from registrations group by key
+    ), paid as (
+        select o.*,a.registered from orders_live o left join first_address a using(key)
+        where approvedat>=start_ms and approvedat<end_ms and status='paid'
+    ), customers as (
+        select count(*) as orders from paid where sendername<>'' and senderphone<>'' group by sendername,senderphone
+    ), maturity as (
+        select hours,count(p.approvedat) eligible,
+            count(p.approvedat) filter(where p.registered is null or p.registered>p.approvedat+hours*3600000::bigint) missing
+        from (values (24),(72),(168)) periods(hours)
+        left join paid p on p.approvedat+hours*3600000::bigint<=measured_ms group by hours
+    ), support as (
+        select i.id,i.createdat,r.createdat answered,a.inquiry_key::text as key
+        from inquiries i join analytics_inquiries a on a.inquiryid=i.id and a.production
+            left join inquiry_replies r on r.inquiryid=i.id
+    ), messages as (
+        select q.kind,q.state,q.created_at,q.reported_at
+        from sms_outbox q where q.created_at>=to_timestamp(start_ms/1000.0) and q.created_at<to_timestamp(end_ms/1000.0)
+            and (q.kind='otp' or (q.kind='reply' and exists(select from support i where i.id=q.ref))
+                or (q.kind not in ('reply','otp') and exists(select from orders_live o where o.orderid=q.ref)))
+    ), timing as (
+        select 'approval_to_address' metric,registered-approvedat ms from paid where registered<=measured_ms
+        union all select 'address_to_production',producedat-readyat from paid where producedat<=measured_ms
+        union all select 'production_to_shipment',shippedat-producedat from paid where shippedat<=measured_ms
+        union all select 'inquiry_to_answer',answered-createdat from support
+            where createdat>=start_ms and createdat<end_ms and answered<=measured_ms
+        union all select 'sms_to_delivery',(extract(epoch from (reported_at-created_at))*1000)::bigint from messages
+            where state='delivered' and reported_at<=to_timestamp(measured_ms/1000.0)
+    ), timings as (
+        select metric,jsonb_build_object('count',count(*),'median',percentile_cont(.5) within group(order by ms/1000.0),
+            'p90',percentile_cont(.9) within group(order by ms/1000.0)) value
+        from timing where ms>=0 group by metric
+    ), source_rows(event,key,stamp,amount) as (
+        select 'order_created',key,createdat,amount from orders_live
+        union all select 'payment_succeeded',key,approvedat,amount from orders_live
+        union all select 'address_registered',key,readyat,0 from registrations
+        union all select 'production_completed',key,producedat,0 from registrations
+        union all select 'shipment_registered',key,shippedat,0 from orders_live
+        union all select case kind when 'hold' then 'order_held' else 'address_correction_requested' end,key,at,0
+            from history where kind in ('hold','reissue')
+        union all select case i.kind when 'returned' then 'shipment_returned' else 'shipment_resent' end,o.key,i.at,0
+            from fulfillment_incidents i join orders_live o using(orderid) where i.kind in ('returned','reshipped')
+        union all select 'inquiry_submitted',key,createdat,0 from support
+        union all select 'inquiry_answered',key,answered,0 from support
+    ), expected as (
+        select event,key,count(*) n,sum(amount) amount from source_rows where stamp>=start_ms and stamp<end_ms group by event,key
+    ), receipts as (
+        select event,coalesce(properties->>'inquiry_key',properties->>'order_key') key,
+            count(*) n,count(sent_ms) sent,sum(coalesce((properties->>'amount')::integer,0)) amount
+        from analytics_outbox where production and occurred_ms>=start_ms and occurred_ms<end_ms
+            and event in ('order_created','payment_succeeded','address_registered','production_completed','shipment_registered',
+                'order_held','address_correction_requested','shipment_returned','shipment_resent','inquiry_submitted','inquiry_answered')
+        group by 1,2
+    ), compared as (
+        select event,jsonb_build_object('database',coalesce(sum(e.n),0),'recorded',coalesce(sum(r.n),0),
+            'sent',coalesce(sum(r.sent),0),'mismatched_keys',count(*) filter(where e.n is distinct from r.n
+                or e.amount is distinct from r.amount)) value
+        from expected e full join receipts r using(event,key) group by event
+    )
+    select jsonb_build_object(
+        'environment','production','time_zone','Asia/Seoul','first_day',first_day,'last_day',last_day,
+        'sales',jsonb_build_object('paid_orders',(select count(*) from paid),'revenue_krw',(select coalesce(sum(amount),0) from paid),
+            'cancelled_orders',(select count(*) from orders_live where status='cancelled' and paymentupdatedat>=start_ms and paymentupdatedat<end_ms),
+            'refunded_orders',(select count(*) from orders_live where status='refunded' and paymentupdatedat>=start_ms and paymentupdatedat<end_ms),
+            'estimated_customers',(select count(*) from customers),'estimated_repeat_customers',(select count(*) from customers where orders>1),
+            'estimated_repeat_rate',(select count(*) filter(where orders>1)::numeric/nullif(count(*),0) from customers)),
+        'address_windows',(select jsonb_object_agg(hours,jsonb_build_object('eligible',eligible,'missing',missing,
+            'missing_rate',missing::numeric/nullif(eligible,0))) from maturity),
+        'seconds',coalesce((select jsonb_object_agg(metric,value) from timings),'{}'),
+        'sms',(select jsonb_build_object('queued',count(*),'delivered',count(*) filter(where state='delivered'),
+            'failed',count(*) filter(where state='failed'),'replies',count(*) filter(where kind='reply'),
+            'replies_delivered',count(*) filter(where kind='reply' and state='delivered')) from messages),
+        'inquiries',(select jsonb_build_object('submitted',count(*),'answered',count(*) filter(where answered<=measured_ms))
+            from support where createdat>=start_ms and createdat<end_ms),
+        'queue',(select jsonb_build_object('pending',count(next_ms),'rejected',count(*) filter(where rejected)) from analytics_outbox where production),
+        'reconciliation',coalesce((select jsonb_object_agg(event,value) from compared),'{}')
+    ) into report;
+    return report;
+end $$;
+revoke all on function postcard.analytics_report(date,date,bigint) from public,anon,authenticated,service_role;

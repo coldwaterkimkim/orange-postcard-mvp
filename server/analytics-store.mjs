@@ -88,12 +88,12 @@ export function openAnalytics(db, clock) {
             if (orderId) props.order_key = order(orderId).orderKey;
         }
         if (event === 'inquiry_answered') props.response_duration = seconds(createdAt, at);
-        if (event === 'sms_queued') props.message_kind = 'reply';
         record(event, props, undefined, at ?? clock());
     });
     db.function('analytics_queued', (id, kind) => {
-        if (id) orderResult(id, 'sms_queued', { message_kind: kind });
-        else record('sms_queued', { message_kind: kind });
+        if (kind === 'reply') record('sms_queued', { message_kind: kind, inquiry_key: inquiryKey(id) });
+        else if (kind === 'otp') record('sms_queued', { message_kind: kind });
+        else orderResult(id, 'sms_queued', { message_kind: kind });
     });
     db.exec(`
         CREATE TEMP TRIGGER analytics_created AFTER INSERT ON main.orders BEGIN
@@ -131,16 +131,6 @@ export function openAnalytics(db, clock) {
         CREATE TEMP TRIGGER analytics_answered AFTER INSERT ON main.inquiry_replies BEGIN
             SELECT analytics_inquiry(new.inquiryId,'inquiry_answered',new.createdAt);
         END;
-        CREATE TEMP TRIGGER analytics_reply_queued AFTER INSERT ON main.inquiry_answer_messages BEGIN
-            SELECT analytics_inquiry(new.inquiryId,'sms_queued',new.createdAt);
-        END;
-        CREATE TEMP TRIGGER analytics_otp_queued AFTER INSERT ON main.lookup_challenges BEGIN
-            SELECT analytics_queued(NULL,'otp');
-        END;
-        CREATE TEMP TRIGGER analytics_order_queued AFTER INSERT ON main.inbox_messages
-            WHEN new.type IN ('paid','address','shipped') BEGIN
-            SELECT analytics_queued(new.orderId,new.type);
-        END;
     `);
     const table = name => db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?").get(name);
     if (table('address_events')) {
@@ -171,10 +161,27 @@ export function openAnalytics(db, clock) {
             }
             record(state === 'delivered' ? 'sms_delivered' : 'sms_failed', props);
         });
-        db.exec(`CREATE TEMP TRIGGER analytics_receipt AFTER UPDATE OF state ON main.local_sms_events
+        db.exec(`CREATE TEMP TRIGGER analytics_sms_created AFTER INSERT ON main.local_sms_events BEGIN
+                SELECT analytics_queued(new.ref,new.kind);
+            END;
+            CREATE TEMP TRIGGER analytics_receipt AFTER UPDATE OF state ON main.local_sms_events
             WHEN old.state<>new.state AND new.state IN ('delivered','failed') BEGIN
                 SELECT analytics_receipt(new.kind,new.ref,new.state,new.createdAt);
             END;`);
+    } else {
+        // Pre-delivery-state local schema. Preview messages are never real deliveries.
+        db.exec(`
+            CREATE TEMP TRIGGER analytics_reply_queued AFTER INSERT ON main.inquiry_answer_messages BEGIN
+                SELECT analytics_queued(new.inquiryId,'reply');
+            END;
+            CREATE TEMP TRIGGER analytics_otp_queued AFTER INSERT ON main.lookup_challenges BEGIN
+                SELECT analytics_queued(NULL,'otp');
+            END;
+            CREATE TEMP TRIGGER analytics_order_queued AFTER INSERT ON main.inbox_messages
+                WHEN new.type IN ('paid','address') BEGIN
+                SELECT analytics_queued(new.orderId,new.type);
+            END;
+        `);
     }
     return {
         keys(id, paid = true) {

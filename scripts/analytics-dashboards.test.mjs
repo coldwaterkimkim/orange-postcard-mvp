@@ -1,0 +1,163 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { DatabaseSync } from 'node:sqlite';
+import { spawnSync } from 'node:child_process';
+import { dashboards, createPlan } from './analytics-dashboards.mjs';
+
+const now = 1800000000;
+const day = 86400;
+
+// Check the generated queries themselves against synthetic event rows. Translate
+// only date/property syntax and register the aggregate functions used here.
+// This is a local semantic test, not a PostHog dialect or API compatibility check.
+function localSQL(query) {
+    return query.replaceAll(/properties\.(\w+)/g, "json_extract(properties, '$.$1')")
+        .replaceAll('INTERVAL 28 DAY', String(28 * day))
+        .replaceAll('INTERVAL 30 MINUTE', '1800')
+        .replaceAll(/quantile(If)?\(0\.(\d)\)\(/g, 'percentile$2$1(');
+}
+
+function sandbox(t) {
+    const db = new DatabaseSync(':memory:');
+    t.after(() => db.close());
+    db.exec('CREATE TABLE events (event TEXT, timestamp INTEGER, properties TEXT, distinct_id TEXT)');
+    const add = db.prepare('INSERT INTO events VALUES (?,?,?,?)');
+    db.function('now', () => now);
+    for (const name of ['toDateTime', 'toInt64', 'toUnixTimestamp']) db.function(name, n => n);
+    db.function('toTimeZone', (n, zone) => zone === 'Asia/Seoul' ? n + 9 * 3600 : n);
+    db.function('toStartOfWeek', (n, monday) => Math.floor((n - (3 + monday) * day) / (7 * day)));
+    db.function('toString', n => String(n));
+    db.function('toInt64OrZero', n => Number(n) || 0);
+    db.function('toFloat', n => n == null ? null : Number(n));
+    db.function('multiIf', { varargs: true }, (...args) => {
+        for (let i = 0; i < args.length - 1; i += 2) if (args[i]) return args[i + 1];
+        return args.at(-1);
+    });
+    db.aggregate('countIf', { start: 0, step: (n, condition) => n + (condition ? 1 : 0) });
+    db.aggregate('sumIf', { start: 0, step: (n, value, condition) => n + (condition ? value : 0) });
+    db.aggregate('minIf', { start: 0, step: (n, value, condition) => condition && (!n || n > value) ? value : n });
+    db.aggregate('maxIf', { start: 0, step: (n, value, condition) => condition && value > n ? value : n });
+    for (const sign of [1, -1]) {
+        const fold = (row, value, at) => row === null || sign * at < sign * row.at ? { value, at } : row;
+        const name = sign === 1 ? 'argMin' : 'argMax';
+        db.aggregate(name, { start: null, step: fold, result: row => row?.value ?? null });
+        db.aggregate(name + 'If', { start: null, step: (row, value, at, include) => include ? fold(row, value, at) : row,
+            result: row => row?.value ?? null });
+    }
+    const append = (list, n) => n === null ? list : [...list, n];
+    for (const pct of [5, 9]) {
+        const result = list => list.sort((a, b) => a - b)[Math.ceil(list.length * pct / 10) - 1] ?? null;
+        db.aggregate('percentile' + pct, { start: () => [], step: append, result });
+        db.aggregate('percentile' + pct + 'If', {
+            start: () => [], step: (list, n, include) => include ? append(list, n) : list, result,
+        });
+    }
+    db.aggregate('avgIf', { start: () => [], step: (list, n, include) => include ? append(list, n) : list,
+        result: list => list.length ? list.reduce((a, b) => a + b) / list.length : null });
+    function event(name, time, properties, visitor = 'buyer') {
+        add.run(name, time, JSON.stringify({ environment: 'production', traffic_type: 'customer', ...properties }), visitor);
+    }
+    const run = (id, index) => {
+        const query = dashboards.find(board => board.id === id).insights[index].query.source.query;
+        return db.prepare(localSQL(query)).all();
+    };
+    return { event, run };
+}
+
+test('offline plan is deterministic, contains six dashboards and never enables a live mode', () => {
+    const plan = createPlan();
+    assert.equal(dashboards.length, 6);
+    assert.equal(plan.length, 34);
+    assert.equal(new Set(plan.map(op => op.id)).size, plan.length);
+    const cmd = ['scripts/analytics-dashboards.mjs'];
+    const dryRun = spawnSync(process.execPath, [...cmd, '--dry-run', '--json']);
+    assert.equal(dryRun.status, 0);
+    assert.deepEqual(JSON.parse(dryRun.stdout), plan);
+    assert.equal(spawnSync(process.execPath, [...cmd, '--apply']).status, 2);
+    for (const board of dashboards) {
+        for (const { query } of board.insights) {
+            if (query.source.kind === 'HogQLQuery') {
+                assert.match(query.source.query, /properties.environment = 'production'/);
+                assert.match(query.source.query, /properties.traffic_type = 'customer'/);
+                assert.match(query.source.query, /!= 'mock'/);
+            } else {
+                assert.deepEqual(query.source.properties.map(p => p.key), ['environment', 'traffic_type', 'provider']);
+                assert.doesNotMatch(JSON.stringify(query), /verification|otp/i);
+            }
+        }
+    }
+});
+
+test('all 26 generated SQL insights execute on the local semantic adapter and preserve cohort boundaries', t => {
+    const { event, run } = sandbox(t);
+    const time = now - 8 * day;
+    const source = { journey_id: 'source', visit_id: 'source-tab', os: 'ios', browser_context: 'instagram' };
+    const external = { journey_id: 'external', visit_id: 'external-tab', os: 'ios', browser_context: 'safari' };
+    event('landing_viewed', time, { ...source, campaign_id: 'winter' });
+    event('cta_viewed', time + 1, { ...source, position: 'top' });
+    event('write_cta_clicked', time + 2, { ...source, position: 'top' });
+    event('write_cta_clicked', time + 3, { ...source, position: 'top' });
+    event('write_cta_clicked', time + 4, { ...source, position: 'bottom' });
+    event('external_open_attempted', time + 5, { ...source, handoff_id: 'unconfirmed' });
+    event('external_open_attempted', time + 6, { ...source, handoff_id: 'hand' });
+    event('external_browser_arrived', time + 7, { ...external, handoff_id: 'hand' }, 'new-browser');
+    event('writing_started', time + 9, external, 'new-browser');
+    const paid = { ...external, order_key: 'mixed', amount: 3900 };
+    event('payment_succeeded', time + 60, paid, 'new-browser');
+    event('payment_succeeded', time + 60, paid, 'new-browser');
+    event('share_copy_succeeded', time + 70, { ...paid, mode: 'gift' });
+    event('share_copy_succeeded', time + 80, { ...paid, mode: 'postcard' });
+    event('recipient_link_viewed', time + 90, { order_key: 'mixed', mode: 'gift' }, 'link-visitor');
+    event('address_registered', time + 120, { order_key: 'mixed', actor: 'recipient_link', share_mode: 'gift' }, 'link-visitor');
+    event('address_registered', time + 250, { order_key: 'mixed', actor: 'sender' });
+    event('production_completed', time + 300, { order_key: 'mixed' });
+    event('shipment_registered', time + 420, { order_key: 'mixed' });
+    event('payment_succeeded', now - 4 * day, { order_key: 'open' });
+    event('payment_succeeded', now - 3600, { order_key: 'new' });
+    event('payment_succeeded', now - 2 * day, { order_key: 'two-days' });
+    event('payment_succeeded', time, { order_key: 'test', environment: 'test' });
+    event('payment_succeeded', time, { order_key: 'auto', traffic_type: 'automation' });
+    event('payment_succeeded', time, { order_key: 'mock', provider: 'mock' });
+    for (const [i, name] of ['inquiry_submitted', 'reply_notification_enabled', 'inquiry_answered', 'reply_sms_delivered',
+        'inquiry_answer_viewed', 'inquiry_answer_viewed'].entries()) event(name, time + i * 60, { inquiry_key: 'ticket' });
+    let executed = 0;
+    for (const board of dashboards) {
+        board.insights.forEach(({ query }, index) => {
+            if (query.source.kind !== 'HogQLQuery') return;
+            run(board.id, index);
+            executed++;
+        });
+    }
+    assert.equal(executed, 26);
+    const ads = run('ads', 0)[0];
+    assert.equal(ads.visitors, 1);
+    assert.equal(ads.approvals, 1);
+    assert.equal(ads.gross_krw, 3900);
+    assert.equal(ads.address_pct, 100);
+    const [top, bottom] = run('home', 0);
+    assert.equal(top.ctr_pct, 100);
+    assert.equal(bottom.ctr_pct, null);
+    const browser = run('inapp', 1)[0];
+    assert.equal(browser.attempts, 2);
+    assert.equal(browser.unconfirmed, 1);
+    assert.equal(browser.arrival_pct, 50);
+    const cohort = run('sharing', 0)[0];
+    assert.equal(cohort.eligible_24h, 3);
+    assert.equal(cohort.eligible_72h, 2);
+    assert.equal(cohort.eligible_168h, 1);
+    assert.equal(cohort.registered_72h_pct, 50);
+    assert.equal(cohort.missing_72h_pct, 50);
+    const mixed = run('sharing', 2).find(row => row.strategy === 'mixed');
+    assert.equal(mixed.approvals, 1);
+    assert.equal(mixed.open_pct, 100);
+    assert.equal(mixed.copy_address_avg_s, 50);
+    assert.equal(mixed.via_gift, 1);
+    const processing = run('operations', 0)[0];
+    assert.equal(processing.pay_address_p50_s, 60);
+    assert.equal(processing.address_produce_p90_s, 180);
+    assert.equal(processing.produce_ship_avg_s, 120);
+    const replies = run('operations', 4)[0];
+    assert.equal(replies.reply_read_pct, 100);
+    assert.equal(replies.reply_p50_s, 120);
+    assert.equal(replies.read_p90_s, 120);
+});

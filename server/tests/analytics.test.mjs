@@ -61,6 +61,8 @@ test('origin, traffic and independent kill switches gate screen egress, with opa
     const failed = await post({ send: async () => { throw Error('secret'); } });
     assert.equal(failed.code, 503);
     assert.deepEqual(failed.body, { ok: false });
+    assert.equal((await post({ send: async () => Response.json({ status: 0 }) })).code, 503);
+    assert.equal((await post({ send: async () => Response.json({ status: 1 }) })).code, 202);
 });
 
 test('optional checkout and address context cannot inject server actor, order key, free text or tokens', () => {

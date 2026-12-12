@@ -147,7 +147,7 @@ test('transaction rollback, lost ack, stale worker, retry, and rejection all pre
         assert.equal(analytics.keys('synthetic').analyticsKey, keys.analyticsKey);
         assert.notEqual(analytics.keys('synthetic').shareKey, keys.shareKey);
         assert.deepEqual(all(db).map(row => row.event), ['order_created', 'order_held', 'address_correction_requested',
-            'shipment_returned', 'shipment_resent', 'inquiry_submitted', 'sms_failed', 'reply_sms_delivered', 'sms_delivered']);
+            'shipment_returned', 'shipment_resent', 'inquiry_submitted', 'sms_queued', 'sms_failed', 'reply_sms_delivered', 'sms_delivered']);
     } finally { db.close(); }
 });
 
