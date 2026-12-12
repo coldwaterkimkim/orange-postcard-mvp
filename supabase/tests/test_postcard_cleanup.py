@@ -1,0 +1,189 @@
+"""Run from the checkout with python3 -B -m unittest discover -s supabase/tests."""
+from contextlib import contextmanager
+import json
+from pathlib import Path
+import sqlite3
+import sys
+from tempfile import TemporaryDirectory
+import unittest
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / 'scripts'))
+import postcard_cleanup as cleanup
+from postcard_pg import Session, Stop, digest_file, isolated_cluster, save_json, table_signature
+
+# No existing PG cluster, credentials, checkpoint or queue is ever used.
+@contextmanager
+def fixture():
+    # macOS Unix socket paths are limited to 103 bytes.
+    work = ROOT / '.d'
+    work.mkdir(mode=0o700)
+    try:
+        with isolated_cluster(work) as env, TemporaryDirectory(dir=work) as private:
+            with Session(env) as db:
+                db.query('create role anon; create role authenticated; create role service_role')
+                for migration in sorted((ROOT / 'supabase/migrations').glob('*.sql')):
+                    if migration.name.startswith('20261212'):
+                        continue
+                    # Standalone PG has no cron. Keep the functions and triggers, never run a job.
+                    db.query(migration.read_text().replace('create extension if not exists pg_cron;', ''))
+                db.query("""
+                    insert into postcard.settings values ('sms_enabled','0')
+                      on conflict(key) do update set value='0';
+                    insert into postcard.orders(orderid,ownertoken,requestid,message,receivername,receiverphone,
+                      sendername,senderphone,amount,status,createdat,paymentupdatedat)
+                    select 'o'||i,'secret'||i,'request'||i,'가상 엽서','받는 분','000','보낸 분','001',
+                      3900,'paid',case when i>12 then 1000 end,
+                      case when i in (11,12) then 1900 when i>12 then 2000 end
+                      from generate_series(1,20) i;
+                    insert into postcard.address_links(orderid,sharetoken)
+                      select orderid,'share'||orderid from postcard.orders;
+                    insert into postcard.addresses(orderid,postcode,baseaddress,detailaddress)
+                      select 'o'||i,'00000','가상 주소','' from generate_series(1,10) i;
+                    insert into postcard.gift_messages values ('o1','제목','내용');
+                    insert into postcard.postcard_numbers select orderid,'2026-12-10',orderordinal from postcard.orders;
+                    insert into postcard.inbox_messages(orderid,type) select orderid,'paid' from postcard.orders;
+                    insert into postcard.order_approvals(orderid,approvedat)
+                      select 'o'||i,2000 from generate_series(11,20) i;
+                    insert into postcard.inquiries(id,requestid,senderphone,sendername,body,createdat,orderid,status)
+                      values ('q1','r1','001','보낸 분','문의',1,'o1','answered'),
+                             ('q2','r2','001','보낸 분','문의',2,'o11','answered'),
+                             ('q3','r3','001','보낸 분','보존',3,'o20','answered');
+                    insert into postcard.inquiry_replies select id,'답변',1,'sent' from postcard.inquiries;
+                    insert into postcard.inquiry_answer_messages select id,'001',null,1 from postcard.inquiries;
+                    insert into postcard.sms_outbox(id,kind,ref,phone,body)
+                      values ('a','paid','o11','001','결제'),('b','address','o1','001','주소'),
+                             ('c','otp','o1','001','인증'),('d','reply','q1','001','답변'),
+                             ('e','paid','o20','001','보존');
+                    update postcard.sms_outbox set state='delivered',next_attempt=null,body=null where id='b';
+                """)
+                # Recreate the historical queue before installing its mock guard.
+                for migration in sorted((ROOT / 'supabase/migrations').glob('20261212*.sql')):
+                    db.query(migration.read_text())
+                db.query("update postcard.orders set paymentprovider='real' where orderid='o20'")
+            path = Path(private) / 'frozen.sqlite'
+            source = sqlite3.connect(path)
+            source.execute('create table orders(' + ','.join(cleanup.COLUMNS[:-1]) + ')')
+            source.execute('create table order_approvals(orderid,id,approvedat)')
+            for i in range(1, 17):
+                source.execute("insert into orders values(?,?,?,'가상 엽서','받는 분','000','보낸 분','001',"
+                               "3900,'paid',null,?,?,null)", (f'o{i}', f'secret{i}', f'request{i}',
+                               1000 if i>12 else None, 2000 if i>12 else 1900 if i>10 else None))
+                if i>10:
+                    source.execute("insert into order_approvals values(?,?,2000)", (f'o{i}', i-10))
+            source.commit()
+            source.close()
+            path.chmod(0o600)
+            evidence = {'cutoffMs': 3000, 'sqliteSha256': digest_file(path),
+                        'approved': [{'orderId': f'o{i}', 'approvalId': i-10, 'approvedAt': 2000}
+                                     for i in range(17, 20)],
+                        'imported': [f'o{i}' for i in range(1, 17)]}
+            yield env, path, evidence, work
+    finally:
+        work.rmdir()
+
+
+def run(env, sql):
+    with Session(env) as db:
+        db.query(sql)
+
+
+def signatures(env):
+    with Session(env) as db:
+        return {t: table_signature(db, t) for t in cleanup.TABLES}
+
+
+class Cleanup(unittest.TestCase):
+    def setUp(self):
+        cluster = fixture()
+        self.env, self.path, self.evidence, _ = cluster.__enter__()
+        self.addCleanup(cluster.__exit__, None, None, None)
+
+    def test_manifest_and_rollback(self):
+        env = self.env
+        original = signatures(env)
+        manifest = cleanup.plan(env, self.evidence, self.path)
+        self.assertEqual(signatures(env), original)
+        self.assertEqual(manifest['review']['linked']['orders']['rows'], 19)
+        self.assertEqual(manifest['review']['linked']['inquiries']['rows'], 2)
+        self.assertNotIn('secret', json.dumps(manifest))
+        path = self.path.with_name('manifest.json')
+        save_json(path, manifest)
+        with self.assertRaisesRegex(Stop, 'confirmation'):
+            cleanup.apply_reviewed(env, path, 'incorrect', None, None, None)
+        # Fail at the final DELETE, after all child rows and inquiry links changed.
+        run(env, """create function public.stop_delete() returns trigger language plpgsql as $$
+                    begin raise exception 'injected failure'; end $$;
+                    create trigger fail_last before delete on postcard.orders
+                    for each row execute function public.stop_delete()""")
+        with self.assertRaisesRegex(Stop, 'PostgreSQL'):
+            cleanup.cleanup(env, manifest)
+        self.assertEqual(signatures(env), original)
+        run(env, 'drop trigger fail_last on postcard.orders')
+        # A trigger that silently suppresses writes must also cause rollback.
+        run(env, """create or replace function public.stop_delete() returns trigger language plpgsql as $$
+                    begin return null; end $$;
+                    create trigger skip_sms before delete on postcard.sms_outbox
+                    for each row execute function public.stop_delete()""")
+        with self.assertRaisesRegex(Stop, 'verification failed'):
+            cleanup.cleanup(env, manifest)
+        self.assertEqual(signatures(env), original)
+        run(env, 'drop trigger skip_sms on postcard.sms_outbox')
+        # New unrelated orders after the review are preserved, never added to the scope.
+        run(env, """insert into postcard.orders(orderid,ownertoken,requestid,message,receivername,receiverphone,
+                  sendername,senderphone,amount,status) values ('later','t','r','새 주문','r','0','s','1',3900,'paid')""")
+        outcome = cleanup.cleanup(env, manifest)
+        self.assertEqual(outcome['after']['orders'], 2)
+        self.assertEqual(outcome['after']['addresses'], 0)
+        self.assertEqual(outcome['after']['gift_messages'], 0)
+        self.assertEqual(outcome['after']['address_links'], 1)
+        self.assertEqual(outcome['after']['sms_outbox'], 3)
+        with Session(env) as db:
+            self.assertEqual(db.one('select json_agg(orderid order by orderid) from postcard.orders'), ['later', 'o20'])
+            self.assertEqual(db.one('select json_agg(orderid order by id) from postcard.inquiries'), [None, None, 'o20'])
+            self.assertEqual(db.one('select json_agg(id order by id) from postcard.sms_outbox'), ['c','d','e'])
+        for t in ('inquiry_replies', 'inquiry_answer_messages'):
+            self.assertEqual(signatures(env)[t], original[t])
+        with self.assertRaises(Stop):
+            cleanup.cleanup(env, manifest)
+
+    def test_evidence_and_drift(self):
+        env = self.env
+        evidence = self.evidence
+        manifest = cleanup.plan(env, evidence, self.path)
+        for bad in [dict(evidence, imported=['o1', 'o1']), dict(evidence, imported=['o17']),
+                    dict(evidence, cutoffMs=cleanup.LAST_MS+1), dict(evidence, sqliteSha256='a'*64),
+                    dict(evidence, approved=[{'orderId':'o17','approvalId':2,'approvedAt':2000}]),
+                    dict(evidence, imported=['o1'], approved=[{'orderId':'o16','approvalId':6,'approvedAt':2000}]),
+                    dict(evidence, approved=[{'orderId':'o20','approvalId':10,'approvedAt':2000}])]:
+            with self.assertRaises(Stop):
+                cleanup.plan(env, bad, self.path)
+        for table, changed, restored, where in [
+            ('order_approvals', "approvedat=2001", "approvedat=2000", "orderid='o11'"),
+            ('order_approvals', "id=100", "id=1", "orderid='o11'"),
+            ('orders', "message='변경'", "message='가상 엽서'", "orderid='o1'"),
+            ('addresses', "detailaddress='변경'", "detailaddress=''", "orderid='o1'"),
+            ('inquiry_replies', "body='변경'", "body='답변'", "inquiryid='q1'"),
+            ('sms_outbox', "state='unknown'", "state='queued'", "id='a'"),
+            ('sms_outbox', "lease=gen_random_uuid()", "lease=null", "id='a'"),
+            ('sms_outbox', "state='failed',next_attempt=null", "state='queued',next_attempt=created_at", "id='a'"),
+            ('settings', "value='1'", "value='0'", "key='mock_checkout_enabled'"),
+            ('settings', "value='1'", "value='0'", "key='sms_enabled'")]:
+            # Roll back this case by re-creating the historical state only in the test cluster.
+            run(env, f'update postcard.{table} set {changed} where {where}')
+            with self.assertRaises(Stop):
+                cleanup.cleanup(env, manifest)
+            restore = f'update postcard.{table} set {restored} where {where}'
+            if table == 'sms_outbox':
+                restore = ('begin; alter table postcard.sms_outbox disable trigger exclude_mock_order_sms; '
+                           + restore + '; alter table postcard.sms_outbox enable trigger exclude_mock_order_sms; commit')
+            run(env, restore)
+        run(env, 'create table postcard.extra(ref text references postcard.orders on delete cascade)')
+        with self.assertRaisesRegex(Stop, 'dependency'):
+            cleanup.cleanup(env, manifest)
+        run(env, 'drop table postcard.extra')
+        self.assertEqual(cleanup.plan(env, evidence, self.path)['review'], manifest['review'])
+
+
+if __name__ == '__main__':
+    unittest.main()
