@@ -1,15 +1,33 @@
 import { randomUUID } from 'node:crypto';
 import { capture, isAnalyticsId } from './analytics.mjs';
 
-const resultNames = new Set(`
-    order_created payment_succeeded payment_failed payment_cancelled address_registered
-    production_ready production_completed shipment_registered order_held address_correction_requested
-    shipment_returned shipment_resent verification_succeeded verification_failed inquiry_submitted
-    reply_notification_enabled inquiry_answered reply_sms_delivered sms_queued sms_delivered sms_failed
-`.trim().split(/\s+/));
+// The DB and SQLite producers have the same result vocabulary. A field allowed
+// for one event (e.g. purchase amount) must not leak through a different one.
+const purchase = ['order_key', 'provider', 'amount'];
+const failure = ['order_key', 'provider', 'reason_code'];
+const order = ['order_key'];
+const message = ['message_kind', 'message_key'];
+const delivered = [...message, 'delivery_duration'];
+const required = {
+    order_created: purchase, payment_succeeded: purchase, payment_failed: failure, payment_cancelled: failure,
+    address_registered: ['order_key', 'actor', 'version', 'method', 'share_mode'],
+    production_ready: ['order_key', 'version'], production_completed: order, shipment_registered: order,
+    order_held: order, address_correction_requested: order, shipment_returned: order, shipment_resent: order,
+    verification_succeeded: ['purpose', 'duration'], verification_failed: ['purpose', 'reason_code'],
+    inquiry_submitted: ['inquiry_key', 'guest', 'linked_order'], reply_notification_enabled: ['inquiry_key'],
+    inquiry_answered: ['inquiry_key', 'response_duration'], reply_sms_delivered: [...delivered, 'inquiry_key'],
+    sms_queued: message, sms_delivered: delivered, sms_failed: message,
+};
+const visit = ['journey_id', 'visit_id'];
+const reference = ['order_key', 'inquiry_key'];
+const optional = {
+    order_created: visit, payment_succeeded: visit, payment_failed: visit, payment_cancelled: visit,
+    address_registered: [...visit, 'share_key', 'elapsed'], inquiry_submitted: order,
+    sms_queued: reference, sms_delivered: reference, sms_failed: reference,
+};
 
 const enums = {
-    provider: ['mock', 'other'],
+    provider: ['mock', 'other', 'payapp'],
     actor: ['sender', 'verified_sender', 'recipient_link', 'unknown'],
     method: ['manual', 'search', 'unknown'],
     share_mode: ['postcard', 'gift', 'none', 'unknown'],
@@ -28,11 +46,12 @@ function safeProperty([name, value]) {
 // Fail closed if a future producer accidentally queues an unreviewed property.
 // Do not expose or log the rejected event. The row remains available for repair.
 export function safeResult({ event, uuid, properties, distinct_id, timestamp }) {
-    return resultNames.has(event) && isAnalyticsId(uuid) && isAnalyticsId(distinct_id) &&
+    return typeof event === 'string' && Object.hasOwn(required, event) && isAnalyticsId(uuid) && isAnalyticsId(distinct_id) &&
         typeof timestamp === 'string' && Number.isFinite(Date.parse(timestamp)) && new Date(timestamp).toISOString() === timestamp &&
         properties && typeof properties === 'object' && !Array.isArray(properties) &&
-        (!event.includes('sms_') || isAnalyticsId(properties.message_key)) &&
-        Object.entries(properties).every(safeProperty);
+        required[event].every(key => Object.hasOwn(properties, key)) &&
+        Object.entries(properties).every(entry =>
+            (required[event].includes(entry[0]) || optional[event]?.includes(entry[0])) && safeProperty(entry));
 }
 
 export async function drainAnalytics(queue, deliver, limit = 25) {
@@ -43,8 +62,8 @@ export async function drainAnalytics(queue, deliver, limit = 25) {
         let result = 'rejected';
         if (safeResult(item)) {
             try {
-                await deliver(item);
-                result = 'sent';
+                // A policy exclusion is permanent. Only transport errors need a retry.
+                result = await deliver(item) === false ? 'rejected' : 'sent';
             } catch { result = 'retry'; }
         }
         const applied = await queue.finish(item.uuid, item.lease, result);
@@ -79,7 +98,7 @@ export function sqliteQueue(db, clock = Date.now) {
 
 export function productionDelivery(config, send) {
     return item => {
-        if (!item.production || item.properties.provider === 'mock') throw Error('Test event');
+        if (item.production !== true || item.properties.provider === 'mock') return false;
         return capture(config, item, 'server', send);
     };
 }

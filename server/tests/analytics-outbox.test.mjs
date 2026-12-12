@@ -182,10 +182,10 @@ test('PostHog outage affects only delivery, and a corrupt payload never leaves t
 
 test('worker opt-in, restricted RPC and capture targets never share secrets or leases', async () => {
     const env = { POSTCARD_ANALYTICS_WORKER_TOKEN: 'a'.repeat(64), POSTCARD_ANALYTICS_ENV: 'production',
-        POSTCARD_SUPABASE_URL: 'https://fixture.supabase.co', POSTCARD_SUPABASE_PUBLISHABLE_KEY: 'example-publishable',
-        POSTCARD_POSTHOG_KEY: 'example-capture' };
+        POSTCARD_SUPABASE_URL: 'https://fixture.supabase.co', POSTCARD_SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_fixture',
+        POSTCARD_POSTHOG_KEY: 'phc_fixture' };
     const calls = [];
-    const item = { event: 'payment_succeeded', properties: { amount: 3900, order_key: randomUUID() },
+    const item = { event: 'payment_succeeded', properties: { provider: 'other', amount: 3900, order_key: randomUUID() },
         distinct_id: randomUUID(), uuid: randomUUID(), lease: randomUUID(), timestamp: new Date().toISOString(), production: true };
     const send = async (url, options) => {
         calls.push({ url: String(url), ...options });

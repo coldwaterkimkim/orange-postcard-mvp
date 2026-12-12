@@ -1,4 +1,5 @@
 import { fields, HttpError } from './input.mjs';
+import { sanitizeEvent } from '../mock/analytics-schema.mjs';
 
 export const isAnalyticsId = value => typeof value === 'string' &&
     /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(value);
@@ -42,14 +43,13 @@ const screens = new Set(`
     inquiry_page_viewed inquiry_started inquiry_answer_viewed
 `.trim().split(/\s+/));
 
-export async function screenEvent(body, sanitize) {
+export async function screenEvent(body, sanitize = sanitizeEvent) {
     fields(body, ['event', 'properties', 'distinct_id', 'uuid']);
     const { event, properties, distinct_id, uuid } = body;
     if (!screens.has(event) || !isAnalyticsId(distinct_id) || !isAnalyticsId(uuid) ||
         !properties || typeof properties !== 'object' || Array.isArray(properties)) throw invalid();
-    if (!sanitize) ({ sanitizeEvent: sanitize } = await import('../mock/analytics-schema.mjs'));
     const clean = sanitize(event, properties);
-    if (!clean || typeof clean !== 'object' || Array.isArray(clean)) throw invalid();
+    if (!clean || typeof clean !== 'object' || Array.isArray(clean) || !Object.keys(clean).length) throw invalid();
     if (Object.keys(clean).some(key => key.startsWith('$') || ['__proto__', 'constructor', 'prototype'].includes(key))) throw invalid();
     const occurred = Date.parse(clean.occurred_at);
     const timestamp = Math.abs(Date.now() - occurred) < 86400000 ? new Date(occurred) : new Date();
@@ -58,9 +58,12 @@ export async function screenEvent(body, sanitize) {
 
 export function captureConfig(env) {
     if (env.POSTCARD_ANALYTICS_ENABLED !== '1' || env.POSTCARD_ANALYTICS_ENV !== 'production' ||
-        !env.POSTCARD_POSTHOG_KEY) return null;
-    const origin = { us: 'https://us.i.posthog.com', eu: 'https://eu.i.posthog.com' }[env.POSTCARD_POSTHOG_REGION || 'us'];
-    return typeof origin === 'string' ? { url: origin + '/i/v0/e/', key: env.POSTCARD_POSTHOG_KEY } : null;
+        (env.VERCEL_ENV !== undefined && env.VERCEL_ENV !== 'production')) return null;
+    const key = env.POSTCARD_POSTHOG_KEY;
+    const region = env.POSTCARD_POSTHOG_REGION ?? 'us';
+    // Never use a personal, service or project secret key for public capture.
+    if (typeof key !== 'string' || !/^phc_[A-Za-z0-9_-]+$/.test(key) || !['us', 'eu'].includes(region)) return null;
+    return { url: 'https://' + region + '.i.posthog.com/i/v0/e/', key };
 }
 
 // Explicit body only. Never forward cookies, IPs, user agents, referrers or
@@ -68,17 +71,19 @@ export function captureConfig(env) {
 export async function capture(config, item, source, send = fetch) {
     const { event, properties, distinct_id, uuid, timestamp } = item;
     const body = JSON.stringify({
-        api_key: config.key, event, uuid, timestamp,
-        properties: { ...properties, distinct_id, event_id: uuid, event_source: source,
+        api_key: config.key, event, distinct_id, uuid, timestamp,
+        properties: { ...properties, event_id: uuid, event_source: source,
             environment: 'production', traffic_type: 'customer', $geoip_disable: true, $process_person_profile: false },
     });
     const response = await send(config.url, { method: 'POST', headers: { 'Content-Type': 'application/json' },
         body, redirect: 'error', signal: AbortSignal.timeout(4000) });
-    if (!response.ok) throw Error('Analytics capture unavailable');
-    const receipt = (await response.text()).trim();
-    if (receipt && receipt !== '1') {
-        let accepted = false;
-        try { accepted = JSON.parse(receipt)?.status === 1; } catch { /* Unknown receipt, retry safely. */ }
-        if (!accepted) throw Error('Analytics capture not confirmed');
-    }
+    if (response.status !== 200) throw Error('Analytics capture unavailable');
+    // An empty response (for example from a proxy) isn't a capture receipt.
+    let receipt;
+    try { receipt = await response.json(); } catch { /* Fail closed without exposing response text. */ }
+    if (receipt === 1 || receipt?.status === 1) return;
+    // The US capture endpoint also returns a case-sensitive JSON {"status":"Ok"}.
+    if (receipt?.status === 'Ok' && Object.keys(receipt).length === 1 &&
+        response.headers.get('content-type')?.split(';')[0].trim().toLowerCase() === 'application/json') return;
+    throw Error('Analytics capture not confirmed');
 }
