@@ -6,6 +6,8 @@ insert into postcard.orders(orderid,ownertoken,requestid,message,receivername,re
     values ('historical','token0','old','엽서','받는 분','01011111111','발신인','01000000000',3900,'paid'),
            ('new','token1','new','엽서','받는 분','01011111111','발신인','01000000000',3900,'paid'),
            ('other','token2','other','엽서','받는 분','01011111111','발신인','01022222222',3900,'paid');
+-- Delivery tests model provider-confirmed orders, never a mock checkout.
+update postcard.orders set paymentprovider='fixture' where orderid in ('historical','new','other');
 insert into postcard.order_approvals(orderid,approvedat) values ('historical',postcard.now_ms());
 update postcard.settings set value='1' where key='sms_enabled';
 insert into postcard.order_approvals(orderid,approvedat) values ('new',postcard.now_ms()), ('other',postcard.now_ms());
@@ -122,6 +124,7 @@ end $$;
 insert into postcard.orders(orderid,ownertoken,requestid,message,receivername,receiverphone,sendername,senderphone,amount,status)
     select 'other-price','token3','other-price',message,receivername,receiverphone,sendername,senderphone,2500,status
     from postcard.orders where orderid = 'new';
+update postcard.orders set paymentprovider='fixture' where orderid='other-price';
 insert into postcard.order_approvals(orderid,approvedat) values ('other-price',postcard.now_ms());
 do $$
 begin
