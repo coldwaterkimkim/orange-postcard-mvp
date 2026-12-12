@@ -5,7 +5,7 @@
 온라인에서 짧은 메시지를 작성하면 실제 종이 엽서로 전달되는 경험을 검증하기 위해 만든 MVP입니다.
 
 - Live: <https://orangepostcard.vercel.app/>
-- 운영 사이트는 Vercel과 Supabase를 사용하고, 집 아이맥에서 솔라피 발송기를 실행합니다. 이 브랜치에는 배포 전 변경이 있습니다. [단계별 구현과 출시 전 확인](docs/launch-readiness.md) · [이전 배포 기록](docs/closeout.md)
+- 운영 사이트는 Vercel과 Supabase를 사용하고, 집 아이맥에서 솔라피 발송기를 실행합니다. 공개 사이트에서는 결제만 모의로 처리합니다. 주문 정보와 안내 문자는 실제 운영 환경을 사용합니다. [단계별 구현과 출시 전 확인](docs/launch-readiness.md) · [이전 배포 기록](docs/closeout.md)
 
 ## 만든 이유
 
@@ -107,7 +107,7 @@ npm run dev
 
 기존 개발 DB는 문자 중계기가 읽을 수 있어 관리자 테스트에는 전용 루프백 포트와 메모리 SQLite를 사용합니다. 테스트 주문·순번·인증·문의·문자함은 기존 개발 DB와 운영 서비스에 기록되지 않습니다. 테스트 API는 로컬 관리자 세션이 필요합니다. **테스트 주문 초기화 → 모두 초기화** 또는 개발 서버 종료 시 이 테스트 DB와 링크가 만료됩니다.
 
-클라우드 관리자는 로컬 전용 안내만 보여 줍니다. `postcard.settings`의 `mock_checkout_enabled` 기본값은 `0`이며 격리 DB에서만 `1`을 사용합니다. `orders.paymentprovider`의 기본값은 `mock`입니다. 모의 주문의 결제·주소·발송 알림은 실문자 대기열에 추가하지 않고 기존 대기 건도 발송기에 넘기지 않습니다. 이미 접수된 문자의 결과 조회, 인증번호와 문의 답변은 유지합니다.
+클라우드의 테스트 주문 생성 기능은 로컬 전용으로 안내합니다. 공개 주문은 `mock_checkout_enabled=1`일 때만 접수하며 결제 제공자는 `mock`입니다. 주문 API가 새로 만든 주문은 `public_checkout=true`로 기록합니다. 이관 주문이나 과거 모의 승인을 이 방식으로 다시 분류하지 않습니다. 공개 주문은 실물 처리 목록과 문자 대기열에 들어가며 모의 승인 금액은 매출에서 제외됩니다.
 
 ### 결제·알림 연결 위치
 
@@ -131,25 +131,25 @@ python3 -B -m unittest discover -s supabase/tests
 
 ## 배포
 
-Vercel은 정적 빌드와 개발용 주문 화면을 조합한 뒤 `scripts/prepare-preview.mjs`로 임시 PIN 화면을 추가합니다. PIN은 브라우저 탭에서 확인합니다. 주문·조회·공유·주소 검색 설정은 앱이 시작할 때 `mock/cloud-runtime.js`에서 읽습니다. 잠금 해제 후에만 앱 스크립트를 실행하며 미리보기 빌드에 PIN이 없으면 빌드를 중단합니다. 처음 주문하거나 결제를 재시도할 때는 휴대전화 인증이 없습니다. 주문과 문의를 다시 조회할 때는 이름·전화번호·인증번호를 확인하며, 관리자에게는 별도 로그인을 요구합니다. 클라우드에서는 결제 연동 전까지 주문 생성과 모의 결제를 기본 차단합니다. 격리된 테스트 DB에서만 `postcard.settings.mock_checkout_enabled` 값이 `1`인 경우 모의 주문과 승인을 허용합니다. 운영 DB에서는 이 값을 변경하지 않습니다. 로컬 개발 메시지함은 Mac의 `http://127.0.0.1:8000/inbox/`에서만 엽니다.
+Vercel은 `npm run build && npm run build:dev && node scripts/prepare-public.mjs`로 공개 사이트를 만듭니다. 홈페이지 PIN과 로컬 개발 문자함 및 테스트 주문 도구는 배포하지 않습니다. `mock/cloud-runtime.js`가 클라우드 API와 주소 검색을 초기화합니다. 최초 주문 및 결제 재시도에는 발신인 인증을 요구하지 않습니다. 주문과 문의를 다시 조회하면 기존 인증과 소유권을 확인하며 관리자에게는 별도 로그인을 요구합니다.
 
-운영 미리보기 `orangepostcard.vercel.app`은 Vercel이 제공하고, `api/bridge.mjs`가 같은 출처의 요청을 서울 Supabase 프로젝트 `orage_postcard`의 주문 RPC로 전달합니다. 주문 생성, 주소 등록, 제작·발송, 고객 인증, 문의·답변은 PostgreSQL 안에서 처리합니다. 격리된 시험 환경에서만 모의 승인을 허용하며 지연 승인이 필요할 때 임시 예약 작업을 실행합니다. 우편번호 검색용 도메인은 기존 `orangepostcard-postcode.vercel.app`입니다.
+공개 사이트 `orangepostcard.vercel.app`은 Vercel이 제공하고, `api/bridge.mjs`가 같은 출처의 요청을 서울 Supabase 프로젝트 `orage_postcard`의 주문 RPC로 전달합니다. 주문 생성, 주소 등록, 제작·발송, 고객 인증, 문의·답변은 PostgreSQL 안에서 처리합니다. 지연 모의 승인이 필요할 때 임시 예약 작업을 실행합니다. 우편번호 검색용 도메인은 기존 `orangepostcard-postcode.vercel.app`입니다.
 
 개발용 `npm run dev`와 `/inbox/`는 별도의 로컬 SQLite 환경입니다. 운영 고객 목록과 관리자 화면은 Vercel 도메인에서 엽니다. 관리자 비밀번호 파일은 초기 클라우드 설정 시 해시로 등록합니다. 주문 확인 창에서 발신인 번호를 다시 보여주고, 결제와 기존 주문 조회 권한을 분리합니다. 주문 정보를 입력해도 기존 고객 조회 세션은 바뀌지 않습니다.
 
 ### 검색과 공유 미리보기
 
-`scripts/site-metadata.mjs`에서 홈과 두 주소 링크의 공유 설명 및 이미지 경로를 관리합니다. `assets/orange-postcard-og-v1.png`는 1,200×630 미색 바탕에 지름 360px의 주황색 원을 그린 PNG입니다. 이미지를 바꾸면 파일명 버전도 올립니다. 사이트맵에는 홈만 넣고 주문·조회·문의·관리자·수신인 화면에 `noindex,nofollow`를 지정합니다. 잠금 중에는 PIN 화면이 검색되지 않도록 홈에도 같은 설정을 적용합니다.
+`scripts/site-metadata.mjs`에서 홈과 두 주소 링크의 공유 설명 및 이미지 경로를 관리합니다. `assets/orange-postcard-og-v1.png`는 1,200×630 미색 바탕에 지름 360px의 주황색 원을 그린 PNG입니다. 이미지를 바꾸면 파일명 버전도 올립니다. 사이트맵에는 홈만 넣고 주문·조회·문의·관리자·수신인 화면에 `noindex,nofollow`를 지정합니다.
 
-공개 도메인이 확정되면 `mock/preview-origins.mjs`의 출처와 주소 검색 허용 출처, 홈의 canonical, 사이트맵을 함께 확인하고 검색 도구에 등록합니다. 잠금 해제 후 카카오 공유 캐시와 실제 카카오톡에서 홈, `/address/`, `/gift-address/`의 문구와 가로·정사각형 잘림을 확인하세요. 외부 디버거에는 주문이나 수신인 토큰이 없는 기본 경로만 입력합니다.
+공개 도메인이 확정되면 `mock/preview-origins.mjs`의 출처와 주소 검색 허용 출처, 홈의 canonical, 사이트맵을 함께 확인하고 검색 도구에 등록합니다. 공개 빌드 배포 후 카카오 공유 캐시와 실제 카카오톡에서 홈, `/address/`, `/gift-address/`의 문구와 가로·정사각형 잘림을 확인하세요. 외부 디버거에는 주문이나 수신인 토큰이 없는 기본 경로만 입력합니다.
 
 ### 집 아이맥 문자 발송
 
 주문 서버가 새 알림을 주문 변경과 같은 트랜잭션에서 저장합니다. 집 아이맥의 로그인 서비스 `kr.orangepostcard.solapi.cloud-worker`가 HTTPS로 대기 목록을 가져와 솔라피로 보내고 전달 결과를 기록합니다. 두 번 수신한 작업은 같은 아이맥 journal의 발송 기록을 사용합니다. 아이맥이 꺼져도 클라우드는 주문·주소를 저장합니다. 일반 안내는 다음 실행 때 처리하고 만료된 인증번호는 폐기합니다.
 
-- 운영 결제·주소 등록·우편 발송 문자는 주문의 보내는 분에게, 인증번호는 인증을 요청한 휴대전화로, 문의 답변은 해당 문의의 알림을 신청한 인증 번호로 보냅니다. 모의 주문에서 발생한 주문 알림은 실발송 대상에서 제외합니다.
+- 운영 결제·주소 등록·우편 발송 문자는 주문의 보내는 분에게, 인증번호는 인증을 요청한 휴대전화로, 문의 답변은 해당 문의의 알림을 신청한 인증 번호로 보냅니다. 기존 모의 주문 알림을 소급해서 보내지 않습니다.
 - 아이맥의 등록된 공인 IP와 전용 `~/.config/codex-secrets/credentials.env`를 사용합니다. 디렉터리는 0700, 파일은 0600입니다. 공개 Supabase URL·publishable key, 솔라피에 등록된 발신번호 `POSTCARD_SMS_FROM`, `SSL_CERT_FILE=/etc/ssl/cert.pem`은 LaunchAgent 환경에 둡니다. 서버 권한 키는 아이맥에 배포하지 않습니다.
-- Vercel 서버에는 `POSTCARD_SUPABASE_URL`, `POSTCARD_SUPABASE_PUBLISHABLE_KEY`, `POSTCARD_BRIDGE_TOKEN`이 필요합니다. 사이트 PIN은 `POSTCARD_GATE_PASSWORD`로 설정합니다. 수신인 링크는 주소 등록에만 쓰이고 관리자·발신인 조회는 별도로 인증합니다.
+- Vercel 서버에는 `POSTCARD_SUPABASE_URL`, `POSTCARD_SUPABASE_PUBLISHABLE_KEY`, `POSTCARD_BRIDGE_TOKEN`이 필요합니다. 수신인 링크는 주소 등록에만 쓰이고 관리자·발신인 조회는 별도로 인증합니다.
 - 솔라피 수신 결과는 전용 스키마의 `sms_outbox`에서 확인합니다. `delivered`와 공급자 코드 `4000`은 전달 완료를 뜻합니다. 결과가 불명확한 발송은 자동으로 다시 보내지 않습니다.
 
 ### DB 이관과 복구
