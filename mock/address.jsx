@@ -1,3 +1,4 @@
+import { payappEnabled } from './cloud-runtime.js';
 import { uniqueId } from './draft.js';
 import { checkoutAnalytics, failure, once, orderKeys, shareKeys, track, whenVisible } from './analytics.mjs';
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
@@ -236,7 +237,9 @@ function AddressForm({ metrics, token, addressRevision, onRegistered, draft, onC
                 {mode === 'search' && <iframe title="카카오 우편번호 검색" className="postcode-frame" ref={frame}
                     referrerPolicy="no-referrer" sandbox="allow-same-origin allow-scripts allow-forms" src={helperURL.href} />}
                 {!sender && !fields && manualButton}
-                {!sender && <p className="policy-note">주소는 우편 발송에 쓰며, 보관 기간은 미정이에요. 미리보기에서는 예시 주소를 입력해 주세요.</p>}
+                {!sender && <p className="policy-note">{payappEnabled
+                    ? '등록한 주소는 우편 발송에 사용해요. 주소를 수정하려면 보내는 분께 알려 주세요.'
+                    : '주소는 우편 발송에 쓰며, 보관 기간은 미정이에요. 미리보기에서는 예시 주소를 입력해 주세요.'}</p>}
                 {notice && <p role="status" className="field-help">{notice}</p>}
                 {fields && <div className="address-fields">
                     <label htmlFor="postcode">우편번호</label>

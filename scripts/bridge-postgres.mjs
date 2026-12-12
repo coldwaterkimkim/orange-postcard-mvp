@@ -2,8 +2,9 @@
 // without a network or an external message provider. pg_cron is a job registry here.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import bridge from '../api/bridge.mjs';
+import { runAnalytics } from './analytics-worker.mjs';
 
 const socket = process.argv[2];
 assert.match(socket, /^\/tmp\/postcard-pg\.[a-zA-Z0-9]+$/);
@@ -118,3 +119,109 @@ assert.equal((await request('lookup/order',{cookie:customer,token:reference})).d
 await request('lookup/logout',{cookie:customer,body:{}});
 await request('lookup/order',{cookie:customer,token:reference},401);
 console.log('Guest checkout → registered address → shipment → authenticated return passed.');
+
+// Both fetch destinations stay in-process. Exercise the public HTTP contract
+// through the real RPC, including a payment that settles after checkout closes.
+Object.assign(process.env, {
+    VERCEL_ENV:'production', POSTCARD_PAYMENT_PROVIDER:'payapp', POSTCARD_POLICY_APPROVED:'1',
+    PAYAPP_USERID:'fixture', PAYAPP_LINKKEY:'key', PAYAPP_LINKVAL:'val', PAYAPP_REQUESTKEY:'secret',
+    POSTCARD_SELLER_COMPANY:'fixture', POSTCARD_SELLER_ADDRESS:'fixture', POSTCARD_SELLER_REPORT:'fixture',
+    POSTCARD_SELLER_REGISTRATION:'fixture', POSTCARD_SELLER_PHONE:'fixture', POSTCARD_SELLER_EMAIL:'fixture',
+});
+await request('mock-payment',{body:{outcome:'approve'},token},503);
+await request('payapp/notify',{body:{}},404);
+await request('payapp/start',{body:{}},401);
+sql(`update postcard.settings set value='0' where key='mock_checkout_enabled';
+    update postcard.settings set value='1' where key='payapp_checkout_enabled';
+    insert into postcard.settings values ('analytics_environment','production') on conflict(key) do update set value='production';`);
+const dbOnly = globalThis.fetch;
+let pgCalls = 0, attempt;
+globalThis.fetch = async (url, options) => {
+    if (String(url)!=='https://api.payapp.kr/oapi/v2') return dbOnly(url,options);
+    pgCalls++;
+    const form = new URLSearchParams(options.body);
+    assert.equal(form.get('cmd'),'payrequest');
+    assert.equal(form.get('price'),'3900');
+    assert.equal(form.get('recvphone'),identity.senderPhone);
+    assert.equal(form.get('feedbackurl'),origin+'/api/payapp/feedback');
+    assert.equal(form.get('returnurl'),origin+'/api/payapp/return');
+    assert.equal(form.get('smsuse'),'n');
+    attempt = form.get('var1');
+    return new Response(new URLSearchParams({state:'1',mul_no:'42001',payurl:'https://payapp.kr/L/42001'}));
+};
+const paidBody = {...body,requestId:randomUUID(),analytics:context()};
+const purchase = (await request('orders',{body:paidBody})).data;
+assert.equal(purchase.checkoutUrl, origin + '/pay/');
+assert.equal((await request('orders',{body:paidBody})).data.orderId,purchase.orderId);
+const checkout = {body:{},token:purchase.ownerToken};
+for (let i=0;i<2;i++) {
+    assert.deepEqual((await request('payapp/start',checkout)).data,{status:'ready',payUrl:'https://payapp.kr/L/42001'});
+}
+assert.equal(pgCalls,1);
+const status = async () => (await request('order',{token:purchase.ownerToken})).data.status;
+assert.equal(await status(),'pending');
+const signed = {userid:'fixture',linkkey:'key',linkval:'val',responsedate:'20261212093000',
+    hash:createHash('sha256').update('fixture20261212093000secret').digest('hex'),
+    price:'3900',pay_state:'4',var1:attempt,mul_no:'42001'};
+async function notify(overrides={}, expected=200) {
+    const headers = {host:new URL(origin).hostname,'content-type':'application/x-www-form-urlencoded; charset=UTF-8'};
+    const res = {setHeader(){},status(code){this.code=code;return this;},end(body){this.body=body;}};
+    await bridge({method:'POST',query:{route:'payapp/feedback'},headers,body:new URLSearchParams({...signed,...overrides}).toString()},res);
+    assert.equal(res.code,expected);
+    assert.equal(res.body,expected===200?'SUCCESS':'FAIL');
+}
+await notify({price:'3901'},400);
+await notify({hash:'bad'},400);
+await notify({mul_no:'42002'},409);
+assert.equal(await status(),'pending');
+await notify();
+await notify();
+assert.equal(await status(),'paid');
+assert.equal(sql("select count(*) from postcard.order_approvals where orderid='"+purchase.orderId+"';"),'1');
+assert.equal(sql("select count(*) from postcard.sms_outbox where kind='paid' and ref='"+purchase.orderId+"';"),'1');
+assert.equal(sql("select count(*) from postcard.analytics_outbox where production and event='payment_succeeded' and properties->>'provider'='payapp';"),'1');
+sql("update postcard.settings set value='0' where key='payapp_checkout_enabled';");
+await notify({pay_state:'9'});
+await notify();
+assert.equal(await status(),'cancelled');
+assert.equal((await request('order',{token:purchase.ownerToken})).data.paymentReversed,true);
+assert.equal(pgCalls,1);
+console.log('Offline PayApp HTTP → RPC → approval, SMS, analytics and reversal passed.');
+
+// Drain those exact rows, rather than baking copies of the event schema into
+// the test. Intercept both sides, including the same US receipt as production.
+const settings = {
+    POSTCARD_SUPABASE_URL:'https://offline.supabase.co',POSTCARD_SUPABASE_PUBLISHABLE_KEY:'sb_publishable_fixture',
+    POSTCARD_ANALYTICS_WORKER_TOKEN:'b'.repeat(64),POSTCARD_ANALYTICS_ENABLED:'1',
+    POSTCARD_ANALYTICS_ENV:'production',POSTCARD_POSTHOG_KEY:'phc_offline',
+};
+sql("insert into postcard.settings values ('analytics_worker_sha256',postcard.customer_digest(repeat('b',64)));");
+const captures = [];
+const transport = async (url, options) => {
+    const data = JSON.parse(options.body);
+    if (String(url) === 'https://us.i.posthog.com/i/v0/e/') {
+        captures.push(data);
+        return Response.json({status:'Ok'});
+    }
+    assert.equal(String(url),settings.POSTCARD_SUPABASE_URL+'/rest/v1/rpc/postcard_analytics_worker');
+    const values = [data.p_token,data.p_action,data.p_uuid,data.p_lease].map(value => {
+        if (value === undefined) return 'null';
+        assert.match(value,/^[a-z0-9-]+$/);
+        return "'" + value + "'";
+    });
+    const result = sql('set role anon; select public.postcard_analytics_worker('+values.join(',')+');');
+    return Response.json(JSON.parse(result));
+};
+const drained = await runAnalytics(settings,transport);
+assert.deepEqual(drained,{sent:captures.length,rejected:0,stale:0,retry:0});
+for (const event of ['payment_succeeded','payment_cancelled']) {
+    const matches = captures.filter(item => item.event === event);
+    assert.equal(matches.length,1);
+    assert.equal(matches[0].properties.provider,'payapp');
+    assert.equal(matches[0].distinct_id,paidBody.analytics.distinct_id);
+}
+for (const denied of [identity.senderName,identity.senderPhone,body.message,purchase.ownerToken,purchase.orderId,attempt]) {
+    assert.ok(!JSON.stringify(captures).includes(denied));
+}
+assert.equal((await runAnalytics(settings,transport)).sent,0);
+console.log('PostgreSQL → analytics worker → synthetic PostHog receipt passed.');

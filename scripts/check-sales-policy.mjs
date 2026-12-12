@@ -1,7 +1,9 @@
-import { salesBlockers } from '../server/sales-policy.mjs';
+import { salesIssues } from '../server/sales-policy.mjs';
 
-// A read-only preflight for a paid launch, independent of the current preview build.
-if (salesBlockers.length) {
-    console.error('유료 판매 차단 · 판매 정책 미승인\n- ' + salesBlockers.join('\n- '));
+const issues = salesIssues();
+if (issues.length) {
+    console.error('유료 판매 차단\n- ' + issues.join('\n- '));
     process.exitCode = 1;
+} else {
+    console.log('판매 설정 항목 확인 완료. 운영 DB 모드와 실제 결제·취소 검증은 별도입니다.');
 }

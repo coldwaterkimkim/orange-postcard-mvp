@@ -1,5 +1,7 @@
 import { orderActor, orderKeys, paidRedirect, paidView, paymentWindow, retryPayment, whenVisible } from './analytics.mjs';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { payappEnabled } from './cloud-runtime.js';
+import { PayappActions } from './payapp.jsx';
 import { useOrderSession } from './order-session.js';
 import { lookupPath, forgetOrder } from './order-access.js';
 import { api, orderPath, won } from './client.js';
@@ -16,7 +18,7 @@ const statuses = {
     failed: '결제 실패', cancelled: '결제 취소',
 };
 
-export function useOrder(token, watchPaid = false) {
+export function useOrder(token, watchStatus = null) {
     const [order, setOrder] = useState(null);
     const [delay, observe] = useRefreshPace();
     const [error, setError] = useState('');
@@ -57,7 +59,7 @@ export function useOrder(token, watchPaid = false) {
                     reset(); end();
                     return;
                 }
-                setError(e.message);
+                setError(payappEnabled && !e.status ? '주문을 확인하지 못했어요. 연결을 확인한 뒤 다시 시도해 주세요.' : e.message);
             }
         } finally {
             if (controller.current === request) controller.current = null;
@@ -70,7 +72,7 @@ export function useOrder(token, watchPaid = false) {
     }, [refresh, cancelRead]);
 
     const shipped = order?.fulfillmentStatus === 'shipped';
-    const interval = order?.status === 'processing' ? 1000 : watchPaid && order?.status === 'paid' ? delay : null;
+    const interval = order?.status === 'processing' ? 1000 : order?.status === watchStatus ? delay : null;
     useVisibleRefresh(refresh, cancelRead, shipped ? null : interval);
 
     function rememberGiftMessage(giftMessage) {
@@ -98,18 +100,47 @@ function OrderInquiryLink({ orderId }) {
     return <a className="text-link" href={'/inquiries/?order=' + encodeURIComponent(orderId) + '#new'}>이 엽서 문의하기</a>;
 }
 
+function Reversed({ order }) {
+    return <>
+        <h1>결제가 취소됐어요</h1>
+        <Receipt order={order} />
+        <p className="intro">결제 수단에 따라 환불이 반영되는 시점은 달라질 수 있어요.</p>
+        <a className="secondary" href="/">홈으로 가기</a>
+        <OrderInquiryLink orderId={order.orderId} />
+    </>;
+}
+
 export function Pay({ token }) {
-    const { order, error, refresh } = useOrder(token);
-    const [busy, setBusy] = useState(false);
-    const [actionError, setActionError] = useState('');
-    const working = useRef(false);
+    const { order, error, refresh } = useOrder(token, payappEnabled ? 'pending' : null);
 
     useEffect(() => {
         if (order?.status === 'paid') {
             paidRedirect(order);
             location.replace(orderPath('complete', token));
-        } else if (order && !error) return whenVisible(() => paymentWindow(order));
-    }, [order, token]);
+        } else if (!payappEnabled && order && !error) return whenVisible(() => paymentWindow(order));
+    }, [order, token, error]);
+
+    if (order?.paymentReversed) return <Reversed order={order} />;
+    if (payappEnabled) return <>
+        <h1>결제</h1>
+        {(!order || error) && <OrderIssue error={error} retry={refresh} />}
+        {order && <div hidden={Boolean(error)}>
+            <Receipt order={order} />
+            <PayappActions token={token} order={order} refresh={refresh} error={error} />
+            <div><OrderInquiryLink orderId={order.orderId} /></div>
+        </div>}
+    </>;
+    return <MockPay token={token} order={order} error={error} refresh={refresh} />;
+}
+
+function Receipt({ order }) {
+    return <div className="receipt"><p>손글씨 엽서 1장</p><strong>{won(order.amount)}</strong><small>주문번호 {order.orderId}</small></div>;
+}
+
+function MockPay({ token, order, error, refresh }) {
+    const [busy, setBusy] = useState(false);
+    const [actionError, setActionError] = useState('');
+    const working = useRef(false);
 
     async function submit(outcome) {
         if (working.current) return;
@@ -139,7 +170,7 @@ export function Pay({ token }) {
         : '모의 결제 결과를 선택해 주세요.'}</p>
         {(!order || error) && <OrderIssue error={error} retry={refresh} />}
         {order && !error && <>
-            <div className="receipt"><p>손글씨 엽서 1장</p><strong>{won(order.amount)}</strong><small>주문번호 {order.orderId}</small></div>
+            <Receipt order={order} />
             <p className="status-line" role="status">{statuses[order.status]}
                 {order.status === 'processing' && ' · 서버의 승인 결과를 기다리고 있어요.'}
                 {['failed', 'cancelled'].includes(order.status) && ' · 작성한 엽서는 그대로예요. 다시 결제할 수 있어요.'}</p>
@@ -301,12 +332,13 @@ function PaidOrder({ token, order, error, refresh, backLink, rememberGiftMessage
 }
 
 export function Complete({ token }) {
-    const { order, error, refresh, rememberGiftMessage, markAddressRegistered } = useOrder(token, true);
+    const { order, error, refresh, rememberGiftMessage, markAddressRegistered } = useOrder(token, 'paid');
     const fromList = new URLSearchParams(location.search).get('from') === 'my-postcards';
     const backLink = <a className="paid-back" href={fromList ? '/my-postcards/' : '/'}>
         <span>{fromList ? '목록으로 돌아가기' : '홈으로'}</span>
     </a>;
     if (!order) return <>{fromList && backLink}<h1>내 주문</h1><OrderIssue error={error} retry={refresh} /></>;
+    if (order.paymentReversed) return <Reversed order={order} />;
     if (order.status !== 'paid') return <>{fromList && backLink}<h1>{statuses[order.status]}</h1>
         <a className="secondary" href={orderPath('pay', token)}>결제창 열기</a>
         <OrderInquiryLink orderId={order.orderId} /></>;

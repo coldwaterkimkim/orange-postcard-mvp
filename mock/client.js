@@ -22,7 +22,7 @@ export async function api(path, { token, body, signal, readResponse = true, onLi
         });
     } catch (error) {
         if (error.name === 'AbortError') throw error;
-        throw new Error('개발 서버에 연결할 수 없어요. 연결을 확인하고 다시 시도해 주세요.');
+        throw new Error('서버에 연결할 수 없어요. 연결을 확인하고 다시 시도해 주세요.');
     }
     if ((path === 'lookup/logout' && (response.ok || response.status === 401)) ||
         (path === 'lookup/verify' && response.ok)) lookupChanged();

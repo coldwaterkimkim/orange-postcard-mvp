@@ -155,11 +155,11 @@ def restore(env, archive, identity):
     with Session(local) as db:
         require(inventory(db) == header['tables'], "Restored table counts or row digests differ.")
         db.query("""update postcard.settings set value='0'
-                    where key in ('sms_enabled','posthog_enabled','analytics_enabled','mock_checkout_enabled');
+                    where key in ('sms_enabled','posthog_enabled','analytics_enabled','mock_checkout_enabled','payapp_checkout_enabled');
                     delete from postcard.settings where key in
                          ('worker_sha256','bridge_sha256','analytics_worker_sha256','analytics_environment')""")
         require(db.one("""select to_json(not exists (select from postcard.settings where
-             key in ('sms_enabled','posthog_enabled','analytics_enabled','mock_checkout_enabled') and value<>'0')
+             key in ('sms_enabled','posthog_enabled','analytics_enabled','mock_checkout_enabled','payapp_checkout_enabled') and value<>'0')
              and not exists (select from postcard.settings where key in ('analytics_environment','analytics_worker_sha256'))
              and not exists (select from pg_extension where extname not in ('plpgsql','pgcrypto')))"""),
              "Isolation check failed.")

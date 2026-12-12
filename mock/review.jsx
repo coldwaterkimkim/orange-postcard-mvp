@@ -1,3 +1,4 @@
+import { payappEnabled } from './cloud-runtime.js';
 import { checkoutAnalytics, startPayment, track } from './analytics.mjs';
 import React, { useEffect, useRef, useState } from 'react';
 import { api } from './client.js';
@@ -180,7 +181,7 @@ export default function OrderReview({ formData, review, setReview, onClose, onSa
             review={review} setReview={setReview} onSave={onSaveFields} locked={busy || editing} />)}
         {!editing && <p className="field-help">주문 안내 문자를 <strong>{displayPhone(formData.senderPhone)}</strong>로 보내요. 내 번호가 맞는지 다시 확인해 주세요.</p>}
         <div className="order-total"><span>총 결제 금액</span><strong>3,900원</strong></div>
-        {!editing && <p className="policy-note">지금은 판매 준비 중이에요. 모의 결제라 실제로 청구되지 않아요.</p>}
+        {!editing && <p className="policy-note">{payappEnabled ? '페이앱에서 결제한 뒤 엽서를 받을 주소를 등록해 주세요.' : '지금은 판매 준비 중이에요. 모의 결제라 실제로 청구되지 않아요.'}</p>}
         {error && <p role="alert" className="error">{error}</p>}
         <button type="button" className="postcard-cta action" disabled={busy || editing || !canPay} onClick={() => { startPayment(); pay(); }}>{busy ? '주문 확인 중…' : '3,900원 결제하기'}</button>
     </dialog>;
