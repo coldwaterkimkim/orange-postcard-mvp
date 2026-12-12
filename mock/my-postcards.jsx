@@ -4,7 +4,7 @@ import { api } from './client.js';
 import { detailPath, validReference } from './order-access.js';
 import { orderNumberLabel, recipientLabel } from './order-label.mjs';
 import { customerStageLabels, fulfillmentState } from './fulfillment.js';
-import { useVisibleRefresh } from './visible-refresh.js';
+import { useRefreshPace, useVisibleRefresh } from './visible-refresh.js';
 
 const scrollKey = 'postcard.lookup.scroll';
 
@@ -45,6 +45,7 @@ export function MyPostcards({ token }) {
     const reference = token.startsWith('r=') ? token.slice(2) : null;
     const [screen, setScreen] = useState('checking');
     const [orders, setOrders] = useState([]);
+    const [delay, observe] = useRefreshPace();
     const [error, setError] = useState('');
     const [refreshing, setRefreshing] = useState(false);
     const [loggingOut, setLoggingOut] = useState(false);
@@ -73,13 +74,14 @@ export function MyPostcards({ token }) {
             }
             const result = await api('lookup/orders', { signal: current.signal });
             if (current.signal.aborted) return;
-            setOrders(result.orders);
+            if (observe(result.orders) || background !== true) setOrders(result.orders);
             setError('');
             setScreen('orders');
         } catch (e) {
             if (current.signal.aborted) return;
             if (e.status === 401) {
                 returnPosition.current = null;
+                observe(null);
                 setOrders([]);
                 setError('');
                 setScreen('verify');
@@ -93,7 +95,7 @@ export function MyPostcards({ token }) {
         } finally {
             if (read.current === current) { read.current = null; setRefreshing(false); }
         }
-    }, [reference]);
+    }, [reference, observe]);
 
     useEffect(() => {
         returnPosition.current = takePosition();
@@ -110,7 +112,8 @@ export function MyPostcards({ token }) {
         };
     }, [refresh]);
 
-    useVisibleRefresh(refresh, cancelRead, screen === 'orders' ? 3000 : null, !['verify', 'unavailable'].includes(screen) && !loggingOut);
+    const hasActiveOrders = orders.some(order => order.fulfillmentStatus !== 'shipped');
+    useVisibleRefresh(refresh, cancelRead, screen === 'orders' && hasActiveOrders ? delay : null, !['verify', 'unavailable'].includes(screen) && !loggingOut);
 
     useLayoutEffect(() => {
         if (moveFocus.current) {
@@ -142,6 +145,7 @@ export function MyPostcards({ token }) {
         }
         if (current.signal.aborted) return;
         takePosition();
+        observe(null);
         setOrders([]);
         moveFocus.current = true;
         setScreen('verify');

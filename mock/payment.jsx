@@ -3,7 +3,7 @@ import { lookupPath, forgetOrder } from './order-access.js';
 import { api, orderPath, won } from './client.js';
 import { SenderAddress } from './address.jsx';
 import { fulfillmentState, fulfillmentStates } from './fulfillment.js';
-import { useVisibleRefresh } from './visible-refresh.js';
+import { useRefreshPace, useVisibleRefresh } from './visible-refresh.js';
 import { ShareOptions } from './share.jsx';
 import { forgetPendingOrder } from './pending-orders.js';
 import { finishPaidDraft, rememberRetry } from './draft.js';
@@ -16,6 +16,7 @@ const statuses = {
 
 export function useOrder(token, watchPaid = false) {
     const [order, setOrder] = useState(null);
+    const [delay, observe] = useRefreshPace();
     const [error, setError] = useState('');
     const controller = useRef(null);
     const finalizedDraft = useRef(null);
@@ -34,7 +35,7 @@ export function useOrder(token, watchPaid = false) {
             if (request.signal.aborted) return;
             // A confirmed correction can legitimately move an order back to address entry.
             // The abort check above rejects stale reads, regardless of stage direction.
-            setOrder(next);
+            if (observe(next) || background !== true) setOrder(next);
             setError('');
             if (next.status === 'paid' && finalizedDraft.current !== next.orderId) {
                 finishPaidDraft(token, next.orderId);
@@ -44,7 +45,7 @@ export function useOrder(token, watchPaid = false) {
         } catch (e) {
             if (!request.signal.aborted) {
                 if ([401, 403, 404].includes(e.status)) {
-                    setOrder(null);
+                    observe(null); setOrder(null);
                     forgetOrder(token);
                     location.replace(lookupPath(token.reference));
                 }
@@ -53,23 +54,26 @@ export function useOrder(token, watchPaid = false) {
         } finally {
             if (controller.current === request) controller.current = null;
         }
-    }, [token]);
+    }, [token, observe]);
 
     useEffect(() => {
         if (!document.hidden) refresh();
         return cancelRead;
     }, [refresh, cancelRead]);
 
-    const interval = order?.status === 'processing' ? 1000 : watchPaid && order?.status === 'paid' ? 3000 : null;
-    useVisibleRefresh(refresh, cancelRead, interval);
+    const shipped = order?.fulfillmentStatus === 'shipped';
+    const interval = order?.status === 'processing' ? 1000 : watchPaid && order?.status === 'paid' ? delay : null;
+    useVisibleRefresh(refresh, cancelRead, interval, !shipped);
 
     function rememberGiftMessage(giftMessage) {
         // A GET started before the confirmed edit must not restore the older wording.
         controller.current?.abort();
+        observe(null);
         setOrder(current => current && { ...current, giftMessage });
     }
     function markAddressRegistered() {
         controller.current?.abort();
+        observe(null);
         setOrder(current => current && { ...current, addressRegistered: true,
             fulfillmentStatus: fulfillmentState(current) === 'awaiting_address' ? 'ready_to_produce' : fulfillmentState(current),
         });

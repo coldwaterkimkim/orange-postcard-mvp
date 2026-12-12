@@ -1,4 +1,22 @@
-import { useEffect } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+
+// Preserve component state for unchanged JSON responses. Only compare on
+// successful reads, never on keystrokes or unrelated renders.
+export function useRefreshPace(base = 3000) {
+    const last = useRef(null);
+    const repeats = useRef(0);
+    const [delay, setDelay] = useState(base);
+    const observe = useCallback(snapshot => {
+        const fingerprint = JSON.stringify(snapshot);
+        const unchanged = last.current === fingerprint;
+        repeats.current = unchanged ? repeats.current + 1 : 0;
+        last.current = fingerprint;
+        const factor = repeats.current >= 10 ? 3 : repeats.current >= 5 ? 2 : 1;
+        setDelay(base * factor);
+        return !unchanged;
+    }, [base]);
+    return [delay, observe];
+}
 
 // Initial loads and explicit user actions run separately. Background reads share
 // the page's in-flight request guard and never interrupt a mutation.

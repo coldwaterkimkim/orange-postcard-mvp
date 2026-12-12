@@ -1,7 +1,8 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { api } from './client.js';
 import { orderNumberLabel } from './order-label.mjs';
-import { useVisibleRefresh } from './visible-refresh.js';
+import { useRefreshPace, useVisibleRefresh } from './visible-refresh.js';
+import { ShipConfirmation, ShippingHistory } from './admin-shipping.jsx';
 import { AddressActions } from './admin-address.jsx';
 import { AdminContacts } from './admin-contacts.jsx';
 import { AdminInquiries } from './admin-inquiries.jsx';
@@ -32,9 +33,6 @@ const dateFormat = new Intl.DateTimeFormat('ko-KR', {
     timeZone: 'Asia/Seoul', year: 'numeric', month: '2-digit', day: '2-digit',
     hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
 });
-function queueKey(order) {
-    return order.onHold ? 'held' : order.fulfillmentStatus || 'unpaid';
-}
 function stageName(order) {
     if (order.onHold) return '처리 보류';
     if (order.fulfillmentStatus === 'ready_to_produce') {
@@ -117,8 +115,9 @@ function OrderDetail({ id, summary, onBack, onUpdate, onDenied }) {
             if (current.signal.aborted) return;
             setOrder(result);
             if (action) {
+                if (action.endpoint === 'produce') onBack();
                 onUpdate(result);
-                setNotice(({ produce: '제작 완료를 기록했어요.', ship: '발송을 등록했어요.', hold: '처리를 보류했어요.',
+                setNotice(({ produce: '제작 완료를 기록했어요.', ship: '발송을 등록했어요.', incident: '처리 이력을 저장했어요.', hold: '처리를 보류했어요.',
                     resume: '보류를 해제했어요.', reissue: '기존 링크를 폐기하고 새 주소 입력 링크를 발급했어요.' })[action.endpoint]);
             }
         } catch (e) {
@@ -129,6 +128,7 @@ function OrderDetail({ id, summary, onBack, onUpdate, onDenied }) {
                 try {
                     const { order: latest } = await api(path, { signal: current.signal });
                     if (current.signal.aborted) return;
+                    if (action.endpoint === 'produce' && latest.fulfillmentStatus === 'ready_to_ship') onBack();
                     setOrder(latest); onUpdate(latest);
                     setNotice('현재 주문 상태를 다시 확인했어요.');
                     setError(e.message);
@@ -143,7 +143,7 @@ function OrderDetail({ id, summary, onBack, onUpdate, onDenied }) {
             if (!current.signal.aborted) setBusy(false);
             if (request.current === current) request.current = null;
         }
-    }, [path, onUpdate, onDenied]);
+    }, [path, onUpdate, onDenied, onBack]);
 
     useEffect(() => {
         load();
@@ -158,7 +158,10 @@ function OrderDetail({ id, summary, onBack, onUpdate, onDenied }) {
     }, [summary, outdated, load]);
 
     const action = order && !order.onHold && actions[order.fulfillmentStatus];
-    const run = next => load({ ...next, body: { ...next.body, addressRevision: order.addressRevision ?? 0 } });
+    function run(next) {
+        if (next.endpoint === 'incident') return load(next);
+        return load({ ...next, body: { ...next.body, addressRevision: order.addressRevision ?? 0 } });
+    }
     return <section className="admin-detail" aria-labelledby="admin-detail-title">
         <div className="admin-panel-heading">
             <h2 id="admin-detail-title" ref={title} tabIndex={-1}>주문 상세</h2>
@@ -184,56 +187,68 @@ function OrderDetail({ id, summary, onBack, onUpdate, onDenied }) {
                     </React.Fragment>)}
             </dl>
             {notice && <p role="status" className="admin-notice">{notice}</p>}
-            {action && <button type="button" className="postcard-cta action" disabled={busy || outdated}
-                onClick={() => run(action)}>{busy ? '처리 중…' : action.endpoint === 'produce' && order.rework === 'envelope'
+            {action?.endpoint === 'ship' && <ShipConfirmation key={'ship-' + (order.addressRevision ?? 0)} order={order} disabled={busy || outdated} run={run} />}
+            {order.shippedAt && <ShippingHistory key={'shipping-' + (order.incidents?.length || 0)} order={order}
+                disabled={busy || outdated} run={run} dateFormat={dateFormat} />}
+            {action?.endpoint === 'produce' && <button type="button" className="postcard-cta action" disabled={busy || outdated}
+                onClick={() => run(action)}>{busy ? '처리 중…' : order.rework === 'envelope'
                     ? '봉투 교체 완료' : action.label}</button>}
-            <AddressActions key={order.addressRevision ?? 0} order={order} disabled={busy || outdated}
+            <AddressActions key={'address-' + (order.addressRevision ?? 0)} order={order} disabled={busy || outdated}
                 run={run} dateFormat={dateFormat} />
         </>}
     </section>;
 }
 
-function OrderDesk({ orders, refreshing, reload, onUpdate, onDenied }) {
-    const [filter, setFilter] = useState('ready_to_produce');
-    const [search, setSearch] = useState('');
+const initialQuery = { filter: 'ready_to_produce', search: '', page: 1 };
+
+function OrderDesk({ queue, query, refreshing, reload, onUpdate, onDenied }) {
+    const [filter, setFilter] = useState(query.current.filter);
+    const [search, setSearch] = useState(query.current.search);
     const [id, setId] = useState(null);
     const opener = useRef(null);
     const selectedFilter = useRef(null);
-
-    const counts = { all: orders.length };
-    for (const order of orders) {
-        const key = queueKey(order);
-        counts[key] = (counts[key] || 0) + 1;
-    }
-    const term = search.trim().toLowerCase();
-    const visible = orders.filter(order => (filter === 'all' || queueKey(order) === filter)
-        && [order.orderId, order.senderName, order.receiverName, orderNumberLabel(order)]
-            .some(value => value?.toLowerCase().includes(term)));
-    function back() {
+    const { orders: visible, counts, page, total, pageSize, selected } = queue;
+    const term = search.trim();
+    const matches = queue.filter === filter && queue.search === term;
+    const pages = Math.ceil(total / pageSize);
+    const back = useCallback(() => {
+        query.current.selectedId = null;
         setId(null);
         requestAnimationFrame(() => (opener.current?.isConnected ? opener.current : selectedFilter.current)?.focus());
+    }, [query]);
+    useEffect(() => {
+        if (term === query.current.search) return;
+        const timer = setTimeout(() => reload(false, { filter, search: term, page: 1 }), 250);
+        return () => clearTimeout(timer);
+    }, [term, filter, reload, query]);
+    useEffect(() => () => { query.current.selectedId = null; }, [query]);
+    function show(next, number = 1) {
+        setFilter(next);
+        setId(null);
+        reload(false, { filter: next, search: term, page: number });
     }
 
     return <div className={'admin-workspace' + (id ? ' has-detail' : '')}>
         <section className="admin-queue" aria-label="주문 목록">
             <div className="admin-filters" role="group" aria-label="주문 상태 필터">
                 {filters.map(([key, label]) => <button type="button" key={key} aria-pressed={key === filter}
-                    ref={key === filter ? selectedFilter : undefined} onClick={() => { setFilter(key); setId(null); }}>
+                    ref={key === filter ? selectedFilter : undefined} onClick={() => show(key)}>
                     {label} <span>{counts[key] || 0}</span>
                 </button>)}
             </div>
             <label className="admin-search" htmlFor="admin-order-search">주문 검색
-                <input type="search" id="admin-order-search" placeholder="주문번호, 보내는 분, 받는 분" value={search}
-                    onChange={e => { setSearch(e.target.value); setId(null); }} />
+                <input type="search" maxLength={100} id="admin-order-search" placeholder="주문번호, 보내는 분, 받는 분" value={search}
+                    onChange={e => { setSearch(e.target.value); query.current.selectedId = null; setId(null); }} />
             </label>
             <div className="admin-panel-heading">
-                <h2>주문 {visible.length}건</h2>
-                <button type="button" className="text-button" disabled={refreshing} onClick={reload}>새로고침</button>
+                <h2>{matches ? '주문 ' + total + '건' : '주문 검색'}</h2>
+                <button type="button" className="text-button" disabled={refreshing} onClick={() => reload()}>새로고침</button>
             </div>
-            {visible.length ? <ul className="admin-orders">
+            {!matches ? <p className="admin-empty" role="status">{refreshing || term !== query.current.search
+                ? '주문을 찾고 있어요…' : '새로고침으로 다시 확인해 주세요.'}</p> : visible.length ? <ul className="admin-orders">
                 {visible.map(order => <li key={order.orderId}>
                     <button type="button" aria-current={order.orderId === id ? 'true' : undefined}
-                        onClick={e => { opener.current = e.currentTarget; setId(order.orderId); }}>
+                        onClick={e => { opener.current = e.currentTarget; query.current.selectedId = order.orderId; setId(order.orderId); }}>
                         <strong><span className="admin-sr">보내는 분 </span>{order.senderName || '미입력'} <span aria-hidden="true">→</span> <span className="admin-sr">받는 분 </span>{order.receiverName || '미입력'}</strong>
                         <span className="admin-order-state">{filter === 'all' && order.status === 'paid' && '결제 완료 · '}{stageName(order)}</span>
                         <span>{orderNumberLabel(order)}</span><span><StageTime order={order} /></span>
@@ -241,8 +256,15 @@ function OrderDesk({ orders, refreshing, reload, onUpdate, onDenied }) {
                     </button>
                 </li>)}
             </ul> : <p className="admin-empty">{term ? '검색 결과가 없어요.' : '이 상태의 주문이 없어요.'}</p>}
+            {matches && pages > 1 && <nav className="admin-pagination" aria-label="주문 페이지">
+                <button type="button" className="text-button" disabled={refreshing || page <= 1}
+                    onClick={() => show(filter, page - 1)}>이전</button>
+                <span aria-live="polite">{page} / {pages}</span>
+                <button type="button" className="text-button" disabled={refreshing || page >= pages}
+                    onClick={() => show(filter, page + 1)}>다음</button>
+            </nav>}
         </section>
-        {id && <OrderDetail key={id} id={id} summary={orders.find(row => row.orderId === id)}
+        {id && <OrderDetail key={id} id={id} summary={selected?.orderId === id ? selected : visible.find(row => row.orderId === id)}
             onBack={back} onUpdate={onUpdate} onDenied={onDenied} />}
     </div>;
 }
@@ -255,7 +277,9 @@ export function Admin({ token }) {
 function AdminDesk() {
     const [screen, setScreen] = useState('checking');
     const [tab, setTab] = useState('orders');
-    const [orders, setOrders] = useState([]);
+    const [queue, setQueue] = useState(null);
+    const query = useRef({ ...initialQuery });
+    const [delay, observe] = useRefreshPace();
     const [error, setError] = useState('');
     const [refreshing, setRefreshing] = useState(false);
     const [loggingOut, setLoggingOut] = useState(false);
@@ -265,8 +289,10 @@ function AdminDesk() {
     const endSession = useCallback(next => {
         read.current?.abort();
         read.current = null;
-        setScreen(next); setOrders([]); setTab('orders'); setError(''); setRefreshing(false);
-    }, []);
+        query.current = { ...initialQuery };
+        observe(null);
+        setScreen(next); setQueue(null); setTab('orders'); setError(''); setRefreshing(false);
+    }, [observe]);
 
     const onDenied = useCallback(e => {
         if (e.status !== 401 && e.status !== 403) return false;
@@ -274,15 +300,21 @@ function AdminDesk() {
         return true;
     }, [endSession]);
 
-    const reload = useCallback(async (background = false) => {
-        if (read.current || logoutRequest.current) return;
+    const reload = useCallback(async (background = false, nextQuery) => {
+        if (logoutRequest.current || (background === true && (read.current || document.hidden))) return;
+        read.current?.abort();
+        if (nextQuery) query.current = nextQuery;
         const current = new AbortController();
         read.current = current;
         if (background !== true) setRefreshing(true);
         try {
-            const result = await api('admin/orders', { signal: current.signal });
+            const result = await api('admin/orders/search', { body: query.current, signal: current.signal });
             if (current.signal.aborted) return;
-            setOrders(result.orders); setScreen('signed-in'); setError('');
+            query.current.page = result.page;
+            if (observe(result) || background !== true) {
+                setQueue({ ...result, filter: query.current.filter, search: query.current.search });
+            }
+            setScreen('signed-in'); setError('');
         } catch (e) {
             if (current.signal.aborted || onDenied(e)) return;
             setError(e.message);
@@ -290,7 +322,7 @@ function AdminDesk() {
         } finally {
             if (read.current === current) { read.current = null; setRefreshing(false); }
         }
-    }, [onDenied]);
+    }, [onDenied, observe]);
 
     useEffect(() => {
         reload();
@@ -302,17 +334,19 @@ function AdminDesk() {
         read.current = null;
         setRefreshing(false);
     }, []);
-    useVisibleRefresh(reload, cancelRead, 3000, screen === 'signed-in' && tab === 'orders');
+    useVisibleRefresh(reload, cancelRead, delay, screen === 'signed-in' && tab === 'orders');
 
     const updateOrder = useCallback(order => {
-        read.current?.abort();
-        read.current = null;
-        setRefreshing(false);
-        setOrders(rows => rows.map(row => row.orderId === order.orderId ? {
-            ...row, addressRevision: order.addressRevision, onHold: order.onHold, rework: order.rework, status: order.status, fulfillmentStatus: order.fulfillmentStatus,
-            readyAt: order.readyAt, producedAt: order.producedAt, shippedAt: order.shippedAt,
-        } : row));
-    }, []);
+        observe(null);
+        setQueue(previous => {
+            const updated = { orderId: order.orderId, addressRevision: order.addressRevision, onHold: order.onHold,
+                rework: order.rework, status: order.status, fulfillmentStatus: order.fulfillmentStatus,
+                readyAt: order.readyAt, producedAt: order.producedAt, shippedAt: order.shippedAt };
+            return { ...previous, selected: updated,
+                orders: previous.orders.map(row => row.orderId === order.orderId ? { ...row, ...updated } : row) };
+        });
+        reload();
+    }, [reload, observe]);
 
     async function logout() {
         if (logoutRequest.current) return;
@@ -358,7 +392,7 @@ function AdminDesk() {
             {tab === 'orders' && !window.__POSTCARD_SANDBOX__ && (localTools && window.__POSTCARD_LOCAL_ADMIN__
                 ? <localTools.TestOrderPanel onDenied={onDenied} />
                 : <p className="admin-tests-note">테스트 주문은 로컬 관리자에서만 만들 수 있어요.</p>)}
-            {tab === 'orders' && <OrderDesk orders={orders} refreshing={refreshing} reload={reload} onUpdate={updateOrder} onDenied={onDenied} />}
+            {tab === 'orders' && <OrderDesk queue={queue} query={query} refreshing={refreshing} reload={reload} onUpdate={updateOrder} onDenied={onDenied} />}
         </section>
         <section id="admin-panel-inquiries" role="tabpanel" aria-labelledby="admin-tab-inquiries" hidden={tab !== 'inquiries'}>
             {tab === 'inquiries' && <AdminInquiries onDenied={onDenied} dateFormat={dateFormat} />}

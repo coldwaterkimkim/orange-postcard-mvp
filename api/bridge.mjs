@@ -1,5 +1,6 @@
 import analytics from './analytics.mjs';
 import { checkoutAnalytics, addressAnalytics } from '../server/analytics.mjs';
+import { queueInput, incidentInput } from '../server/fulfillment-ops.mjs';
 import { fields, giftMessageInput, guestInquiryInput, HttpError, inquiryInput, inquiryReplyInput, lookupInput, orderInput } from '../server/input.mjs';
 import { isMockProvider } from '../server/sales-policy.mjs';
 
@@ -10,8 +11,9 @@ const uuid = '[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}';
 const gets = new Set(['lookup/order','lookup/address','order','address','gift-address','lookup/orders','lookup/inquiry-orders','lookup/inquiries','admin/orders','admin/inquiries']);
 const posts = new Set(['lookup/address','lookup/order/save-link','lookup/order/recipient-link-copied','lookup/order/gift-message','orders','mock-payment','address','order/save-link','order/recipient-link-copied','order/gift-message','inquiries','lookup/start','lookup/verify','lookup/logout','lookup/inquiries','admin/login','admin/logout']);
 posts.add('admin/sms');
+posts.add('admin/orders/search');
 const detail = new RegExp('^(?:lookup/inquiries|admin/(?:orders|inquiries))/' + uuid + '$');
-const action = new RegExp('^admin/(?:orders/' + uuid + '/(?:produce|ship|contact|hold|resume|reissue)|inquiries/' + uuid + '/(?:answer|notify))$');
+const action = new RegExp('^admin/(?:orders/' + uuid + '/(?:produce|ship|contact|hold|resume|reissue|incident)|inquiries/' + uuid + '/(?:answer|notify))$');
 const enroll = new RegExp('^lookup/inquiries/' + uuid + '/notifications$');
 const token = /^[a-f0-9]{64}$/;
 const sessions = {
@@ -26,6 +28,8 @@ function payloadFor(route, body) {
         const { analytics, ...order } = body ?? {};
         return { ...orderInput(order), analytics: checkoutAnalytics(analytics) };
     }
+    if (route === 'admin/orders/search') return queueInput(body);
+    if (route.endsWith('/incident')) return incidentInput(body);
     if (route === 'lookup/start') return lookupInput(body);
     if (route === 'lookup/inquiries') return inquiryInput(body);
     if (route === 'inquiries') return guestInquiryInput(body);

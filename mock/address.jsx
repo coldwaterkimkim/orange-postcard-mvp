@@ -1,6 +1,8 @@
+import { uniqueId } from './draft.js';
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { api } from './client.js';
 import { CustomerNotices } from './customer-notices.jsx';
+import { useRefreshPace, useVisibleRefresh } from './visible-refresh.js';
 import { pairedOrigin } from './postcode-origin.js';
 import { recipientMessage } from './recipient-links.mjs';
 
@@ -142,7 +144,7 @@ function AddressForm({ token, addressRevision, onRegistered, draft, onClose, tri
         const body = { postcode: postcode.trim(), baseAddress: base.trim(), detailAddress: detail.trim(), addressRevision };
         const value = JSON.stringify(body);
         if (attempt.current?.value !== value) {
-            const submissionId = Array.from(crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2, '0')).join('');
+            const submissionId = uniqueId();
             attempt.current = { value, submissionId };
         }
         try {
@@ -239,12 +241,16 @@ function AddressForm({ token, addressRevision, onRegistered, draft, onClose, tri
 
 export function useAddressStatus(token, initiallyRegistered = null, endpoint = 'address') {
     const [observed, setObserved] = useState(null);
+    const [delay, observe] = useRefreshPace(5000);
+    const [invalid, setInvalid] = useState(false);
     const [giftMessage, setGiftMessage] = useState(null);
     const [senderName, setSenderName] = useState('');
     const registered = initiallyRegistered === true ? true : observed ?? initiallyRegistered;
     const [error, setError] = useState('');
     const controller = useRef(null);
-    const refresh = useCallback(async () => {
+    const cancelRead = useCallback(() => controller.current?.abort(), []);
+    const refresh = useCallback(async (background = false) => {
+        if (background === true && (document.hidden || (controller.current && !controller.current.signal.aborted))) return;
         controller.current?.abort();
         if (!token) { setError('받은 주소 입력 링크 전체를 다시 열어 주세요.'); return; }
         const request = new AbortController();
@@ -252,6 +258,8 @@ export function useAddressStatus(token, initiallyRegistered = null, endpoint = '
         try {
             const result = await api(endpoint, { token, signal: request.signal });
             if (!request.signal.aborted) {
+                setInvalid(false);
+                observe(result);
                 setSenderName(result.senderName ?? '');
                 if (endpoint === 'gift-address') {
                     const next = result.giftMessage ?? null;
@@ -262,29 +270,19 @@ export function useAddressStatus(token, initiallyRegistered = null, endpoint = '
             }
         } catch (e) {
             if (!request.signal.aborted) {
-                if ([401, 404, 409].includes(e.status)) setObserved(null);
+                if ([401, 404, 409].includes(e.status)) { setObserved(null); setInvalid(true); }
                 setError([404, 409].includes(e.status) ? '사용할 수 없는 주소 링크예요. 보내는 분께 새 링크를 요청해 주세요.' : e.message);
             }
-        }
-    }, [token, endpoint]);
+        } finally { if (controller.current === request) controller.current = null; }
+    }, [token, endpoint, observe]);
 
     useEffect(() => {
-        if (registered === true) return;
-        if (registered === null) refresh();
-        function visible() { if (!document.hidden) refresh(); }
-        function restored(event) { if (event.persisted) visible(); }
-        // The recipient can register while the sender is on a waiting screen.
-        const timer = setInterval(visible, 5000);
-        document.addEventListener('visibilitychange', visible);
-        window.addEventListener('pageshow', restored);
-        return () => {
-            clearInterval(timer); controller.current?.abort();
-            document.removeEventListener('visibilitychange', visible);
-            window.removeEventListener('pageshow', restored);
-        };
-    }, [registered, refresh]);
+        if (initiallyRegistered === null && !document.hidden) refresh();
+        return cancelRead;
+    }, [initiallyRegistered, refresh, cancelRead]);
+    useVisibleRefresh(refresh, cancelRead, invalid ? null : delay, registered !== true && !!token);
 
-    return { registered, senderName, giftMessage, error, refresh, markRegistered: () => setObserved(true) };
+    return { registered, senderName, giftMessage, error, refresh, markRegistered: () => { cancelRead(); setObserved(true); } };
 }
 
 export function AddressFinish({ title, description, children }) {

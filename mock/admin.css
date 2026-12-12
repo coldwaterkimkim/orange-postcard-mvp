@@ -143,3 +143,15 @@
 .admin-tests-ready a { display: inline-flex; align-items: center; min-height: 44px; color: var(--orange); font-size: 14px; font-weight: 650; text-decoration: underline; text-underline-offset: 3px; }
 .admin-tests-confirm p { width: 100%; }
 .admin-tests-confirm button:last-child { color: #982716; }
+.admin-pagination { display: flex; align-items: center; justify-content: space-between; margin-top: 12px; font-size: 14px; }
+.admin-pagination button { min-height: 44px; }
+.admin-shipping-history { font-size: 14px; overflow-wrap: anywhere; }
+.admin-shipping-history form, .admin-shipping-history label { display: grid; gap: 6px; min-width: 0; }
+.admin-shipping-history label { font-weight: 650; }
+.admin-shipping-history :is(input, select) { min-height: 44px; min-width: 0; width: 100%; box-sizing: border-box; padding: 8px; font: inherit; font-weight: 400; font-size: 16px; border: 1px solid var(--line); border-radius: 4px; }
+.admin-shipping-history ol { padding: 0; list-style: none; }
+.admin-shipping-history li { padding: 10px 0; border-bottom: 1px solid var(--line); }
+.admin-shipping-history p { margin: 4px 0; color: var(--muted); }
+.admin-page .admin-ship-dialog { max-width: min(420px, 92vw); padding: 20px; }
+.admin-ship-dialog h3 { margin-top: 0; }
+.admin-ship-dialog .secondary { width: 100%; }

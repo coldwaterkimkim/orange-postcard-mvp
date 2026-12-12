@@ -1,3 +1,4 @@
+import { openIncidents, openOrderQueue } from './fulfillment-ops.mjs';
 import { addressFlags, changeAddressControl, checkRevision } from './address-control.mjs';
 import { createHash } from 'node:crypto';
 import { fields, HttpError } from './input.mjs';
@@ -74,9 +75,8 @@ export function openFulfillment(db, clock, transaction) {
         a.readyAt,a.producedAt,a.shippedAt,l.addressRevision,l.heldAt,l.rework`;
     const tables = `FROM orders o LEFT JOIN address_links l ON l.orderId=o.orderId LEFT JOIN addresses a ON a.orderId=o.orderId
         LEFT JOIN postcard_numbers p ON p.orderId=o.orderId LEFT JOIN order_approvals approval ON approval.orderId=o.orderId`;
-    const list = db.prepare(`SELECT ${summary} ${tables}
-        ORDER BY (o.status='paid' AND a.orderId IS NOT NULL AND a.producedAt IS NULL) DESC,
-            CASE WHEN a.producedAt IS NULL THEN a.readyAt END ASC NULLS LAST, o.rowid ASC`);
+    const incidents = openIncidents(db);
+    const list = openOrderQueue(db, summary, tables, project);
     const one = db.prepare(`SELECT ${summary},l.shareToken,o.message,o.senderPhone,o.receiverPhone,a.postcode,a.baseAddress,a.detailAddress
         ${tables} WHERE o.orderId=?`);
     const produce = db.prepare('UPDATE addresses SET producedAt=max(?,coalesce(readyAt,?)) WHERE orderId=? AND producedAt IS NULL');
@@ -101,10 +101,14 @@ export function openFulfillment(db, clock, transaction) {
             order.addressHistory = db.prepare('SELECT kind,at,mode FROM address_events WHERE orderId=? ORDER BY revision DESC')
                 .all(orderId).map(event => ({ ...event, at: iso(event.at) }));
         }
+        if (order.shippedAt) {
+            const history = incidents.history(orderId);
+            if (history.length) order.incidents = history;
+        }
         return { order };
     }
     return {
-        list() { return { orders: list.all().map(project) }; },
+        list(body = {}) { return list(body); },
         detail,
         contact(orderId, body, session) {
             fields(body, ['party']);
@@ -123,6 +127,10 @@ export function openFulfillment(db, clock, transaction) {
         advance(orderId, action, body) {
             return transaction(() => {
                 const result = detail(orderId);
+                if (action === 'incident') {
+                    incidents.record(result.order, body, clock());
+                    return detail(orderId);
+                }
                 if (['hold', 'resume', 'reissue'].includes(action)) {
                     changeAddressControl(db, result.order, action, body, clock());
                     return detail(orderId);
@@ -142,6 +150,11 @@ export function openFulfillment(db, clock, transaction) {
                     if (status === 'shipped') return result;
                     if (status !== 'ready_to_ship') throw new HttpError(409, '제작 완료 후 발송할 수 있어요.');
                     ship.run(clock(), orderId);
+                    // A preview must not mark a real dispatch as already notified.
+                    db.prepare(`INSERT INTO inbox_messages(orderId,type,createdAt)
+                        SELECT orderId,'shipped',strftime('%Y-%m-%dT%H:%M:%fZ',shippedAt/1000.0,'unixepoch')
+                        FROM addresses WHERE orderId=? ON CONFLICT(orderId,type) DO UPDATE SET createdAt=excluded.createdAt`)
+                        .run(orderId);
                 } else throw new HttpError(404, '지원하지 않는 작업이에요.');
                 return detail(orderId);
             });

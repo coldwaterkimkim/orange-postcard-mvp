@@ -94,7 +94,7 @@ test('admin list records real payment transitions including delayed approval and
     assert.deepEqual(await read(), paid);
 });
 
-test('admin list and detail expose scoped fields and the four fulfillment stages commit once without creating messages', async t => {
+test('admin list and detail expose scoped fields and the four fulfillment stages commit once with a single shipment message', async t => {
     let now = Date.now();
     const app = await fixture(t, { adminPassword: password, clock: () => now });
     let headers = await login(app);
@@ -157,7 +157,11 @@ test('admin list and detail expose scoped fields and the four fulfillment stages
     assert.equal((await owner()).body.fulfillmentStatus, 'shipped');
     assert.equal((await ops('/' + older.orderId)).body.order.fulfillmentStatus, 'ready_to_produce');
     assert.deepEqual((await app.call('/api/address', { token: shareToken })).body, { registered: true });
-    assert.deepEqual(await app.call('/api/inbox'), inbox);
+    const after = await app.call('/api/inbox');
+    const shipments = after.body.messages.filter(message => message.type === 'shipped');
+    assert.equal(shipments.length, 1);
+    assert.equal(shipments[0].createdAt, shipped.body.order.shippedAt);
+    assert.equal(after.body.messages.length, inbox.body.messages.length);
 });
 
 test('legacy records recover distinct address times before inbox backfill, keep ambiguous times unknown, and ignore shipping samples', async t => {
@@ -237,4 +241,77 @@ test('phone disclosure rechecks the admin session, returns only the selected pho
         assert.match(audit[0].actor, /^[a-f0-9]{16}$/);
         assert.doesNotMatch(JSON.stringify(audit), /01000000000|0311234567/);
     } finally { db.close(); }
+});
+
+test('server pages, counts and literal search stay compact while a selected order leaves the queue', async t => {
+    const app = await fixture(t, { adminPassword: password });
+    const headers = await login(app);
+    const search = body => app.call(root + '/search', { headers, body });
+    const orders = [];
+    for (let i = 0; i < 33; i++) {
+        const order = await app.create({ receiverName: '주문테스트' });
+        await app.pay(order.ownerToken, 'approve');
+        await app.call('/api/address', { token: order.ownerToken, body: address });
+        orders.push(order);
+    }
+    assert.equal((await app.call(root, { headers })).body.orders.length, 30);
+    const first = (await search({ filter: 'ready_to_produce', pageSize: 10 })).body;
+    assert.equal(first.orders.length, 10);
+    assert.equal(first.counts.all, 33);
+    const id = first.orders[0].orderId;
+    assert.equal((await search({ search: id })).body.total, 1);
+    assert.equal((await search({ search: '일 3번째 엽서' })).body.total, 1);
+    assert.equal((await search({ search: '%' })).body.total, 0);
+    assert.equal((await search({ search: '주문테스트' })).body.total, 33);
+    const last = (await search({ pageSize: 10, page: 99 })).body;
+    assert.equal(last.page, 4);
+    assert.equal(last.orders.length, 3);
+    assert.equal(last.orders.at(-1).orderId, orders.at(-1).orderId);
+    await app.call(root + '/' + id + '/hold', { headers, body: {} });
+    const after = (await search({ filter: 'ready_to_produce', selectedId: id })).body;
+    assert.equal(after.selected.onHold, true);
+    assert.equal(after.total, 32);
+    assert.equal(after.counts.held, 1);
+    assert.ok(after.orders.every(row => row.orderId !== id));
+    assert.doesNotMatch(JSON.stringify(after), /Phone|Token|message|Address"|postcode|addressHistory/);
+    for (const body of [{ page: -1 }, { pageSize: 10000 }, { search: [] }, { filter: 'arbitrary' }]) {
+        assert.equal((await search(body)).status, 400);
+    }
+});
+
+test('shipping once queues one notice; concurrent return/loss/reship logs never mutate that dispatch', async t => {
+    let now = Date.now();
+    const app = await fixture(t, { adminPassword: password, clock: () => now });
+    const headers = await login(app);
+    const { ownerToken, orderId } = await app.create();
+    const op = (action, body = {}) => app.call(root + '/' + orderId + '/' + action, { headers, body });
+    const log = (kind, expectedCount, requestId) => op('incident', {
+        kind, reason: '모의 사유', followUp: '모의 처리', expectedCount, requestId,
+    });
+    await app.pay(ownerToken, 'approve');
+    await app.call('/api/address', { token: ownerToken, body: address });
+    assert.equal((await log('lost', 0, 'synthetic-incident-1')).status, 409);
+    await op('produce');
+    const [first, second] = await Promise.all([op('ship'),op('ship')]);
+    assert.deepEqual(first,second);
+    const shipped = iso(now);
+    assert.equal(first.body.order.shippedAt, shipped);
+    now += 1000;
+    assert.equal((await log('reshipped', 0, 'synthetic-incident-0')).status, 409);
+    const retry = () => log('returned', 0, 'synthetic-incident-1');
+    const logs = await Promise.all([retry(), retry()]);
+    assert.deepEqual(logs[0], logs[1]);
+    assert.equal(logs[0].body.order.incidents.length, 1);
+    assert.equal((await log('lost', 0, 'synthetic-incident-2')).status, 409);
+    assert.equal((await log('lost', 1, 'synthetic-incident-1')).status, 409);
+    await log('lost', 1, 'synthetic-incident-2');
+    const again = await log('reshipped', 2, 'synthetic-incident-3');
+    assert.deepEqual(again.body.order.incidents.map(row => row.kind), ['reshipped','lost','returned']);
+    assert.equal(again.body.order.shippedAt, shipped);
+    assert.equal((await log('reshipped', 3, 'synthetic-incident-4')).status, 409);
+    assert.equal((await op('ship')).body.order.shippedAt, shipped);
+    const notices = (await app.call('/api/inbox')).body.messages.filter(row => row.type === 'shipped');
+    assert.equal(notices.length, 1);
+    assert.equal(notices[0].createdAt, shipped);
+    assert.doesNotMatch(JSON.stringify((await app.call('/api/order', { token: ownerToken })).body), /incidents|모의 사유/);
 });
