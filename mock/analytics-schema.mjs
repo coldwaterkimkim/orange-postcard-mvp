@@ -51,7 +51,7 @@ const common = {
     occurred_at: value => typeof value === 'string' && /^20\d\d-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(value) && Number.isFinite(Date.parse(value)),
 };
 export const handoffFields = {
-    inapp_prompt_viewed: { cta_position: position },
+    inapp_prompt_viewed: { cta_position: position, handoff_id: analysisId },
     external_browser_selected: {},
     external_open_attempted: { method: transfer, handoff_id: analysisId },
     external_link_copied: { method: transfer, handoff_id: analysisId },

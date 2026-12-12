@@ -172,10 +172,17 @@ function journey({ detail }) {
     // The experience module owns handoff validation. Its event cannot supply other
     // common metadata, arbitrary events, URLs or checkout IDs.
     const data = pickFields(handoffFields[name], detail.properties || {});
+    if (name === 'external_browser_arrived') {
+        if (page !== '/write/' || !data.handoff_id || document.hidden ||
+            !['safari', 'chrome'].includes(deviceInfo.browser_context)) return;
+    } else {
+        if (page !== '/' || deviceInfo.browser_context !== 'instagram') return;
+        if (name === 'external_browser_selected' || (name === 'inapp_prompt_viewed' && !data.handoff_id)) return;
+        if (['external_open_attempted', 'external_link_copied'].includes(name) && data.method !== 'copy') return;
+    }
     if (data.cta_position) save('cta', data.cta_position);
     if (name === 'inapp_prompt_viewed') return once(name, data);
     if (name === 'external_browser_arrived') {
-        if (!data.handoff_id || deviceInfo.browser_context === 'instagram' || document.hidden) return;
         data.current_context = deviceInfo.browser_context;
         if (read('lastArrival', true) === data.handoff_id || seen.has(data.handoff_id)) return;
         seen.add(data.handoff_id);

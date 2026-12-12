@@ -98,8 +98,8 @@ test('all 26 generated SQL insights execute on the local semantic adapter and pr
     event('write_cta_clicked', time + 2, { ...source, position: 'top' });
     event('write_cta_clicked', time + 3, { ...source, position: 'top' });
     event('write_cta_clicked', time + 4, { ...source, position: 'bottom' });
-    event('external_open_attempted', time + 5, { ...source, handoff_id: 'unconfirmed' });
-    event('external_open_attempted', time + 6, { ...source, handoff_id: 'hand' });
+    event('inapp_prompt_viewed', time + 5, { ...source, handoff_id: 'unconfirmed' });
+    event('inapp_prompt_viewed', time + 6, { ...source, handoff_id: 'hand' });
     event('external_browser_arrived', time + 7, { ...external, handoff_id: 'hand' }, 'new-browser');
     event('writing_started', time + 9, external, 'new-browser');
     const paid = { ...external, order_key: 'mixed', amount: 3900 };
@@ -138,7 +138,7 @@ test('all 26 generated SQL insights execute on the local semantic adapter and pr
     assert.equal(top.ctr_pct, 100);
     assert.equal(bottom.ctr_pct, null);
     const browser = run('inapp', 1)[0];
-    assert.equal(browser.attempts, 2);
+    assert.equal(browser.prompts, 2);
     assert.equal(browser.unconfirmed, 1);
     assert.equal(browser.arrival_pct, 50);
     const cohort = run('sharing', 0)[0];
@@ -160,6 +160,54 @@ test('all 26 generated SQL insights execute on the local semantic adapter and pr
     assert.equal(replies.reply_read_pct, 100);
     assert.equal(replies.reply_p50_s, 120);
     assert.equal(replies.read_p90_s, 120);
+});
+
+test('Instagram and ad attribution use the same first prompt and 15-minute arrival window', t => {
+    const { event, run } = sandbox(t);
+    const time = now - day;
+    const source = id => ({ journey_id: 'source-' + id, os: 'android', browser_context: 'instagram', handoff_id: id });
+    const prompt = id => {
+        event('landing_viewed', time - 10, { ...source(id), campaign_id: id });
+        event('inapp_prompt_viewed', time, source(id));
+        event('inapp_prompt_closed', time + 2, source(id));
+    };
+    const arrive = (id, seconds) => {
+        const target = { journey_id: 'target-' + id, handoff_id: id, browser_context: 'chrome' };
+        event('external_browser_arrived', time + seconds, target, 'external');
+        event('writing_started', time + seconds + 5, target, 'external');
+        event('payment_succeeded', time + seconds + 60, { ...target, order_key: id, amount: 3900 }, 'external');
+    };
+    for (const id of ['menu', 'copy-only', 'late', 'early', 'mismatch']) prompt(id);
+    // A direct menu arrival needs no button or copy event. Duplicates count once.
+    arrive('menu', 900);
+    arrive('menu', 901);
+    for (const id of ['copy-only', 'late']) {
+        event('external_open_attempted', time + 800, { ...source(id), method: 'copy' });
+        event('external_link_copied', time + 801, { ...source(id), method: 'copy' });
+    }
+    event('inapp_prompt_viewed', time + 850, source('late'));
+    arrive('late', 901);
+    arrive('early', -1);
+    arrive('different-id', 10);
+    event('inapp_prompt_viewed', time, { os: 'android', handoff_id: '' });
+    arrive('', 10);
+
+    assert.deepEqual(run('inapp', 1).map(row => ({ ...row })), [{
+        platform: 'android', prompts: 5, confirmed: 1, unconfirmed: 4,
+        arrival_pct: 20, start_pct: 100, paid_pct: 100,
+    }]);
+    const [summary] = run('inapp', 0);
+    assert.equal(summary.estimated_exit_pct, 80);
+    assert.equal(summary.prompt_pct, 100);
+    assert.doesNotMatch(JSON.stringify(createPlan()), /external_browser_selected|external_open_attempted|selected_pct|attempted_at/);
+    const ads = run('ads', 0);
+    assert.equal(ads.length, 5);
+    for (const row of ads) {
+        const credited = row.first_campaign_id === 'menu';
+        assert.equal(row.approvals, credited ? 1 : 0);
+        assert.equal(row.gross_krw, credited ? 3900 : 0);
+        assert.equal(row.start_pct, credited ? 100 : 0);
+    }
 });
 
 test('reminders use delivered reminder24 and reminder72, counted once per approved order', t => {

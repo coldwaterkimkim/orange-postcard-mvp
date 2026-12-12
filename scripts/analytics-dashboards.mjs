@@ -51,13 +51,20 @@ const orders = `orders AS (
         ${at('address_correction_requested')} AS correction_at
     ${by('order_key')}
 )`;
+// Instagram's own menu is outside the page. An exposure starts the clock,
+// and neither a copy nor a repeated exposure can restart it for this handoff.
 const transfers = `transfers AS (
-    SELECT properties.handoff_id AS handoff,
-        argMinIf(properties.journey_id, timestamp, event = 'external_open_attempted') AS origin_journey,
-        argMinIf(properties.journey_id, timestamp, event = 'external_browser_arrived') AS target_journey,
-        argMinIf(properties.os, timestamp, event = 'external_open_attempted') AS platform,
-        ${at('external_open_attempted')} AS attempted_at, ${at('external_browser_arrived')} AS arrived_at
-    ${by('handoff_id')}
+    SELECT handoff, origin_journey, target_journey, platform, arrived_at,
+        (arrived_at BETWEEN shown_at AND shown_at + 900) AS is_confirmed
+    FROM (
+        SELECT properties.handoff_id AS handoff,
+            argMinIf(properties.journey_id, timestamp, event = 'inapp_prompt_viewed') AS origin_journey,
+            argMinIf(properties.journey_id, timestamp, event = 'external_browser_arrived') AS target_journey,
+            argMinIf(properties.os, timestamp, event = 'inapp_prompt_viewed') AS platform,
+            ${at('inapp_prompt_viewed')} AS shown_at, ${at('external_browser_arrived')} AS arrived_at
+        ${where} AND event IN ('inapp_prompt_viewed', 'external_browser_arrived')
+            AND coalesce(properties.handoff_id, '') != '' GROUP BY properties.handoff_id
+    ) WHERE shown_at > 0
 )`;
 const dimensions = ['campaign_id', 'adset_id', 'ad_id', 'placement', 'utm_source', 'utm_medium', 'utm_campaign',
     'utm_content', 'utm_term', 'returning', 'device_type', 'os'];
@@ -70,17 +77,17 @@ const visits = `visits AS (
         ${at('landing_viewed')} AS landed_at, ${at('writing_started')} AS started_at,
         ${at('payment_succeeded')} AS approved_at,
         ${at('landing_viewed', "AND properties.browser_context = 'instagram'")} AS instagram_at,
-        ${at('inapp_prompt_viewed')} AS prompted_at, ${at('external_browser_selected')} AS selected_at,
+        ${at('inapp_prompt_viewed')} AS prompted_at,
         ${at('inapp_continue_selected')} AS continued_at, ${at('inapp_prompt_closed')} AS closed_at,
-        ${at('write_page_viewed')} AS writer_at, ${at('external_open_attempted')} AS tried_at
+        ${at('write_page_viewed')} AS writer_at
     ${by('journey_id')}
 )`;
-// Multiple external attempts may point back to a single source visit. Collapse
+// Multiple handoffs may point back to a single source visit. Collapse
 // mappings by target before summing approvals, and never count the arrival twice.
 const attribution = `WITH ${orders}, ${transfers}, ${visits},
 mapping AS (
     SELECT target_journey, argMin(origin_journey, arrived_at) AS source_journey
-    FROM transfers WHERE attempted_at > 0 AND arrived_at >= attempted_at AND arrived_at <= attempted_at + 900
+    FROM transfers WHERE is_confirmed
         AND target_journey != origin_journey GROUP BY target_journey
 ), sales AS (
     SELECT buyer_journey, count() AS approvals, sum(amount_krw) AS revenue, countIf(registered_at >= paid_at) AS addressed
@@ -103,7 +110,7 @@ WHERE v.landed_at > 0 GROUP BY ${fields} ORDER BY journeys DESC`;
 
 const ad = {
     id: 'ads', name: '01 광고 성과',
-    description: '확인한 외부 전환만 최초 방문에 귀속합니다. 광고비와 순매출은 별도 원장과 대조하세요.',
+    description: '안내 노출 후 15분 이내에 같은 ID로 외부 브라우저에 도착한 경우만 최초 방문에 연결합니다. 광고비와 순매출은 별도 원장과 대조하세요.',
     insights: [
         sql('캠페인별 방문자와 승인 금액', advertising('v.first_campaign_id')),
         sql('광고 세트·소재·노출 위치별 전환', advertising('v.first_adset_id, v.first_ad_id, v.first_placement')),
@@ -148,27 +155,29 @@ FROM (SELECT properties.visit_id AS visit, coalesce(properties.carousel, propert
     ],
 };
 
-const confirmed = 'countIf(t.arrived_at >= t.attempted_at AND t.arrived_at <= t.attempted_at + 900)';
+const confirmed = 'countIf(t.is_confirmed)';
 const inapp = {
     id: 'inapp', name: '03 인스타그램 브라우저',
-    description: '외부 열기 시도와 실제 도착을 구분합니다. 경로별 성과는 관찰값이며 인과 효과를 뜻하지 않습니다.',
+    description: '인스타그램 메뉴 조작은 감지할 수 없습니다. 안내가 표시된 ID 중 15분 이내에 외부 브라우저에 실제 도착한 비율을 봅니다. 링크 복사만으로는 도착으로 세지 않습니다.',
     insights: [
-        sql('OS별 인앱 비중과 모달 선택·닫기 이후 30분 이탈 추정', `WITH ${visits}
+        sql('OS별 인앱 비중과 안내 노출·계속 작성·닫기 이후 30분 이탈 추정', `WITH ${transfers}, ${visits}
 SELECT first_os, count() AS landed, countIf(instagram_at > 0) AS instagram,
     ${rate('countIf(instagram_at > 0)', 'count()')} AS instagram_pct,
     ${rate('countIf(prompted_at > 0)', 'countIf(instagram_at > 0)')} AS prompt_pct,
-    ${rate('countIf(selected_at > 0)', 'countIf(prompted_at > 0)')} AS selected_pct,
-    ${rate('countIf(continued_at > 0)', 'countIf(prompted_at > 0)')} AS continue_pct,
-    ${rate('countIf(closed_at > 0 AND closed_at + 1800 <= toUnixTimestamp(now()) AND (writer_at = 0 OR writer_at > closed_at + 1800) AND (tried_at = 0 OR tried_at > closed_at + 1800))',
+    ${rate('countIf(prompted_at > 0 AND continued_at >= prompted_at)', 'countIf(prompted_at > 0)')} AS continue_pct,
+    ${rate('countIf(closed_at > 0 AND closed_at + 1800 <= toUnixTimestamp(now()) AND (writer_at = 0 OR writer_at > closed_at + 1800) AND (coalesce(external_at, 0) = 0 OR external_at > closed_at + 1800))',
         'countIf(closed_at > 0 AND closed_at + 1800 <= toUnixTimestamp(now()))')} AS estimated_exit_pct
-FROM visits WHERE landed_at > 0 GROUP BY first_os`),
-        sql('외부 전환 확인·미확인과 실제 도착 후 전환', `WITH ${transfers}, ${visits}
-SELECT t.platform, count() AS attempts, ${confirmed} AS confirmed,
-    countIf(t.arrived_at < t.attempted_at OR t.arrived_at > t.attempted_at + 900) AS unconfirmed,
+FROM visits LEFT JOIN (
+    SELECT origin_journey, min(arrived_at) AS external_at FROM transfers WHERE is_confirmed GROUP BY origin_journey
+) arrivals ON visits.journey = arrivals.origin_journey
+WHERE landed_at > 0 GROUP BY first_os`),
+        sql('안내 노출 대비 15분 이내 외부 도착과 도착 후 작성·승인', `WITH ${transfers}, ${visits}
+SELECT t.platform, count() AS prompts, ${confirmed} AS confirmed,
+    countIf(NOT t.is_confirmed) AS unconfirmed,
     ${rate(confirmed, 'count()')} AS arrival_pct,
-    ${rate('countIf(t.arrived_at BETWEEN t.attempted_at AND t.attempted_at + 900 AND v.started_at >= t.arrived_at)', confirmed)} AS start_pct,
-    ${rate('countIf(t.arrived_at BETWEEN t.attempted_at AND t.attempted_at + 900 AND v.approved_at >= t.arrived_at)', confirmed)} AS paid_pct
-FROM transfers t LEFT JOIN visits v ON t.target_journey = v.journey WHERE t.attempted_at > 0 GROUP BY t.platform`),
+    ${rate('countIf(t.is_confirmed AND v.started_at >= t.arrived_at)', confirmed)} AS start_pct,
+    ${rate('countIf(t.is_confirmed AND v.approved_at >= t.arrived_at)', confirmed)} AS paid_pct
+FROM transfers t LEFT JOIN visits v ON t.target_journey = v.journey GROUP BY t.platform`),
         sql('인앱 계속 작성 선택 후 전환', `WITH ${visits} SELECT first_os, count() AS continued,
     ${rate('countIf(started_at >= continued_at)', 'count()')} AS start_pct,
     ${rate('countIf(approved_at >= continued_at)', 'count()')} AS paid_pct

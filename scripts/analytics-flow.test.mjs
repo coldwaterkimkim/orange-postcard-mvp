@@ -103,7 +103,7 @@ async function fixture(t, initialStatus = 'pending') {
     return { origin, device, events, select, count, checkouts, addresses, signIn: () => { verified = true; } };
 }
 
-test('home exposure, scroll and gestures, menu, CTA, and separate handoff attempt/arrival', async t => {
+test('home exposure, scroll and gestures, menu, CTA, and unrelated events', async t => {
     const { origin, device, count, select } = await fixture(t);
     const page = await device();
     await page.goto(origin + '/?utm_source=ig&ad_id=120000000000000000&placement=Instagram_Feed&other=Canary');
@@ -128,28 +128,62 @@ test('home exposure, scroll and gestures, menu, CTA, and separate handoff attemp
     assert.equal(count('scroll_depth_reached'), 5);
     assert.equal(count('menu_opened'), 1);
     assert.ok(count('section_engaged') >= 1);
-    const id = randomUUID();
-    const dispatch = names => page.evaluate(({ id, names }) => {
-        for (const name of names) window.dispatchEvent(new CustomEvent('postcard:journey', {
-            detail: { name, properties: { handoff_id: id, method: 'intent', previous_context: 'instagram',
-                cta_position: 'top', close_method: 'button', url: 'Canary', token: 'Canary', journey_id: id } },
-        }));
-    }, { id, names });
-    await dispatch(['inapp_prompt_viewed', 'inapp_prompt_viewed', 'external_browser_selected', 'external_open_attempted',
-        'external_link_copied', 'inapp_continue_selected', 'inapp_prompt_closed', 'payment_succeeded', 'landing_viewed']);
-    await expect.poll(() => count('external_open_attempted')).toBe(1);
-    assert.equal(count('external_browser_arrived'), 0);
-    await dispatch(['external_browser_arrived', 'external_browser_arrived']);
-    await expect.poll(() => count('external_browser_arrived')).toBe(1);
-    assert.equal(count('inapp_prompt_viewed'), 1);
-    assert.equal(count('landing_viewed'), 1);
-    assert.equal(count('payment_succeeded'), 0);
-    assert.notEqual(select('external_browser_arrived')[0].properties.journey_id, id);
+    await page.evaluate(() => {
+        for (const name of ['payment_succeeded', 'landing_viewed']) {
+            window.dispatchEvent(new CustomEvent('postcard:journey', { detail: { name } }));
+        }
+    });
     await page.locator('#home-menu-toggle').click();
     await page.locator('#home-menu-links a[href="/my-postcards/"]').click();
     await expect.poll(() => count('my_postcards_viewed')).toBe(1);
     assert.equal(count('menu_item_clicked'), 1);
     assert.equal(select('my_postcards_viewed')[0].properties.source, 'menu');
+    assert.equal(count('landing_viewed'), 1);
+    assert.equal(count('payment_succeeded'), 0);
+});
+
+test('handoff connects the Instagram prompt to a separate Safari arrival without an inferred menu choice', async t => {
+    const { origin, device, count, select } = await fixture(t);
+    const iphone = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_4 like Mac OS X) AppleWebKit/605.1.15';
+    const app = await device({ userAgent: iphone + ' Mobile/15E148 Instagram 370.0' });
+    await app.goto(origin + '/?utm_source=ig&other=Canary');
+    await app.locator('#hero-cta-button').click();
+    await expect.poll(() => count('inapp_prompt_viewed')).toBe(1);
+    const menu = new URL(app.url());
+    const id = menu.searchParams.get('handoff_id');
+    const shown = select('inapp_prompt_viewed')[0].properties;
+    assert.match(id, /^[a-f0-9]{32}$/);
+    assert.equal(shown.handoff_id, id);
+    assert.equal(shown.cta_position, 'top');
+    assert.equal(shown.browser_context, 'instagram');
+    assert.equal(count('external_browser_arrived'), 0);
+    await app.evaluate(id => {
+        for (const name of ['inapp_prompt_viewed', 'external_browser_selected', 'external_open_attempted', 'external_browser_arrived']) {
+            window.dispatchEvent(new CustomEvent('postcard:journey', {
+                detail: { name, properties: { handoff_id: id, method: 'intent', url: 'Canary', token: 'Canary', journey_id: id } },
+            }));
+        }
+    }, id);
+    const external = await device({ userAgent: iphone + ' Version/18.4 Mobile/15E148 Safari/604.1' });
+    await external.goto(menu.href);
+    await expect.poll(() => count('external_browser_arrived')).toBe(1);
+    const arrival = select('external_browser_arrived')[0].properties;
+    assert.equal(arrival.page, '/write/');
+    assert.equal(arrival.handoff_id, id);
+    assert.equal(arrival.current_context, 'safari');
+    assert.notEqual(arrival.journey_id, shown.journey_id);
+    assert.equal(count('inapp_prompt_viewed'), 1);
+    assert.equal(count('external_browser_selected'), 0);
+    assert.equal(count('external_open_attempted'), 0);
+    assert.equal(count('external_link_copied'), 0);
+
+    await app.evaluate(() => Object.defineProperty(navigator, 'clipboard', { value: { writeText: async () => {} } }));
+    await button(app, '작성 링크 복사하기').click();
+    await expect.poll(() => count('external_link_copied')).toBe(1);
+    assert.equal(count('external_open_attempted'), 1);
+    assert.equal(select('external_open_attempted')[0].properties.method, 'copy');
+    assert.equal(select('external_link_copied')[0].properties.handoff_id, id);
+    assert.equal(count('external_browser_arrived'), 1);
 });
 
 test('write, restore, edit, failed payment retry, refresh and share across distinct devices despite 503 analytics', async t => {

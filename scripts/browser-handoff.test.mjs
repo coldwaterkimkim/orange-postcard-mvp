@@ -62,13 +62,29 @@ async function environment(t, engine) {
 async function prompt(page, home, position) {
     await page.goto(home);
     await expect(page).toHaveTitle('오렌지포스트카드');
-    const dialog = page.getByRole('dialog', { name: '브라우저에서 열어주세요.' });
+    const dialog = page.getByRole('dialog', { name: '오른쪽 위 더보기를 누르고 외부 브라우저에서 열기를 선택해 주세요.' });
     await expect(dialog).toHaveCount(0);
     if (position === 'sticky') await page.evaluate(() => scrollTo(0, 200));
     await page.locator(ctas[position]).click();
     await expect(dialog).toBeVisible();
     await expect(dialog.getByRole('heading')).toBeFocused();
+    await expect(page.locator('#home-menu-toggle')).toBeHidden();
+    await expect(page.locator('#sticky-cta')).toBeHidden();
+    await expect(dialog).toHaveAccessibleDescription('더 안정적인 작성과 결제를 위해 추천해요.');
+    await expect(dialog.getByRole('heading')).toHaveText('오른쪽 위 ⋯를 누르고 외부 브라우저에서 열기를 선택해 주세요.');
+    await expect(dialog.getByRole('button')).toHaveCount(3);
+    await expect(dialog.getByRole('button', { name: '닫기' })).toBeVisible();
     await expect(dialog.getByText('여기서 계속 작성하기')).toBeVisible();
+    await expect(dialog.getByText('작성 링크 복사하기')).toBeVisible();
+    assert.doesNotMatch(await dialog.innerText(), /Safari|Chrome|Intent/);
+    assert.equal(await page.evaluate(() => window.attempted), undefined);
+    const menu = new URL(page.url());
+    assert.equal(menu.pathname, '/');
+    assert.doesNotMatch(menu.href, /private|token|redirect|fbclid|phone|order|channel|utm_id/);
+    for (const [key, value] of Object.entries(campaign)) assert.equal(menu.searchParams.get(key), value);
+    assert.deepEqual(readHandoff(menu), {
+        handoff_id: await page.evaluate(() => window.journey[0].properties.handoff_id), cta_position: position,
+    });
     assert.deepEqual(await page.evaluate(() => window.journey.map(item => item.name)), ['inapp_prompt_viewed']);
     assert.equal(await page.evaluate(() => window.journey[0].properties.cta_position), position);
     return dialog;
@@ -100,44 +116,56 @@ test('광고 출처만으로 인앱을 추정하지 않고 만료·변조된 전
     }
 });
 
-test('iPhone 세 CTA는 한 번만 안내하고 닫기, 포커스 복귀, 새로고침과 인앱 계속 작성을 지원한다', async t => {
-    const { device, home, origin } = await environment(t, webkit);
-    for (const position of Object.keys(ctas)) {
-        const page = await device(instagramIOS);
-        const dialog = await prompt(page, home, position);
-        if (position === 'bottom') {
-            const next = page.waitForURL(origin + '/write/');
-            await dialog.getByText('여기서 계속 작성하기').click();
-            await next;
-            await expect(page.getByRole('button', { name: '터치해서 엽서 작성하기' })).toBeVisible();
-        } else {
-            if (position === 'top') await page.keyboard.press('Escape');
-            else await dialog.getByText('닫기').click();
-            await expect(dialog).toHaveCount(0);
-            await expect(page.locator(ctas[position])).toBeFocused();
-            const method = await page.evaluate(() => window.journey.at(-1).properties.close_method);
-            assert.equal(method, position === 'top' ? 'escape' : 'button');
-            await page.reload();
-            await page.locator(ctas.top).click();
-            await expect(page).toHaveURL(origin + '/write/');
+for (const [label, engine, ua] of [['iPhone', webkit, instagramIOS], ['Android', chromium, instagramAndroid]]) {
+    test(label + ' 세 CTA는 한 번만 안내하고 닫기, 포커스 복귀, 새로고침과 인앱 계속 작성을 지원한다', async t => {
+        const { device, home, origin } = await environment(t, engine);
+        for (const position of Object.keys(ctas)) {
+            const page = await device(ua);
+            const dialog = await prompt(page, home, position);
+            if (position === 'bottom') {
+                const next = page.waitForURL(origin + '/write/');
+                await dialog.getByText('여기서 계속 작성하기').click();
+                await next;
+                await expect(page.getByRole('button', { name: '터치해서 엽서 작성하기' })).toBeVisible();
+            } else {
+                if (position === 'top') await page.keyboard.press('Escape');
+                else await dialog.getByRole('button', { name: '닫기' }).click();
+                await expect(dialog).toHaveCount(0);
+                assert.equal(page.url(), home);
+                await expect(page.locator(ctas[position])).toBeFocused();
+                await expect(page.locator('#home-menu-toggle')).toBeVisible();
+                if (position === 'sticky') {
+                    await expect(page.locator('#sticky-cta')).toBeVisible();
+                    assert.equal(await page.evaluate(() => scrollY), 200);
+                }
+                const method = await page.evaluate(() => window.journey.at(-1).properties.close_method);
+                assert.equal(method, position === 'top' ? 'escape' : 'button');
+                await page.reload();
+                await page.locator(ctas.top).click();
+                await expect(page).toHaveURL(origin + '/write/');
+            }
+            await page.close();
         }
-        await page.close();
-    }
-});
+    });
+}
 
 test('iPhone 메뉴와 링크 복사는 안전한 캠페인만 유지하고 Safari에 도착한 같은 ID는 한 번만 연결한다', async t => {
     const { device, home, origin } = await environment(t, webkit);
     const page = await device(instagramIOS);
     const dialog = await prompt(page, home, 'top');
-    for (const width of [320, 375, 390, 395, 430]) {
-        await page.setViewportSize({ width, height: 650 });
-        const box = await dialog.boundingBox();
-        assert.ok(box.x >= 11 && box.x + box.width <= width - 11);
+    const arrow = dialog.locator('#browser-arrow');
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await expect(arrow).toHaveCSS('animation-iteration-count', '2');
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await expect(arrow).toHaveCSS('animation-name', 'none');
+    for (const [width, height] of [[320, 550], [375, 650], [390, 760], [395, 650], [430, 900], [667, 320]]) {
+        await page.setViewportSize({ width, height });
+        await expect.poll(() => dialog.boundingBox()).toEqual({ x: 0, y: 0, width, height });
+        const tip = await arrow.boundingBox();
+        assert.ok(tip.y < 16 && tip.x + tip.width >= width - 24);
         assert.ok(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth));
+        await expect(dialog.getByText('작성 링크 복사하기')).toBeInViewport({ ratio: 1 });
     }
-    await dialog.getByText('브라우저에서 열기', { exact: true }).click();
-    await expect(dialog.getByText(/인스타그램 더보기/)).toBeVisible();
-    assert.equal(await page.evaluate(() => window.attempted), undefined);
     const menu = page.url();
     assert.doesNotMatch(menu, /private/);
     await dialog.getByText('작성 링크 복사하기').click();
@@ -145,12 +173,12 @@ test('iPhone 메뉴와 링크 복사는 안전한 캠페인만 유지하고 Safa
     const link = await page.evaluate(() => window.copied);
     const id = checkTransfer(link, origin, 'top');
     const events = await page.evaluate(() => window.journey);
-    assert.deepEqual(events.map(e => e.name), ['inapp_prompt_viewed', 'external_browser_selected',
-        'external_open_attempted', 'external_open_attempted', 'external_link_copied']);
-    assert.deepEqual(events.slice(2).map(e => e.properties.method), ['menu', 'copy', 'copy']);
-    assert.ok(events.slice(2).every(e => e.properties.handoff_id === id));
+    assert.deepEqual(events.map(e => e.name), ['inapp_prompt_viewed', 'external_open_attempted', 'external_link_copied']);
+    assert.deepEqual(events.slice(1).map(e => e.properties.method), ['copy', 'copy']);
+    assert.ok(events.every(e => e.properties.handoff_id === id));
+    assert.equal(new URL(menu).search, new URL(link).search);
     assert.doesNotMatch(JSON.stringify(events), /private|https?:|utm_|010-|@/);
-    await dialog.getByText('닫기').click();
+    await dialog.getByRole('button', { name: '닫기' }).click();
     assert.equal(page.url(), home);
     const external = await device(safari);
     await external.goto(menu);
@@ -167,15 +195,12 @@ test('iPhone 메뉴와 링크 복사는 안전한 캠페인만 유지하고 Safa
     assert.deepEqual(await external.evaluate(() => window.journey), []);
 });
 
-test('Android는 고객 선택 뒤에만 Intent를 시도하고 복사 거부 시 직접 선택과 계속 작성을 제공한다', async t => {
+test('Android에서 Intent 없이 복사 거부 시 직접 선택과 계속 작성을 제공한다', async t => {
     const { device, home, origin } = await environment(t, chromium);
     const page = await device(instagramAndroid, 320);
     const dialog = await prompt(page, home, 'sticky');
-    assert.equal(await page.evaluate(() => window.attempted), undefined);
-    await dialog.getByText('브라우저에서 열기', { exact: true }).click();
-    await expect(dialog.getByText(/브라우저가 열리지 않으면/)).toBeVisible();
-    const intent = await page.evaluate(() => window.attempted);
-    assert.match(intent, /^intent:\/\/.+#Intent;scheme=http;action=android.intent.action.VIEW;category=android.intent.category.BROWSABLE;end$/);
+    await page.setViewportSize({ width: 568, height: 280 });
+    assert.ok(await dialog.evaluate(el => el.scrollHeight > el.clientHeight));
     await page.evaluate(() => { navigator.clipboard.writeText = async () => { throw new Error('Denied'); }; });
     await dialog.getByText('작성 링크 복사하기').click();
     const field = dialog.getByRole('textbox', { name: '복사할 작성 링크' });
@@ -183,11 +208,13 @@ test('Android는 고객 선택 뒤에만 Intent를 시도하고 복사 거부 �
     const link = await field.inputValue();
     const id = checkTransfer(link, origin, 'sticky');
     assert.deepEqual(await field.evaluate(el => [el.selectionStart, el.selectionEnd]), [0, link.length]);
-    assert.equal(intent.split('#')[0], link.replace(/^http:/, 'intent:'));
+    assert.equal(new URL(page.url()).search, new URL(link).search);
+    assert.equal(await page.evaluate(() => window.attempted), undefined);
+    await expect(field).toBeInViewport();
     assert.ok(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth));
     const events = await page.evaluate(() => window.journey);
-    assert.deepEqual(events.map(e => e.name), ['inapp_prompt_viewed', 'external_browser_selected', 'external_open_attempted', 'external_open_attempted']);
-    assert.equal(events[2].properties.method, 'intent');
+    assert.deepEqual(events.map(e => e.name), ['inapp_prompt_viewed', 'external_open_attempted']);
+    assert.equal(events[1].properties.method, 'copy');
     const external = await device(chrome);
     await external.goto(link);
     await expect(external.getByRole('button', { name: '터치해서 엽서 작성하기' })).toBeVisible();
