@@ -64,12 +64,24 @@ async function prompt(page, home, position) {
     await expect(page).toHaveTitle('오렌지포스트카드');
     const dialog = page.getByRole('dialog', { name: '오른쪽 위 더보기를 누르고 외부 브라우저에서 열기를 선택해 주세요.' });
     await expect(dialog).toHaveCount(0);
+    if (position === 'top') {
+        // Exercise the fully visible hero, including the delayed fade-in of its black button.
+        await page.locator('#hero-content').evaluate(root => {
+            for (const animation of root.getAnimations({ subtree: true })) animation.finish();
+        });
+        await expect(page.locator('#hero-btn-wrap')).toHaveCSS('opacity', '1');
+    }
     if (position === 'sticky') await page.evaluate(() => scrollTo(0, 200));
     await page.locator(ctas[position]).click();
     await expect(dialog).toBeVisible();
     await expect(dialog.getByRole('heading')).toBeFocused();
     await expect(page.locator('#home-menu-toggle')).toBeHidden();
     await expect(page.locator('#sticky-cta')).toBeHidden();
+    await expect(page.locator('#hero-bg-photo')).toBeVisible();
+    await expect(page.locator('#hero-content')).toHaveCSS('visibility', 'hidden');
+    await expect(page.locator(ctas.bottom).locator('..')).toHaveCSS('visibility', 'hidden');
+    await expect(page.locator(ctas.top)).toBeHidden();
+    await expect(page.locator(ctas.bottom)).toBeHidden();
     await expect(dialog).toHaveAccessibleDescription('더 안정적인 작성과 결제를 위해 추천해요.');
     await expect(dialog.getByRole('heading')).toHaveText('오른쪽 위 ⋯를 누르고 외부 브라우저에서 열기를 선택해 주세요.');
     await expect(dialog.getByRole('button')).toHaveCount(3);
@@ -119,27 +131,31 @@ test('광고 출처만으로 인앱을 추정하지 않고 만료·변조된 전
 for (const [label, engine, ua] of [['iPhone', webkit, instagramIOS], ['Android', chromium, instagramAndroid]]) {
     test(label + ' 세 CTA는 한 번만 안내하고 닫기, 포커스 복귀, 새로고침과 인앱 계속 작성을 지원한다', async t => {
         const { device, home, origin } = await environment(t, engine);
-        for (const position of Object.keys(ctas)) {
-            const page = await device(ua);
+        for (const [position, action] of [['top', 'escape'], ['bottom', 'button'], ['sticky', 'button'], ['bottom', 'continue']]) {
+            const page = await device(ua, 375);
             const dialog = await prompt(page, home, position);
-            if (position === 'bottom') {
+            if (action === 'continue') {
                 const next = page.waitForURL(origin + '/write/');
                 await dialog.getByText('여기서 계속 작성하기').click();
                 await next;
                 await expect(page.getByRole('button', { name: '터치해서 엽서 작성하기' })).toBeVisible();
             } else {
-                if (position === 'top') await page.keyboard.press('Escape');
+                const scroll = await page.evaluate(() => scrollY);
+                if (action === 'escape') await page.keyboard.press('Escape');
                 else await dialog.getByRole('button', { name: '닫기' }).click();
                 await expect(dialog).toHaveCount(0);
                 assert.equal(page.url(), home);
                 await expect(page.locator(ctas[position])).toBeFocused();
                 await expect(page.locator('#home-menu-toggle')).toBeVisible();
+                await expect(page.locator(ctas.top)).toBeVisible();
+                await expect(page.locator(ctas.bottom)).toBeVisible();
+                assert.equal(await page.evaluate(() => scrollY), scroll);
                 if (position === 'sticky') {
                     await expect(page.locator('#sticky-cta')).toBeVisible();
                     assert.equal(await page.evaluate(() => scrollY), 200);
                 }
                 const method = await page.evaluate(() => window.journey.at(-1).properties.close_method);
-                assert.equal(method, position === 'top' ? 'escape' : 'button');
+                assert.equal(method, action);
                 await page.reload();
                 await page.locator(ctas.top).click();
                 await expect(page).toHaveURL(origin + '/write/');

@@ -64,7 +64,9 @@ html:has(#home-menu-panel[open]), body:has(#home-menu-panel[open]) { overflow: h
 #browser-prompt[open] { display: flex; flex-direction: column; align-items: center; }
 #browser-prompt::backdrop { background: rgb(0 0 0 / .8); -webkit-backdrop-filter: blur(3px); backdrop-filter: blur(3px); }
 html:has(#browser-prompt[open]), body:has(#browser-prompt[open]) { overflow: hidden; overscroll-behavior: none; }
-body:has(#browser-prompt[open]) :is(#home-menu-toggle, #sticky-cta) { visibility: hidden; transition: none; }
+body:has(#browser-prompt[open]) :is(#home-menu-toggle, #sticky-cta, #hero-content, main section:has(> .postcard-cta)) {
+    visibility: hidden; transition: none;
+}
 #browser-prompt button { min-height: 44px; color: inherit; background: transparent; }
 #browser-close {
     position: absolute; top: calc(10px + env(safe-area-inset-top, 0px)); left: calc(10px + env(safe-area-inset-left, 0px));
