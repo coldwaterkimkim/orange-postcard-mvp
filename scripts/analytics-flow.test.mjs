@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import { chromium } from 'playwright';
 import { expect } from 'playwright/test';
 import { start } from '../server/dev.mjs';
+import { screenEvent } from '../server/analytics.mjs';
 import { sanitizeEvent } from '../mock/analytics-schema.mjs';
 
 const orderKey = randomUUID(), shareKey = randomUUID(), inquiryKey = randomUUID(), orderId = randomUUID();
@@ -17,7 +18,7 @@ async function fixture(t, initialStatus = 'pending') {
     const browser = await chromium.launch();
     t.after(() => browser.close());
     const origin = 'http://127.0.0.1:' + shop.port;
-    const events = [], errors = [], checkouts = [];
+    const events = [], errors = [], checkouts = [], addresses = [];
     let status = initialStatus, registered = false, addressError = false, verified = false;
     const select = name => events.filter(e => e.event === name);
     const count = name => select(name).length;
@@ -66,7 +67,7 @@ async function fixture(t, initialStatus = 'pending') {
             if (path.endsWith('/order/gift-message')) return result({ giftMessage: data });
             if (path.endsWith('/order/recipient-link-copied')) return result({ recipientLinkCopied: true });
             if (path === '/api/address' && data) {
-                if (data.analytics?.share_mode === 'gift') assert.equal(data.analytics.method, 'manual');
+                addresses.push(data);
                 if (!addressError) { addressError = true; return route.fulfill({ status: 409 }); }
                 registered = true;
             }
@@ -86,10 +87,11 @@ async function fixture(t, initialStatus = 'pending') {
         });
         return page;
     }
-    t.after(() => {
+    t.after(async () => {
         assert.deepEqual(errors, []);
         assert.equal(new Set(events.map(e => e.uuid)).size, events.length);
         for (const data of events) {
+            assert.deepEqual((await screenEvent(data)).properties, data.properties);
             assert.deepEqual(data.properties, sanitizeEvent(data.event, data.properties));
             const body = JSON.stringify(data);
             assert.doesNotMatch(body, secret);
@@ -98,7 +100,7 @@ async function fixture(t, initialStatus = 'pending') {
             assert.equal(data.properties.traffic_type, 'automation');
         }
     });
-    return { origin, device, events, select, count, checkouts, signIn: () => { verified = true; } };
+    return { origin, device, events, select, count, checkouts, addresses, signIn: () => { verified = true; } };
 }
 
 test('home exposure, scroll and gestures, menu, CTA, and separate handoff attempt/arrival', async t => {
@@ -151,7 +153,7 @@ test('home exposure, scroll and gestures, menu, CTA, and separate handoff attemp
 });
 
 test('write, restore, edit, failed payment retry, refresh and share across distinct devices despite 503 analytics', async t => {
-    const { origin, device, count, select, checkouts, signIn } = await fixture(t);
+    const { origin, device, count, select, checkouts, addresses, signIn } = await fixture(t);
     const page = await device();
     await page.addInitScript(() => {
         Object.defineProperty(navigator, 'clipboard', { value: { writeText: async () => {} } });
@@ -259,6 +261,10 @@ test('write, restore, edit, failed payment retry, refresh and share across disti
     await expect(other.locator('.address-finish')).toBeVisible();
     assert.equal(count('address_submit_failed'), 1);
     assert.equal(count('address_submit_attempted'), 2);
+    assert.equal(addresses[0].analytics.share_mode, 'gift');
+    assert.equal(addresses[0].analytics.method, 'manual');
+    assert.equal(addresses[0].analytics.distinct_id, link.distinct_id);
+    assert.equal(addresses[0].submissionId, addresses[1].submissionId);
     assert.equal(count('recipient_interacted'), 1);
     for (const event of ['payment_succeeded', 'payment_failed', 'order_created', 'address_registered', 'shipment_registered']) {
         assert.equal(count(event), 0);

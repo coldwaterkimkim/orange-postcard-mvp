@@ -1164,7 +1164,10 @@ test('깜짝 문구는 복사 확정 때 해당 주문에만 저장되고 받는
     await expect(classicPage.getByText(edit.title)).toHaveCount(0);
     assert.deepEqual(await metadata(giftPage), giftMetadata);
     assert.deepEqual(await metadata(classicPage), classicMetadata);
-    assert.deepEqual(await read('address', first.shareToken), { registered: false, senderName: draft.senderName });
+    const keys = ({ analyticsKey, shareKey }) => ({ analyticsKey, shareKey });
+    assert.notEqual(first.analyticsKey, second.analyticsKey);
+    assert.notEqual(first.shareKey, second.shareKey);
+    assert.deepEqual(await read('address', first.shareToken), { registered: false, senderName: draft.senderName, ...keys(first) });
     assert.equal((await read('order', second.ownerToken)).giftMessage, undefined);
     assert.equal((await read('gift-address', second.shareToken)).giftMessage, undefined);
     const otherGift = await receiver.newPage();
@@ -1211,7 +1214,7 @@ test('깜짝 문구는 복사 확정 때 해당 주문에만 저장되고 받는
     await expect(giftPage.getByRole('heading', { name: '주소 입력이 완료되었습니다.' })).toBeVisible();
     await classicPage.reload();
     await expect(classicPage.getByRole('heading', { name: '주소 입력이 완료되었습니다.' })).toBeVisible();
-    assert.deepEqual(await read('gift-address', first.shareToken), { registered: true });
+    assert.deepEqual(await read('gift-address', first.shareToken), { registered: true, ...keys(first) });
 
     // While A is viewing the default preview, B confirms different wording for the same order.
     await openSyntheticCheckout(page, origin, second.ownerToken);
@@ -1242,7 +1245,7 @@ test('깜짝 문구는 복사 확정 때 해당 주문에만 저장되고 받는
     await giftPage.goto(copiedUrl);
     await expect(giftPage.getByRole('heading', { name: shownTitle, exact: true })).toBeVisible();
     await expect(giftPage.getByText(shownDescription, { exact: true })).toBeVisible();
-    assert.deepEqual(await read('gift-address', second.shareToken), { registered: false, senderName: draft.senderName });
+    assert.deepEqual(await read('gift-address', second.shareToken), { registered: false, senderName: draft.senderName, ...keys(second) });
     assert.equal((await read('order', second.ownerToken)).giftMessage, undefined);
     await classicPage.goto(shareOrigin + '/address/#' + second.shareToken);
     await expect(classicPage.getByRole('heading', { name: '보낸분님이 보내고 싶은 엽서가 있어요.' })).toBeVisible();
