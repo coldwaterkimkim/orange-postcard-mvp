@@ -56,4 +56,5 @@ begin
       where n.nspname='postcard' and c.relkind='r' and not c.relrowsecurity), 'Private table without RLS';
 end $$;
 SQL
+PATH="$bindir:$PATH" node scripts/bridge-postgres.mjs "$tmp"
 echo 'PostgreSQL migrations and RPC fixtures passed (local socket, no live cron).'
