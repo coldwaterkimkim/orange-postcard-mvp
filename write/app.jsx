@@ -1,7 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { useMessageInput } from './message-input.js';
-import { NameField, PhoneField, contactReady, normalizePhone } from './phone-field.jsx';
+import { deleteDraft, readDraft, saveDraft } from '../mock/draft.js';
+import { NameField, PhoneField, contactReady } from './phone-field.jsx';
 import { defaultSuggestions, recipientSuggestions } from './suggestions.js';
 
 const cardSize = 'w-full aspect-[2313/1509]';
@@ -67,7 +68,8 @@ function MotionPlaceholder({ starters, fontSize }) {
 }
 
 export default function Wizard({ checkout }) {
-    const [step, setStep] = useState(checkout?.draft?.step ?? 1);
+    const [draft] = useState(() => checkout ? checkout.draft : readDraft());
+    const [step, setStep] = useState(draft?.step ?? 1);
     const [review, setReview] = useState(() => checkout?.retry ? { mode: 'summary' } : checkout?.draft?.review ?? null);
     const [retry, setRetry] = useState(checkout?.retry);
     const Review = checkout?.Review;
@@ -81,24 +83,11 @@ export default function Wizard({ checkout }) {
             senderPhone: '',
             selectedTemplate: 'manual_typing'
         };
-        if (checkout) return { ...defaults, ...checkout.draft?.formData };
-        const saved = localStorage.getItem('letterave_formData');
-        if (!saved) return defaults;
-        try {
-            const draft = JSON.parse(saved);
-            return {
-                ...defaults, ...draft,
-                receiverPhone: normalizePhone(draft.receiverPhone),
-                senderPhone: normalizePhone(draft.senderPhone),
-            };
-        } catch (e) {
-            console.error('Failed to parse local storage', e);
-            return defaults;
-        }
+        return { ...defaults, ...draft?.formData };
     });
 
     // State for Postcard 3D flip (Step 1)
-    const [isFlipped, setIsFlipped] = useState(Boolean(checkout?.draft?.formData?.message));
+    const [isFlipped, setIsFlipped] = useState(Boolean(draft?.formData?.message));
     const [recipient, setRecipient] = useState(null);
     const suggestions = recipientSuggestions[recipient] ?? defaultSuggestions;
     const [isPlaceholderVisible, setIsPlaceholderVisible] = useState(true);
@@ -118,8 +107,7 @@ export default function Wizard({ checkout }) {
     }, [isFlipped]);
 
     useEffect(() => {
-        if (checkout) checkout.saveDraft({ formData, step, review });
-        else localStorage.setItem('letterave_formData', JSON.stringify(formData));
+        (checkout?.saveDraft ?? saveDraft)({ formData, step, review });
     }, [formData, step, review, checkout]);
 
     const updateField = (name, value) => setFormData(prev => ({ ...prev, [name]: value }));
@@ -215,6 +203,11 @@ export default function Wizard({ checkout }) {
                         홈으로
                     </a>
                 )}
+                {(draft || message || receiverReady || paymentReady) && <button type="button"
+                    className="text-xs text-gray-600 underline underline-offset-4 py-2 px-3"
+                    onClick={() => { if (window.confirm('이 엽서의 본문과 연락처를 삭제할까요?')) deleteDraft(); }}>
+                    초안 삭제
+                </button>}
                 <span className="text-xs font-medium text-gray-400">Step {step} of 3</span>
             </header>
 
@@ -355,7 +348,7 @@ export default function Wizard({ checkout }) {
 
                                 <div className="notice-box" style={{ backgroundColor: '#F8F9FA', padding: '12px', borderRadius: '8px', marginTop: '16px', fontSize: '14px', color: '#495057' }}>
                                     <p style={{ margin: '0', fontWeight: 'bold' }}>안내: 받는 분의 주소는 지금 몰라도 괜찮습니다.</p>
-                                    <p style={{ margin: '4px 0 0 0', lineHeight: '1.4' }}>결제 완료 후 발송되는 알림톡을 통해 직접 천천히 입력하시거나, 받는 분께 익명 배송지 입력 링크를 전달할 수 있습니다.</p>
+                                    <p style={{ margin: '4px 0 0 0', lineHeight: '1.4' }}>결제 후 직접 입력하거나, 받는 분께 주소 입력 링크를 보낼 수 있어요. 나중에 입력하려면 결제 안내 문자에서 내 엽서를 확인해 주세요.</p>
                                 </div>
                             </div>
 
@@ -394,7 +387,7 @@ export default function Wizard({ checkout }) {
                                 <NameField role="sender" value={formData.senderName} onChange={updateField} />
                                 <PhoneField name="senderPhone" value={formData.senderPhone} onChange={updateField}
                                     description={checkout && window.__POSTCARD_PREVIEW__ === true
-                                        ? '이 번호로 결제 내역과 내 주문 링크를 문자로 보내드려요.'
+                                        ? '이 번호로 결제 안내와 내 엽서 확인 링크를 보내드려요.'
                                         : checkout
                                         ? '이 번호로 보낸 결제 완료 메시지와 내 주문 링크는 개발 메시지함에서 확인할 수 있어요.'
                                         : '결제 내역 및 발송 현황 안내를 위해 필요합니다.'} />

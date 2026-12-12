@@ -1,6 +1,8 @@
 import './cloud-runtime.js';
 import { setupBrowserPrompt } from './browser-prompt.js';
 import { enabled, trackEntry, whenVisible } from './analytics.mjs';
+import { maintainDrafts } from './draft.js';
+maintainDrafts();
 
 if (enabled) whenVisible(trackEntry);
 

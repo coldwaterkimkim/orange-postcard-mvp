@@ -6,7 +6,9 @@ import Wizard from '../write/app.jsx';
 import OrderReview from './review.jsx';
 import { enterWriter } from './handoff.mjs';
 import { api, orderPath } from './client.js';
-import { readDraft, saveDraft, readAttempt, finishPaidDraft, takeRetry } from './draft.js';
+import { maintainDrafts, readDraft, saveDraft, readAttempt, finishPaidDraft, takeRetry } from './draft.js';
+
+maintainDrafts();
 
 async function start() {
     const root = createRoot(document.getElementById('root'));

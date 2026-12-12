@@ -1,5 +1,6 @@
 import './cloud-runtime.js';
 import { enabled, trackEntry, whenVisible } from './analytics.mjs';
+import { maintainDrafts } from './draft.js';
 import React from 'react';
 import { createRoot } from 'react-dom/client';
 import { Pay, Complete } from './payment.jsx';
@@ -11,6 +12,7 @@ import { Inquiries } from './inquiries.jsx';
 import { orderAccess } from './order-access.js';
 import { tokenFromLink } from './client.js';
 
+maintainDrafts();
 if (enabled) whenVisible(trackEntry);
 
 const routes = { pay: Pay, complete: Complete, address: SharedAddress, 'gift-address': SharedAddress, 'my-postcards': MyPostcards, inquiries: Inquiries, admin: Admin };
