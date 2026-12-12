@@ -73,6 +73,14 @@ def fixture():
                         alter function public.request_before_guest_checkout(text,text,text,jsonb,text,text,text)
                             set schema postcard""")
                 db.query("update postcard.orders set paymentprovider='real' where orderid='o20'")
+                if any(m.name.endswith('_payapp_checkout.sql') for m in RELEASE):
+                    db.query("""update postcard.orders set paymentprovider='payapp' where orderid='o20';
+                        with payment as (
+                          insert into postcard.payapp_attempts(orderid,amount,status,mul_no)
+                          values ('o20',3900,'paid','987654') returning attempt_id
+                        )
+                        insert into postcard.payapp_notifications(attempt_id,state,applied)
+                            select attempt_id,4,true from payment""")
             path = Path(private) / 'frozen.sqlite'
             source = sqlite3.connect(path)
             source.execute('create table orders(' + ','.join(cleanup.COLUMNS[:-1]) + ')')
@@ -217,6 +225,36 @@ class Cleanup(unittest.TestCase):
         self.assertGreater(outcome['after']['analytics_outbox'], 0)
         for table in cleanup.HISTORY + ('analytics_inquiries', 'analytics_outbox'):
             self.assertEqual(after[table], prior[table])
+
+    def test_payapp_ledger_and_shutdown(self):
+        env = self.env
+        original = signatures(env)
+        if 'payapp_attempts' not in original:
+            self.skipTest('Requires the PayApp migration')
+        manifest = cleanup.plan(env, self.evidence, self.path)
+        for t in cleanup.PAYAPP:
+            self.assertEqual(original[t]['rows'], 1)
+            self.assertEqual(manifest['review']['linked'][t]['rows'], 0)
+        for change in ("update postcard.settings set value='1'", "delete from postcard.settings"):
+            run(env, change + " where key='payapp_checkout_enabled'")
+            with self.assertRaisesRegex(Stop, 'PayApp'):
+                cleanup.cleanup(env, manifest)
+        run(env, "insert into postcard.settings values ('payapp_checkout_enabled','0')")
+        run(env, 'create table postcard.unreviewed(ref uuid references postcard.payapp_attempts)')
+        with self.assertRaisesRegex(Stop, 'dependency'):
+            cleanup.cleanup(env, manifest)
+        run(env, 'drop table postcard.unreviewed')
+        run(env, 'alter table postcard.payapp_notifications rename to missing_receipts')
+        with self.assertRaisesRegex(Stop, 'Incomplete cleanup schema'):
+            cleanup.plan(env, self.evidence, self.path)
+        run(env, 'alter table postcard.missing_receipts rename to payapp_notifications')
+        run(env, "insert into postcard.payapp_attempts(orderid,amount) values ('o1',3900)")
+        snapshot = signatures(env)
+        with self.assertRaisesRegex(Stop, 'Preserve linked history in payapp_attempts'):
+            cleanup.plan(env, self.evidence, self.path)
+        with self.assertRaisesRegex(Stop, 'Preserve linked history in payapp_attempts'):
+            cleanup.cleanup(env, manifest)
+        self.assertEqual(signatures(env), snapshot)
 
     def test_evidence_and_drift(self):
         env = self.env

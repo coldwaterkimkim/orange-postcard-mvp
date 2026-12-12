@@ -125,6 +125,7 @@ begin
     assert purchase.paymentprovider='payapp' and purchase.public_checkout and purchase.checkout_peer_hash=postcard.customer_digest('fixture');
     assert (select count(*) from postcard.order_approvals where orderid=purchase.orderid)=1;
     assert (select count(*) from postcard.payapp_attempts where orderid=purchase.orderid)=1;
+    assert (select pay_url is null from postcard.payapp_attempts where orderid=purchase.orderid);
     assert (select count(*) from postcard.payapp_notifications)=4;
     assert (select count(*) from postcard.sms_outbox where ref=purchase.orderid and phone=purchase.senderphone
         and kind in ('paid','address','shipped') and body like '%'||postcard.order_sms_link(purchase.orderid))=3;
@@ -185,6 +186,7 @@ begin
     assert pg_temp.pa('bind',pg_temp.window_data(attempt,'5002'),owner)=ok;
     assert pg_temp.pa('begin','{}',owner)->>'action'='reuse';
     assert pg_temp.pa('notify',pg_temp.receipt(attempt,'5002',64))=ok;
+    assert (select pay_url is null from postcard.payapp_attempts where attempt_id=attempt::uuid);
     assert pg_temp.pa('notify',pg_temp.receipt(attempt,'5002',4))=ok;
     assert pg_temp.pa('begin','{}',owner)->>'__error'='409';
     assert not exists(select from postcard.order_approvals where orderid=oid);
@@ -199,6 +201,7 @@ begin
     assert pg_temp.pa('begin','{}',other)->>'__error'='503';
     assert pg_temp.pa('notify',pg_temp.receipt(attempt,'5003',4))=ok;
     assert pg_temp.pa('bind',pg_temp.window_data(attempt,'5003'),other)=ok;
+    assert (select pay_url is null from postcard.payapp_attempts where attempt_id=attempt::uuid);
     assert pg_temp.pa('notify',pg_temp.receipt(attempt,'5003',10))=ok;
     assert (select status from postcard.orders where orderid=oid)='paid';
     assert exists(select from postcard.ops_orders where orderid=oid);

@@ -20,6 +20,7 @@ ORDER_TABLES = ('addresses', 'gift_messages', 'address_links', 'postcard_numbers
 PRESERVE = ('inquiries', 'inquiry_replies', 'inquiry_answer_messages')
 TABLES = ORDER_TABLES + PRESERVE + ('sms_outbox',)
 HISTORY = ('admin_phone_audit', 'address_events', 'fulfillment_incidents', 'sms_attempts')
+PAYAPP = ('payapp_attempts', 'payapp_notifications')
 ANALYTICS = ('analytics_orders', 'analytics_inquiries', 'analytics_outbox')
 SMS = "kind in ('paid','address','shipped','reminder24','reminder72')"
 # Exactly the old import's orders columns, including SQLite rowid -> orderordinal.
@@ -100,9 +101,9 @@ def check_scope(db):
     # Discover only reviewed relations. No schema-dependent list from the
     # manifest can decide which tables are locked or deleted.
     available = set(db.one("select json_agg(tablename) from pg_tables where schemaname='postcard'"))
-    require(set(TABLES) <= available and (not available.intersection(ANALYTICS) or
-            set(ANALYTICS) <= available), "Incomplete cleanup schema.")
-    tables = TABLES + tuple(t for t in HISTORY + ANALYTICS if t in available)
+    require(set(TABLES) <= available and all(not available.intersection(group) or
+            set(group) <= available for group in (ANALYTICS, PAYAPP)), "Incomplete cleanup schema.")
+    tables = TABLES + tuple(t for t in HISTORY + ANALYTICS + PAYAPP if t in available)
     allowed = ','.join(f"'postcard.{t}'::regclass" for t in tables)
     require(db.one(f"""select to_json(not exists (
         select from pg_constraint f where contype='f' and confrelid in ({allowed})
@@ -125,6 +126,9 @@ def predicates(ids):
     # validate() restricts order IDs before they enter any SQL.
     values = '(' + ','.join("'" + i + "'" for i in ids) + ')'
     where = dict.fromkeys(ORDER_TABLES + ('inquiries','analytics_orders') + HISTORY, 'orderid in ' + values)
+    where['payapp_attempts'] = where['orders']
+    where['payapp_notifications'] = (
+        f"attempt_id in (select attempt_id from postcard.payapp_attempts where {where['payapp_attempts']})")
     where['sms_outbox'] = f"ref in {values} and {SMS}"
     where['sms_attempts'] = (f"order_ref in {values} or event_id in "
                              f"(select id from postcard.sms_outbox where {where['sms_outbox']})")
@@ -170,7 +174,7 @@ def inspect(db, evidence, proof):
         and kind not in ('otp','reply')""")
     require(all(m['safe'] for m in messages), "Unresolved or unfamiliar SMS. Stop and reconcile.")
     linked = {t: table_signature(db, t, where[t]) for t in tables}
-    for t in HISTORY + ('analytics_outbox',):
+    for t in HISTORY + PAYAPP + ('analytics_outbox',):
         if t in linked:
             require(linked[t]['rows'] == 0, f"Preserve linked history in {t}. Reconcile before cleanup.")
     if 'analytics_orders' in linked:
@@ -214,9 +218,12 @@ def cleanup(env, manifest):
         require(db.one(f"""select to_json(
             to_regprocedure('postcard.request_before_guest_checkout(text,text,text,jsonb,text,text,text)') is not null
             and (select count(*)=2 from postcard.settings where key in ('mock_checkout_enabled','sms_enabled')
-             and value='0') and not exists (select from postcard.orders o where {where['orders']}
+             and value='0')
+            and coalesce((select value='0' from postcard.settings where key='payapp_checkout_enabled'),
+                         to_regclass('postcard.payapp_attempts') is null)
+            and not exists (select from postcard.orders o where {where['orders']}
              and to_jsonb(o)->>'paymentprovider' is distinct from 'mock'))"""),
-            "Require guest checkout guard, disabled mock checkout, paused SMS and explicit mock providers.")
+            "Require guest checkout guard, disabled mock and PayApp checkout, paused SMS and explicit mock providers.")
         review = inspect(db, evidence, manifest['importedProof'])
         require(set(review['linked']) == set(tables) and review == manifest['review'],
                 "Target data changed. Repeat review and rehearsal.")

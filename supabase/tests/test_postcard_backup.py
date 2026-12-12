@@ -72,6 +72,12 @@ class Backup(unittest.TestCase):
             cleanup.apply_reviewed(self.env, manifest, confirm, archive, invalid, self.sqlite)
         result = cleanup.apply_reviewed(self.env, manifest, confirm, archive, receipt, self.sqlite)
         self.assertEqual(result['after'], report['after'])
+        after = signatures(self.env)
+        for table in cleanup.PAYAPP:
+            if table in snapshot:
+                self.assertEqual(report['restored'][table], 1)
+                self.assertEqual(result['after'][table], 1)
+                self.assertEqual(after[table], snapshot[table])
         self.assertEqual(set(self.work.iterdir()), {self.folder, Path(self.env['PGHOST'])})
 
     def test_bad_archive_and_bad_key(self):
