@@ -1,5 +1,7 @@
-import { copyFile, cp, mkdir, rm } from 'node:fs/promises';
+import { copyFile, cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { basename } from 'node:path';
+import { PREVIEW_APP_ORIGIN as origin } from '../mock/preview-origins.mjs';
+import { homeMetadata } from './site-metadata.mjs';
 
 // Publish only the files served by the two pages.
 const publicFiles = [
@@ -18,3 +20,15 @@ await cp('assets', 'dist/assets', {
   recursive: true,
   filter: (path) => !basename(path).startsWith('.'),
 });
+
+await writeFile('dist/index.html', homeMetadata(await readFile('index.html', 'utf8'), origin));
+// Let crawlers read noindex on private HTML. API endpoints are never search destinations.
+await writeFile('dist/robots.txt', `User-agent: *
+Disallow: /api/
+Sitemap: ${origin}/sitemap.xml
+`);
+await writeFile('dist/sitemap.xml', `<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+  <url><loc>${origin}/</loc></url>
+</urlset>
+`);

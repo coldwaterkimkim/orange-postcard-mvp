@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { api } from './client.js';
 import { pairedOrigin } from './postcode-origin.js';
-import { recipientLinks, recipientMessage } from './recipient-links.mjs';
+import { recipientMessage } from './recipient-links.mjs';
 
 const helperOrigin = pairedOrigin(window.__POSTCARD_POSTCODE_ORIGIN__);
 const helperURL = helperOrigin && new URL('/build/mock-postcode.html', helperOrigin);
@@ -295,12 +295,12 @@ export function AddressFinish({ title, description, children }) {
     </section>;
 }
 
-function RecipientScreen({ page, message, token, onRegistered, preview, editButton, children }) {
+function RecipientScreen({ message, token, onRegistered, preview, editButton, children }) {
     const { title, description } = message;
     const form = <AddressForm token={token} onRegistered={onRegistered} />;
     return <div className="recipient-screen">
         <header className="recipient-intro">
-            <div className="recipient-intro-top"><img src={recipientLinks[page].image} alt="" />{editButton}</div>
+            {editButton}
             {children || <>
                 <h1 className="recipient-title">{title}</h1>
                 <p className="intro recipient-description">{description}</p>
@@ -310,11 +310,11 @@ function RecipientScreen({ page, message, token, onRegistered, preview, editButt
     </div>;
 }
 
-export function RecipientPreview({ page, message, editButton, children }) {
+export function RecipientPreview({ message, editButton, children }) {
     return <figure className="recipient-preview">
         <figcaption>받는 분이 링크를 열면, 아래 화면으로 보여요.</figcaption>
         <div className="recipient-preview-frame">
-            <RecipientScreen page={page} message={message} preview editButton={editButton}>{children}</RecipientScreen>
+            <RecipientScreen message={message} preview editButton={editButton}>{children}</RecipientScreen>
         </div>
     </figure>;
 }
@@ -324,7 +324,7 @@ export function SharedAddress({ token, page = 'address' }) {
     const { registered, senderName, giftMessage, error, refresh, markRegistered } = useAddressStatus(token, null, gift ? 'gift-address' : 'address');
     if (registered) return <AddressFinish title="주소 입력이 완료되었습니다." description={<>2~3일 뒤 우편함을 확인해주세요.<br /><span>이제 이 창을 닫아도 돼요.</span></>} />;
     return <>
-        {registered === false && <RecipientScreen page={page} message={(gift && giftMessage) || recipientMessage(page, senderName)}
+        {registered === false && <RecipientScreen message={(gift && giftMessage) || recipientMessage(page, senderName)}
             token={token} onRegistered={markRegistered} />}
         {registered === null && !error && <p role="status">등록 상태를 확인하고 있어요…</p>}
         {error && <><p role="alert" className="error">{error}</p>

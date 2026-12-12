@@ -179,7 +179,7 @@ function ShareDialog({ shareToken, senderName, giftMessage, saving, onSave, onCo
             ))}
         </div>}
         {screen === 'preview' && <>
-            <RecipientPreview page={page} message={gift ? message : recipientMessage(page, senderName)}
+            <RecipientPreview message={gift ? message : recipientMessage(page, senderName)}
                 editButton={gift && <div className="gift-edit-tools">
                     {editing && <button type="button" disabled={locked} onClick={() => {
                         setGiftDraft(beforeEdit.current);

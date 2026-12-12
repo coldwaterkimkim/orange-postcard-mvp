@@ -107,13 +107,13 @@ body { margin: 0; background: var(--paper); color: var(--ink); font-family: Pret
     display: grid; grid-template-columns: minmax(70px, 32%) minmax(0, 1fr); align-items: center; gap: 12px;
     width: 100%; padding: 10px; border: 1px solid var(--line); border-radius: 8px; background: white; text-align: left;
 }
-.share-choice img, .recipient-intro img { display: block; width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 4px; }
+.share-choice img { display: block; width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 4px; }
 .share-choice strong { display: block; font-size: 15px; color: var(--ink); }
 .share-choice strong + span { display: block; margin-top: 3px; color: var(--muted); font-size: 13px; }
 .share-dialog .link-field { margin-top: 12px; }
 .share-dialog .link-field input { box-sizing: border-box; }
 /* At 75% preview zoom, the frame has 6px by 12px padding and the target is at least 44px. */
-.gift-edit-tools { display: flex; align-self: start; gap: 12px; }
+.gift-edit-tools { display: flex; justify-content: flex-end; gap: 12px; }
 .gift-edit-tools button {
     display: grid; place-items: start end; min-width: 59px; min-height: 59px; padding: 0; border: 0;
     background: transparent; color: var(--ink); font-size: 18px; font-weight: 600; line-height: 1.2;
@@ -133,8 +133,6 @@ body { margin: 0; background: var(--paper); color: var(--ink); font-family: Pret
 .share-choose-again { margin-top: 8px; }
 .share-instruction { margin: 8px 0 0; color: var(--muted); }
 .clipboard-selection { position: absolute; inset: 0 auto auto 0; width: 1px; height: 1px; padding: 0; border: 0; opacity: 0; pointer-events: none; font-size: 16px; }
-.recipient-intro-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; margin-bottom: 18px; }
-.recipient-intro img { width: 96px; max-width: 40%; height: auto; flex: none; }
 .recipient-intro .recipient-title { margin: 0; font-size: clamp(26px, 7vw, 32px); font-weight: 800; letter-spacing: -.045em; line-height: 1.24; }
 .recipient-title, .recipient-description { min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .recipient-preview { margin: 20px 0 16px; }

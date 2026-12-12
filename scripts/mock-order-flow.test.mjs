@@ -805,7 +805,7 @@ test('두 수신인 화면을 미리 본 뒤 고른 링크만 복사하고 HTTP�
       });
       assert.ok(fits, width + 'px에서 제목이 지정한 두 줄 안에 들어가야 한다');
     }
-    const widths = [320, 375, 395, 432];
+    const widths = [320, 375, 390, 395, 430, 432];
     const addressBounds = new Map();
     const addressSearch = page.getByRole('button', { name: '우편번호 · 주소 검색하기' });
     await addressSearch.click();
@@ -848,7 +848,9 @@ test('두 수신인 화면을 미리 본 뒤 고른 링크만 복사하고 HTTP�
       const preview = dialog.getByRole('figure');
       await expect(preview.getByText(recipientTitle, { exact: true })).toBeVisible();
       await expect(preview.locator('figcaption')).toHaveText('받는 분이 링크를 열면, 아래 화면으로 보여요.');
+      await expect(preview.locator('img')).toHaveCount(0);
       await expect(preview.getByRole('button')).toHaveCount(editable ? 1 : 0);
+      if (!editable) await expect(preview.locator('.recipient-intro > :first-child')).toHaveClass('recipient-title');
       if (editable) await expect(preview.getByRole('button', { name: '문구 변경', exact: true })).toBeVisible();
       await expect(copyButton).toBeVisible();
       await expect(chooseAgain).toBeVisible();
@@ -983,7 +985,9 @@ test('두 수신인 화면을 미리 본 뒤 고른 링크만 복사하고 HTTP�
       }
       await expect(landing.locator('meta[property="og:description"]')).toHaveAttribute('content', /주소/);
       const imageURL = new URL(await landing.locator('meta[property="og:image"]').getAttribute('content'));
-      assert.equal(imageURL.href, url.origin + '/mock/' + image + '-preview.png');
+      await expect(landing.locator('.recipient-screen img, .gift-edit-tools')).toHaveCount(0);
+      await expect(landing.locator('.recipient-intro > :first-child')).toHaveClass('recipient-title');
+      assert.equal(imageURL.href, url.origin + '/assets/orange-postcard-og-v1.png');
       const response = await sender.request.get(imageURL.href);
       assert.equal(response.headers()['content-type'], 'image/png');
       await landing.close();
@@ -1063,10 +1067,10 @@ test('깜짝 문구는 복사 확정 때 해당 주문에만 저장되고 받는
     await expect(title).toHaveCount(0);
     await dialog.getByRole('button', { name: '다른 방식 고르기' }).click();
     await gift.click();
-    const imageBox = await preview.locator('img').boundingBox();
+    const intro = await preview.locator('.recipient-intro').boundingBox();
     await expectGiftControl(editButton);
     const editBox = await editButton.boundingBox();
-    assert.ok(editBox.x >= imageBox.x + imageBox.width && Math.abs(editBox.y - imageBox.y) < 1);
+    assert.ok(Math.abs(editBox.x + editBox.width - intro.x - intro.width) < 1 && Math.abs(editBox.y - intro.y) < 1);
     const readTitle = await preview.locator('h1').boundingBox();
     const readDescription = await preview.locator('.recipient-description').boundingBox();
     await editButton.click();
@@ -1082,8 +1086,8 @@ test('깜짝 문구는 복사 확정 때 해당 주문에만 저장되고 받는
     const doneBox = await done.boundingBox();
     await expectGiftControl(cancel);
     await expectGiftControl(done);
-    assert.ok(cancelBox.x >= imageBox.x + imageBox.width && doneBox.x - (cancelBox.x + cancelBox.width) >= 8);
-    assert.ok(Math.abs(cancelBox.y - imageBox.y) < 1 && Math.abs(doneBox.y - imageBox.y) < 1);
+    assert.ok(cancelBox.x >= intro.x && doneBox.x - (cancelBox.x + cancelBox.width) >= 8);
+    assert.ok(Math.abs(cancelBox.y - intro.y) < 1 && Math.abs(doneBox.y - intro.y) < 1);
     await title.fill('가나다');
     await title.press('End');
     await title.press('Enter');

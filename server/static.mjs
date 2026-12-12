@@ -6,8 +6,9 @@ import { postcodeFrame, postcodeScript, postcodeFramePolicy } from './postcode.m
 import { HttpError } from './input.mjs';
 
 const pages = ['/', '/write/', '/pay/', '/complete/', '/address/', '/gift-address/', '/my-postcards/', '/inquiries/', '/inbox/', '/admin/'];
-const rootAssets = ['favicon.ico', 'style.css', 'marquee.css', 'main.js', 'marquee.js', 'carousel.js', 'tracking.js'];
+const rootAssets = ['robots.txt', 'sitemap.xml', 'favicon.ico', 'style.css', 'marquee.css', 'main.js', 'marquee.js', 'carousel.js', 'tracking.js'];
 const types = {
+    '.txt': 'text/plain; charset=utf-8', '.xml': 'application/xml; charset=utf-8',
     '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
     '.css': 'text/css; charset=utf-8', '.ico': 'image/x-icon', '.webp': 'image/webp',
     '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.svg': 'image/svg+xml',
@@ -69,7 +70,7 @@ export async function servePublic(req, res, path, context, roots) {
                 (sandbox ? 'window.__POSTCARD_SANDBOX__=true;' :
                     context.local && file === 'admin/index.html' ? 'window.__POSTCARD_LOCAL_ADMIN__=true;' : '') + '</script>';
             let html = (await handle.readFile('utf8'))
-                .replace('__POSTCARD_PREVIEW_ORIGIN__', context.shareOrigin)
+                .replaceAll('__POSTCARD_PREVIEW_ORIGIN__', context.shareOrigin)
                 .replace(/<head\b[^>]*>/i, match => match + config);
             if (sandbox) {
                 // Keep the test label on the writer, sender, recipient, admin and inbox pages.

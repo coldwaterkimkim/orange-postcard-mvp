@@ -1,5 +1,6 @@
 import { cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { build } from 'esbuild';
+import { homeMetadata, shareTags } from './site-metadata.mjs';
 import { recipientLinks } from '../mock/recipient-links.mjs';
 
 // The mock server overlays dist-dev on dist. Vercel only publishes dist.
@@ -41,7 +42,8 @@ const home = (await readFile('index.html', 'utf8'))
         <nav id="home-menu-links" aria-label="주 메뉴"><a href="/my-postcards/">내 엽서 확인하기</a><a href="/inquiries/">1:1 문의</a></nav>
     </dialog>
 </div>`);
-await writeFile(out + '/index.html', home);
+const origin = '__POSTCARD_PREVIEW_ORIGIN__';
+await writeFile(out + '/index.html', homeMetadata(home, origin));
 const writer = await readFile('write/index.html', 'utf8');
 const writerStyles = writer.match(/<style>[\s\S]*?<\/style>/)[0];
 const routes = { write: '편지 쓰기', pay: '개발용 결제창', complete: '내 주문', inbox: '개발 메시지함', 'my-postcards': '내 엽서 확인하기', inquiries: '1:1 문의', admin: '관리자' };
@@ -56,11 +58,7 @@ for (const [page, title] of Object.entries(routes)) {
     const preview = recipientLinks[page];
     const pageTitle = page === 'gift-address' ? title : title + ' · 오렌지포스트카드';
     // The local server fills in its LAN origin. Link previews never contain an order token.
-    const previewTags = preview ? `
-<meta property="og:type" content="website">
-<meta property="og:title" content="${preview.title}">
-<meta property="og:description" content="${preview.description}">
-<meta property="og:image" content="__POSTCARD_PREVIEW_ORIGIN__${preview.image}">` : '';
+    const previewTags = preview ? shareTags(preview, origin) : '';
     const html = `<!doctype html>
 <html lang="ko"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
