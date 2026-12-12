@@ -20,6 +20,10 @@ Supabase의 `orangepostcard-address-reminders` 예약은 UTC 01~08시 매 5분, 
 
 ## 아이맥 교체와 장애 복구
 
+아이맥에서 기존 발송기(`3b7ef2e`)가 실행 중이면 `worker_handoff` 적용 전에 서버에서 `postcard.settings.sms_worker_protocol`을 `legacy`로 지정한다. 이 값은 설정 테이블의 키 이름이다. 이때도 새 문자 최초 발송과 접수 결과 조회는 유지한다. 서버에서 발송을 승인한 뒤 기존 형식으로 한 번만 넘긴다. 아이맥의 잔액·한도 자동 조회, 불확실한 전송 대조와 재시도는 새 발송기로 전환한 뒤에 동작한다. 그동안 솔라피 콘솔에서 잔액을 확인하고 미확정 건을 수동으로 중복 발송하지 않는다.
+
+새 발송기 설치 시 기존 서비스를 멈춘 뒤 큐와 발송 기록을 보존하고 `postcard.settings`에서 `key='sms_worker_protocol'`인 행만 제거한다. 기본값은 새 프로토콜이다. 아래 검증을 마친 뒤 단일 서비스만 시작한다. 응답 시각과 잔액 조회 시각이 갱신되는지 확인한다.
+
 1. 적용 전 기존 발송기를 멈추고 처리 중인 작업과 아이맥의 소유자 전용 `journal.sqlite`를 보존한다. 기존 워커와 새 워커를 병행하지 않는다. 새 워커는 최초 인수 시 `prepare`, 재인수 시 `retry`를 받고 두 경우 모두 서버의 일회성 승인 후에만 발송한다. 선행 모의 결제 격리·주문 권한·주소 처리 마이그레이션 이후 `sms_reliability`, `operational_status` 순서로 적용한다.
 2. `scripts/cloud_sms_worker.py`와 `scripts/solapi_sender.py`를 함께 교체한다. 기존 발신번호, 인증서, Supabase 공개 설정, 개인 자격정보 파일 및 기록 경로를 유지한다. 승인된 환경에서만 `python3 scripts/cloud_sms_worker.py --check`로 워커 인증과 기존 잠금을 확인한다. 이 명령은 큐를 인수하지 않는다.
 3. 아이맥 로그인 계정의 기존 서비스 `kr.orangepostcard.solapi.cloud-worker`를 다시 시작한다. 등록된 서비스라면 해당 계정에서 `launchctl kickstart -k gui/$(id -u)/kr.orangepostcard.solapi.cloud-worker`를 쓴다. 대기 시간과 마지막 응답을 확인한다. 응답이 없으면 계정 로그인, 절전, 인터넷, 발신 IP 허용, 인증서와 서비스 설정을 점검한다.
