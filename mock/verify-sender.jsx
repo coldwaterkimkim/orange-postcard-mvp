@@ -56,7 +56,7 @@ export function VerifySender({
                 // No order-checkout OTP events. Only explicit lookup/inquiry flows participate.
                 if (purpose) track(challenge ? 'verification_resent' : 'verification_started', { purpose });
                 const result = await api('lookup/start', { body: {
-                    senderName: contact.senderName.trim(), senderPhone: contact.senderPhone,
+                    senderName: contact.senderName.trim(), senderPhone: contact.senderPhone, purpose,
                 }, signal: current.signal });
                 if (!current.signal.aborted) {
                     setCode('');

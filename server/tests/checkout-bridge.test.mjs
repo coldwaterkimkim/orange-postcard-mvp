@@ -48,4 +48,8 @@ test('guest checkout ignores customer cookies and lookup requires its own cookie
     assert.equal((await request('lookup/address', { postcode: '01234', baseAddress: '시험로', detailAddress: '' },
         { cookie, authorization: 'Bearer ' + reference })).code, 200);
     assert.equal(calls.at(-1).p_route, '/api/lookup/address');
+    const contact = { senderName: postcard.senderName, senderPhone: postcard.senderPhone };
+    assert.equal((await request('lookup/start', { ...contact, purpose: 'link_order' }, { cookie })).code, 200);
+    assert.equal(calls.at(-1).p_payload.purpose, 'link_order');
+    assert.equal((await request('lookup/start', { ...contact, purpose: 'free text' }, { cookie })).code, 400);
 });

@@ -140,10 +140,13 @@ test('transaction rollback, lost ack, stale worker, retry, and rejection all pre
         db.exec(`INSERT INTO address_events VALUES ('synthetic','hold',1000),('synthetic','reissue',2000);
             INSERT INTO fulfillment_incidents VALUES ('synthetic','returned',3000),('synthetic','reshipped',4000);
             INSERT INTO inquiries VALUES ('support',NULL,1000,0);
-            INSERT INTO local_sms_events VALUES ('reply','support','accepted',3000);
+            INSERT INTO local_sms_events(kind,ref,state,createdAt) VALUES ('reply','support','accepted',3000);
             UPDATE local_sms_events SET state='failed';
             UPDATE local_sms_events SET state='delivered';
             UPDATE local_sms_events SET state='delivered';`);
+        const messageKeys = all(db).filter(item => item.event.includes('sms_')).map(item => item.properties.message_key);
+        assert.equal(new Set(messageKeys).size, 1);
+        assert.match(messageKeys[0], /^[0-9a-f-]{36}$/);
         assert.equal(analytics.keys('synthetic').analyticsKey, keys.analyticsKey);
         assert.notEqual(analytics.keys('synthetic').shareKey, keys.shareKey);
         assert.deepEqual(all(db).map(row => row.event), ['order_created', 'order_held', 'address_correction_requested',
@@ -198,4 +201,26 @@ test('worker opt-in, restricted RPC and capture targets never share secrets or l
     assert.equal(JSON.parse(calls[2].body).p_action, 'sent');
     assert.equal(JSON.parse(calls[1].body).uuid, item.uuid);
     assert.ok(!JSON.stringify(calls[0]).includes(env.POSTCARD_POSTHOG_KEY));
+});
+
+test('verification uses the purpose saved at issuance and never trusts a replacement on verify', async t => {
+    const app = await fixture(t);
+    const identity = { senderName: '모의사용자', senderPhone: '01077778888' };
+    const start = purpose => app.call('/api/lookup/start', { body: { ...identity, purpose } });
+    assert.equal((await start('private text')).status, 400);
+    const { challengeId } = (await start('reply_notification')).body;
+    await app.stop();
+    await app.boot();
+    const db = new DatabaseSync(app.filename);
+    t.after(() => db.close());
+    const { code } = db.prepare('SELECT code FROM lookup_challenges WHERE id=?').get(challengeId);
+    const verify = body => app.call('/api/lookup/verify', { body: { challengeId, code, ...body } });
+    assert.equal((await verify({ purpose: 'lookup' })).status, 400);
+    assert.equal((await verify({ code: code === '111111' ? '222222' : '111111' })).status, 401);
+    assert.equal((await verify({})).status, 200);
+    const events = all(db);
+    assert.deepEqual(events.filter(row => row.event.startsWith('verification_')).map(row => row.properties.purpose),
+        ['reply_notification', 'reply_notification']);
+    assert.ok(!JSON.stringify(events).includes(challengeId));
+    assert.ok(!JSON.stringify(events).includes(db.prepare("SELECT id FROM local_sms_events WHERE kind='otp'").get().id));
 });

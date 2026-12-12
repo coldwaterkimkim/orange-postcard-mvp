@@ -37,8 +37,12 @@ function senderContact(body, requireName) {
 }
 
 export function lookupInput(body) {
-    fields(body, ['senderName', 'senderPhone']);
-    return senderContact(body, true);
+    fields(body, ['senderName', 'senderPhone', 'purpose']);
+    const { purpose = 'lookup' } = body;
+    if (!['lookup', 'inquiry', 'reply_notification', 'link_order'].includes(purpose)) {
+        throw new HttpError(400, '인증 목적을 확인해 주세요.');
+    }
+    return { ...senderContact(body, true), purpose };
 }
 
 function plainText(value, allowLineBreaks, errorMessage) {

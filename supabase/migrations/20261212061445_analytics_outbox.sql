@@ -2,6 +2,14 @@
 -- the existing dispatcher. Domain triggers write receipts in that same transaction.
 -- Only anonymous keys go into the outbox. Nothing from a test environment or
 -- historical import can become deliverable when the switch is turned on later.
+-- Purpose is immutable through verification. The SMS identifier is unrelated
+-- to the provider ID, contact, order, inquiry or OTP challenge.
+alter table postcard.lookup_challenges add column analytics_purpose text not null default 'lookup'
+    check (analytics_purpose in ('lookup','inquiry','reply_notification','link_order'));
+alter table postcard.sms_outbox add column analytics_message_key uuid not null default gen_random_uuid() unique;
+
+-- 'production' on the entity records classifies operational data independently
+-- of capture. On the outbox it means eligible for delivery at occurrence time.
 create table postcard.analytics_orders (
     orderid text primary key references postcard.orders on delete cascade,
     order_key uuid not null unique default gen_random_uuid(),
@@ -30,8 +38,11 @@ alter table postcard.analytics_orders enable row level security;
 alter table postcard.analytics_inquiries enable row level security;
 alter table postcard.analytics_outbox enable row level security;
 revoke all on postcard.analytics_orders,postcard.analytics_inquiries,postcard.analytics_outbox from public,anon,authenticated,service_role;
-insert into postcard.analytics_orders(orderid) select orderid from postcard.orders;
-insert into postcard.analytics_inquiries(inquiryid) select id from postcard.inquiries;
+insert into postcard.analytics_orders(orderid,production)
+    select orderid,lower(btrim(paymentprovider)) not in ('','mock') from postcard.orders;
+-- Preserve historical linked real inquiries, without re-emitting historical events.
+insert into postcard.analytics_inquiries(inquiryid,production)
+    select i.id,coalesce(o.production,false) from postcard.inquiries i left join postcard.analytics_orders o using(orderid);
 
 create function postcard.analytics_live() returns boolean language sql stable set search_path='' as $$
     select exists (select from postcard.settings where key='analytics_environment' and value='production')
@@ -83,7 +94,7 @@ begin
         insert into analytics_orders(orderid,distinct_id,journey_id,visit_id,production)
         values (new.orderid,coalesce((context->>'distinct_id')::uuid,gen_random_uuid()),
             (context->>'journey_id')::uuid,(context->>'visit_id')::uuid,
-            analytics_live() and lower(btrim(coalesce(new.paymentprovider,''))) not in ('','mock'));
+            lower(btrim(coalesce(new.paymentprovider,''))) not in ('','mock'));
         perform analytics_order_result(new.orderid,'order_created',
             jsonb_build_object('amount',new.amount,'provider',case when lower(btrim(new.paymentprovider)) in ('','mock') then 'mock' else 'other' end),
             new.createdat);
@@ -144,7 +155,9 @@ begin
     elsif tg_op='INSERT' then
         select * into linked from analytics_orders where orderid=new.orderid;
         insert into analytics_inquiries(inquiryid,production)
-            values (new.id,analytics_live() and (new.orderid is null or linked.production)) returning * into item;
+            values (new.id,case when new.orderid is null then
+                not exists(select from settings where key='mock_checkout_enabled' and value='1')
+                else linked.production end) returning * into item;
         perform analytics_push('inquiry_submitted',jsonb_build_object('inquiry_key',item.inquiry_key,
             'order_key',linked.order_key,'guest',not new.replysmsenabled,'linked_order',new.orderid is not null),
             item.production,new.createdat);
@@ -182,7 +195,7 @@ begin
         select production,jsonb_build_object('order_key',order_key) into live,props from analytics_orders
             where orderid=new.ref;
     end if;
-    props := coalesce(props,'{}') || jsonb_build_object('message_kind',kind);
+    props := coalesce(props,'{}') || jsonb_build_object('message_kind',kind,'message_key',new.analytics_message_key);
     if tg_op='INSERT' then
         perform analytics_push('sms_queued',props,live,(extract(epoch from new.created_at)*1000)::bigint);
     elsif new.state='delivered' then
@@ -237,6 +250,8 @@ declare
     issued bigint;
     checkout boolean := p_method='POST' and p_route='/api/orders';
     address_write boolean := p_method='POST' and p_route in ('/api/address','/api/lookup/address');
+    starting boolean := p_method='POST' and p_route='/api/lookup/start';
+    purpose text;
     verifying boolean := p_method='POST' and p_route='/api/lookup/verify';
 begin
     if p_bridge is null or length(p_bridge)>512 or not exists (
@@ -267,19 +282,28 @@ begin
                 and s.expiresat>postcard.now_ms() and s.digest=postcard.customer_digest(p_session)) then 'verified_sender'
             when exists (select from postcard.orders where ownertoken=p_bearer) then 'sender' else 'unknown' end;
         perform set_config('postcard.address_analytics',(coalesce(meta,'{}') || jsonb_build_object('actor',actor))::text,true);
+    elsif starting and jsonb_typeof(p_payload)='object' then
+        purpose := case when p_payload ? 'purpose' then p_payload->>'purpose' else 'lookup' end;
+        if purpose is null or purpose not in ('lookup','inquiry','reply_notification','link_order') then
+            return jsonb_build_object('__error',400,'message','인증 목적을 확인해 주세요.');
+        end if;
+        p_payload := p_payload-'purpose';
     elsif verifying then
-        select issuedat into issued from postcard.lookup_challenges where id=p_payload->>'challengeId';
+        select issuedat,analytics_purpose into issued,purpose from postcard.lookup_challenges where id=p_payload->>'challengeId';
     end if;
     result := postcard.postcard_request_before_analytics(p_bridge,p_method,p_route,p_payload,p_bearer,p_session,p_peer);
     if checkout then perform set_config('postcard.checkout_analytics','',true); end if;
     if address_write then perform set_config('postcard.address_analytics','',true); end if;
 
+    if starting and result ? 'challengeId' and purpose<>'lookup' then
+        update postcard.lookup_challenges set analytics_purpose=purpose where id=result->>'challengeId';
+    end if;
     if verifying then
         if result->>'__error'='401' then
             perform postcard.analytics_push('verification_failed',
-                '{"purpose":"lookup","reason_code":"invalid_or_expired"}',postcard.analytics_live());
+                jsonb_build_object('purpose',coalesce(purpose,'unknown'),'reason_code','invalid_or_expired'),postcard.analytics_live());
         elsif result->>'ok'='true' and issued is not null then
-            perform postcard.analytics_push('verification_succeeded',jsonb_build_object('purpose','lookup',
+            perform postcard.analytics_push('verification_succeeded',jsonb_build_object('purpose',purpose,
                 'duration',greatest(0,(postcard.now_ms()-issued)/1000)),postcard.analytics_live());
         end if;
     end if;

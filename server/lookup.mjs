@@ -29,6 +29,9 @@ export function openLookup(db, clock, transaction, settleDue, smsFrom, recordRes
         CREATE INDEX IF NOT EXISTS lookup_session_expiry ON lookup_sessions(expiresAt);
         CREATE INDEX IF NOT EXISTS orders_paid_sender ON orders(senderPhone,senderName) WHERE status='paid';
     `);
+    if (!db.prepare("SELECT 1 FROM pragma_table_info('lookup_challenges') WHERE name='purpose'").get()) {
+        db.exec("ALTER TABLE lookup_challenges ADD COLUMN purpose TEXT NOT NULL DEFAULT 'lookup'");
+    }
     const phoneRate = db.prepare('SELECT COUNT(*) AS count,MAX(issuedAt) AS latest FROM lookup_challenges WHERE senderPhone=? AND issuedAt>?');
     const peerRate = db.prepare('SELECT COUNT(*) AS count FROM lookup_challenges WHERE peer=? AND issuedAt>?');
     const challenge = db.prepare('SELECT * FROM lookup_challenges WHERE id=? AND issuedAt>? AND remaining>0');
@@ -75,7 +78,7 @@ export function openLookup(db, clock, transaction, settleDue, smsFrom, recordRes
         requireSender,
         withSender,
         start(body, peer) {
-            const { senderName, senderPhone } = lookupInput(body);
+            const { senderName, senderPhone, purpose } = lookupInput(body);
             return transaction(() => {
                 const now = clock();
                 const rate = phoneRate.get(senderPhone, now - HOUR);
@@ -87,8 +90,8 @@ export function openLookup(db, clock, transaction, settleDue, smsFrom, recordRes
                 const id = randomBytes(24).toString('hex');
                 const code = String(randomInt(1_000_000)).padStart(6, '0');
                 // The challenge doubles as the local mock SMS. No order lookup occurs before verification.
-                db.prepare(`INSERT INTO lookup_challenges(id,senderName,senderPhone,peer,issuedAt,remaining,code,fromPhone)
-                    VALUES (?,?,?,?,?,5,?,?)`).run(id, senderName, senderPhone, peer, now, code, smsFrom);
+                db.prepare(`INSERT INTO lookup_challenges(id,senderName,senderPhone,peer,issuedAt,remaining,code,fromPhone,purpose)
+                    VALUES (?,?,?,?,?,5,?,?,?)`).run(id, senderName, senderPhone, peer, now, code, smsFrom, purpose);
                 return { challengeId: id };
             });
         },
@@ -105,7 +108,8 @@ export function openLookup(db, clock, transaction, settleDue, smsFrom, recordRes
                 if (!budget.changes) throw limitError();
                 const row = challenge.get(challengeId, now - CODE_TTL);
                 if (!row || !timingSafeEqual(Buffer.from(code), Buffer.from(row.code))) {
-                    recordResult('verification_failed', { purpose: 'lookup', reason_code: 'invalid_or_expired' });
+                    const purpose = row?.purpose ?? db.prepare('SELECT purpose FROM lookup_challenges WHERE id=?').get(challengeId)?.purpose;
+                    recordResult('verification_failed', { purpose: purpose ?? 'unknown', reason_code: 'invalid_or_expired' });
                     if (row) db.prepare('UPDATE lookup_challenges SET remaining=remaining-1 WHERE id=?').run(challengeId);
                     return;
                 }
@@ -114,7 +118,7 @@ export function openLookup(db, clock, transaction, settleDue, smsFrom, recordRes
                 const token = randomBytes(32).toString('hex');
                 db.prepare('INSERT INTO lookup_sessions(digest,senderName,senderPhone,expiresAt) VALUES (?,?,?,?)')
                     .run(sessionHash(token), row.senderName, row.senderPhone, now + SESSION_SECONDS * 1000);
-                recordResult('verification_succeeded', { purpose: 'lookup', duration: Math.max(0, Math.floor((now - row.issuedAt) / 1000)) });
+                recordResult('verification_succeeded', { purpose: row.purpose, duration: Math.max(0, Math.floor((now - row.issuedAt) / 1000)) });
                 return token;
             });
             // Reject outside the transaction so failed attempts count, including after a restart.

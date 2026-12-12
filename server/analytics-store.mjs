@@ -90,11 +90,12 @@ export function openAnalytics(db, clock) {
         if (event === 'inquiry_answered') props.response_duration = seconds(createdAt, at);
         record(event, props, undefined, at ?? clock());
     });
-    db.function('analytics_queued', (id, kind) => {
-        if (kind === 'reply') record('sms_queued', { message_kind: kind, inquiry_key: inquiryKey(id) });
-        else if (kind === 'otp') record('sms_queued', { message_kind: kind });
-        else orderResult(id, 'sms_queued', { message_kind: kind });
-    });
+    function messageProps(kind, ref, message_key) {
+        const props = { message_kind: kind, message_key };
+        if (kind === 'reply') props.inquiry_key = inquiryKey(ref);
+        else if (kind !== 'otp') props.order_key = order(ref).orderKey;
+        return props;
+    }
     db.exec(`
         CREATE TEMP TRIGGER analytics_created AFTER INSERT ON main.orders BEGIN
             SELECT analytics_purchase(new.orderId,'pending',new.amount,new.createdAt);
@@ -151,10 +152,15 @@ export function openAnalytics(db, clock) {
             END;`);
     }
     if (table('local_sms_events')) {
-        db.function('analytics_receipt', (kind, ref, state, created) => {
-            const props = { message_kind: kind };
-            if (kind === 'reply') props.inquiry_key = inquiryKey(ref);
-            else if (kind !== 'otp') props.order_key = order(ref).orderKey;
+        if (!db.prepare("SELECT 1 FROM pragma_table_info('local_sms_events') WHERE name='analyticsMessageKey'").get()) {
+            db.exec('ALTER TABLE local_sms_events ADD COLUMN analyticsMessageKey TEXT');
+        }
+        const assign = db.prepare('UPDATE local_sms_events SET analyticsMessageKey=? WHERE rowid=?');
+        db.function('analytics_sms', (rowid, kind, ref, state, created, existing) => {
+            const key = existing ?? randomUUID();
+            if (!existing) assign.run(key, rowid);
+            const props = messageProps(kind, ref, key);
+            if (state === 'queued') return record('sms_queued', props);
             if (state === 'delivered') {
                 props.delivery_duration = seconds(created, clock());
                 if (kind === 'reply') record('reply_sms_delivered', props);
@@ -162,13 +168,14 @@ export function openAnalytics(db, clock) {
             record(state === 'delivered' ? 'sms_delivered' : 'sms_failed', props);
         });
         db.exec(`CREATE TEMP TRIGGER analytics_sms_created AFTER INSERT ON main.local_sms_events BEGIN
-                SELECT analytics_queued(new.ref,new.kind);
+                SELECT analytics_sms(new.rowid,new.kind,new.ref,'queued',new.createdAt,NULL);
             END;
             CREATE TEMP TRIGGER analytics_receipt AFTER UPDATE OF state ON main.local_sms_events
             WHEN old.state<>new.state AND new.state IN ('delivered','failed') BEGIN
-                SELECT analytics_receipt(new.kind,new.ref,new.state,new.createdAt);
+                SELECT analytics_sms(new.rowid,new.kind,new.ref,new.state,new.createdAt,new.analyticsMessageKey);
             END;`);
     } else {
+        db.function('analytics_queued', (ref, kind) => record('sms_queued', messageProps(kind, ref, randomUUID())));
         // Pre-delivery-state local schema. Preview messages are never real deliveries.
         db.exec(`
             CREATE TEMP TRIGGER analytics_reply_queued AFTER INSERT ON main.inquiry_answer_messages BEGIN

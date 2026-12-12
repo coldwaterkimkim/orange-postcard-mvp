@@ -118,6 +118,8 @@ begin
         'inquiry_answered','sms_queued','sms_failed','sms_delivered','reply_sms_delivered'] loop
         assert (select count(*) from postcard.analytics_outbox where event=name)=1, name;
     end loop;
+    assert (select count(distinct (properties->>'message_key')::uuid)=1 and count(properties->>'message_key')=4
+        from postcard.analytics_outbox where event in ('sms_queued','sms_failed','sms_delivered','reply_sms_delivered'));
     assert (select count(*) from postcard.analytics_outbox where event='address_registered')=2;
     assert (select count(*) from postcard.analytics_outbox where event='production_ready')=2;
     assert not exists(select from postcard.analytics_outbox q where q::text ~ '비밀|가상주소|시험자|수신인|01011111111|01022222222|synthetic|fixture-reply'
@@ -160,5 +162,21 @@ begin
     assert public.postcard_analytics_worker(token,'sent',uid,(second_job->>'lease')::uuid)='true'::jsonb;
     assert public.postcard_analytics_worker(token,'claim')='null'::jsonb;
     assert (select attempts=3 and sent_ms is not null from postcard.analytics_outbox where uuid=uid);
+end $$;
+do $$
+declare
+    contact jsonb := '{"senderName":"가상인","senderPhone":"01077778888"}';
+    cid text;
+begin
+    assert pg_temp.call('POST','lookup/start',contact||'{"purpose":"free text"}')->>'__error'='400';
+    cid := pg_temp.call('POST','lookup/start',contact||'{"purpose":"link_order"}')->>'challengeId';
+    assert cid is not null;
+    update postcard.lookup_challenges set code='123456' where id=cid;
+    assert pg_temp.call('POST','lookup/verify',jsonb_build_object('challengeId',cid,'code','123456','purpose','lookup'))->>'__error'='400';
+    assert pg_temp.call('POST','lookup/verify',jsonb_build_object('challengeId',cid,'code','999999'))->>'__error'='401';
+    assert pg_temp.call('POST','lookup/verify',jsonb_build_object('challengeId',cid,'code','123456'))->>'ok'='true';
+    assert (select count(distinct event)=2 from postcard.analytics_outbox
+        where properties->>'purpose'='link_order' and event in ('verification_failed','verification_succeeded'));
+    assert not exists(select from postcard.analytics_outbox where properties::text like '%'||cid||'%');
 end $$;
 rollback;

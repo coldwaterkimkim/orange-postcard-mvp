@@ -13,13 +13,13 @@ const enums = {
     actor: ['sender', 'verified_sender', 'recipient_link', 'unknown'],
     method: ['manual', 'search', 'unknown'],
     share_mode: ['postcard', 'gift', 'none', 'unknown'],
-    purpose: ['lookup', 'inquiry'],
+    purpose: ['lookup', 'inquiry', 'reply_notification', 'link_order', 'unknown'],
     reason_code: ['failed', 'cancelled', 'invalid_or_expired'],
     message_kind: ['otp', 'paid', 'address', 'shipped', 'reply', 'reminder', 'reminder24', 'reminder72', 'other'],
 };
 function safeProperty([name, value]) {
     if (Object.hasOwn(enums, name)) return enums[name].includes(value);
-    if (['order_key', 'inquiry_key', 'share_key', 'journey_id', 'visit_id'].includes(name)) return isAnalyticsId(value);
+    if (['order_key', 'inquiry_key', 'message_key', 'share_key', 'journey_id', 'visit_id'].includes(name)) return isAnalyticsId(value);
     if (['guest', 'linked_order'].includes(name)) return typeof value === 'boolean';
     return ['elapsed', 'duration', 'response_duration', 'delivery_duration', 'amount', 'version'].includes(name)
         && Number.isSafeInteger(value) && value >= 0;
@@ -31,6 +31,7 @@ export function safeResult({ event, uuid, properties, distinct_id, timestamp }) 
     return resultNames.has(event) && isAnalyticsId(uuid) && isAnalyticsId(distinct_id) &&
         typeof timestamp === 'string' && Number.isFinite(Date.parse(timestamp)) && new Date(timestamp).toISOString() === timestamp &&
         properties && typeof properties === 'object' && !Array.isArray(properties) &&
+        (!event.includes('sms_') || isAnalyticsId(properties.message_key)) &&
         Object.entries(properties).every(safeProperty);
 }
 

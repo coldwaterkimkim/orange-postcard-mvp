@@ -68,6 +68,43 @@ begin
     assert day#>>'{reconciliation,payment_succeeded,mismatched_keys}'='1';
     assert day#>>'{sales,revenue_krw}'='11700';
 end $$;
+-- Capture disabled. Real orders, unlinked and linked inquiries remain in the
+-- operating ledger, mock inquiries stay excluded and no backlog appears on enable.
+insert into postcard.settings values ('analytics_worker_sha256',postcard.customer_digest(repeat('f',64)));
+update postcard.settings set value='off' where key='analytics_environment';
+update postcard.analytics_outbox set next_ms=null,sent_ms=postcard.now_ms() where production;
+do $$
+declare
+    base bigint := (extract(epoch from '2026-06-09T00:00:00+09:00'::timestamptz)*1000)::bigint;
+    report jsonb;
+    job jsonb;
+begin
+    insert into postcard.orders(orderid,ownertoken,requestid,message,receivername,receiverphone,sendername,senderphone,
+        amount,status,paymentprovider,createdat,paymentupdatedat)
+        values ('offline','offline','offline','내용','가','01055555555','나','01011111111',3900,'paid','fixture',base,base);
+    insert into postcard.order_approvals(orderid,approvedat) values ('offline',base);
+    insert into postcard.inquiries(id,requestid,senderphone,sendername,body,createdat,orderid)
+        values ('guest-off','guest-off','01011111111','나','내용',base+1000,null),
+               ('live-off','live-off','01011111111','나','내용',base+1000,'offline'),
+               ('mock-off','mock-off','01011111111','나','내용',base+1000,'mock');
+    insert into postcard.inquiry_replies(inquiryid,body,createdat) values ('guest-off','내용',base+2000);
+    insert into postcard.sms_outbox(id,kind,ref,phone,created_at)
+        values ('private-sms-id','reply','guest-off','01011111111',to_timestamp((base+3000)/1000.0));
+    update postcard.sms_outbox set state='delivered',reported_at=to_timestamp((base+4000)/1000.0) where id='private-sms-id';
+    report := postcard.analytics_report('2026-06-09','2026-06-09',base+5000);
+    assert report#>>'{sales,paid_orders}'='1';
+    assert report#>>'{inquiries,submitted}'='2' and report#>>'{inquiries,answered}'='1';
+    assert report#>>'{sms,replies_delivered}'='1';
+    assert not exists(select from postcard.analytics_outbox where next_ms is not null or properties::text like '%private-sms-id%');
+    assert (select count(distinct properties->>'message_key')=2 from postcard.analytics_outbox where event='sms_queued');
+    update postcard.settings set value='production' where key='analytics_environment';
+    assert public.postcard_analytics_worker(repeat('f',64),'claim')='null'::jsonb;
+    insert into postcard.inquiry_replies(inquiryid,body,createdat) values ('live-off','내용',postcard.now_ms()),('mock-off','내용',postcard.now_ms());
+    job := public.postcard_analytics_worker(repeat('f',64),'claim');
+    assert job->>'event'='inquiry_answered' and job#>>'{properties,inquiry_key}'=
+        (select inquiry_key::text from postcard.analytics_inquiries where inquiryid='live-off');
+    assert public.postcard_analytics_worker(repeat('f',64),'claim')='null'::jsonb;
+end $$;
 set local role anon;
 do $$
 begin
