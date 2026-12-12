@@ -31,8 +31,16 @@ test('공개 빌드는 PIN과 로컬 도구를 제외하고 홈 검색, 정책, 
         } else {
             assert.doesNotMatch(html, /noindex|googletagmanager\.com|_vercel\/insights/);
             assert.ok(html.includes(`<link rel="canonical" href="${PREVIEW_APP_ORIGIN}/">`));
+            assert.ok(html.includes('<meta property="og:title" content="오렌지포스트카드">'));
+            assert.ok(html.includes('<meta property="og:description" content="길게 말고, 짧게 한 장. 지금 떠오른 그 사람에게 문자 대신 진짜 엽서를.">'));
             const summaries = [...html.matchAll(/<summary>([^<]*)<\/summary>/g)].map(match => match[1]);
             assert.deepEqual(summaries, ['개인정보 처리방침', '배송·취소·환불', '이용약관', '사업자 정보']);
+        }
+        if (page === 'address/' || page === 'gift-address/') {
+            const title = page === 'address/' ? '엽서를 받을 주소를 입력해주세요' : '주소를 입력해주세요';
+            assert.ok(html.includes(`<title>${title}</title>`));
+            assert.ok(html.includes(`<meta property="og:title" content="${title}">`));
+            assert.doesNotMatch(html, /og:description|name="description"|보내고 싶은|선물/);
         }
         if (['', 'address/', 'gift-address/'].includes(page)) {
             assert.ok(html.includes(`<meta property="og:image" content="${PREVIEW_APP_ORIGIN}/assets/orange-postcard-og-v1.png">`));

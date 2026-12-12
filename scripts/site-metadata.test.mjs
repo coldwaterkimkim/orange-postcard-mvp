@@ -4,7 +4,7 @@ import { chromium } from 'playwright';
 import { start } from '../server/dev.mjs';
 import { PREVIEW_APP_ORIGIN } from '../mock/preview-origins.mjs';
 
-test('공개 검색 범위는 홈 하나이며 수신인 두 링크는 같은 브랜드 이미지와 각자의 기본 문구만 쓴다', async t => {
+test('공개 검색 범위는 홈 하나이며 수신인 링크는 같은 브랜드 이미지와 주소 요청 제목만 쓴다', async t => {
     const shop = await start({ host: '127.0.0.1', port: 0, filename: ':memory:' });
     t.after(() => shop.close());
     const origin = 'http://127.0.0.1:' + shop.port;
@@ -24,18 +24,21 @@ test('공개 검색 범위는 홈 하나이며 수신인 두 링크는 같은 �
     const image = origin + '/assets/orange-postcard-og-v1.png';
     for (const [path, title, description] of [
         ['/', '오렌지포스트카드', '길게 말고, 짧게 한 장. 지금 떠오른 그 사람에게 문자 대신 진짜 엽서를.'],
-        ['/address/', '보내고 싶은 엽서가 있어요.', '엽서를 받을 주소를 입력해 주세요.'],
-        ['/gift-address/', '보내고 싶은 선물이 있어요.', '선물을 받을 주소를 입력해 주세요.'],
+        ['/address/', '엽서를 받을 주소를 입력해주세요'],
+        ['/gift-address/', '주소를 입력해주세요'],
     ]) {
         const html = await source(path + '?order=private-key#private-key');
         const head = html.split('</head>')[0];
         assert.doesNotMatch(head, /private-key|__POSTCARD_PREVIEW_ORIGIN__/);
-        assert.ok(head.includes(`<meta property="og:title" content="${title}">`));
-        assert.ok(head.includes(`<meta property="og:description" content="${description}">`));
+        assert.deepEqual([...head.matchAll(/<title>(.*?)<\/title>/g)].map(m => m[1]), [title]);
+        assert.deepEqual([...head.matchAll(/<meta property="og:title" content="([^"]*)">/g)].map(m => m[1]), [title]);
         assert.ok(head.includes(`<meta property="og:image" content="${image}">`));
         if (path === '/') {
+            assert.ok(head.includes(`<meta property="og:description" content="${description}">`));
             assert.ok(head.includes(`<meta name="description" content="${description}">`));
             assert.ok(head.includes(`<link rel="canonical" href="${origin}/">`));
+        } else {
+            assert.doesNotMatch(head, /og:description|name="description"|보내고 싶은|선물/);
         }
     }
     const browser = await chromium.launch();

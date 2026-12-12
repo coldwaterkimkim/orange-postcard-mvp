@@ -1,6 +1,6 @@
 import { cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { build } from 'esbuild';
-import { homeMetadata, shareTags } from './site-metadata.mjs';
+import { homeMetadata, recipientMetadata, shareTags } from './site-metadata.mjs';
 import { recipientLinks } from '../mock/recipient-links.mjs';
 import { withCustomerFooter } from './customer-footer.mjs';
 import { assertMockBuild } from '../server/sales-policy.mjs';
@@ -56,15 +56,15 @@ const writer = await readFile('write/index.html', 'utf8');
 const writerStyles = writer.match(/<style>[\s\S]*?<\/style>/)[0];
 const routes = { write: '편지 쓰기', pay: '개발용 결제창', complete: '내 주문', inbox: '개발 메시지함', 'my-postcards': '내 엽서 확인하기', inquiries: '1:1 문의', admin: '관리자' };
 await mkdir(out + '/mock', { recursive: true });
-for (const [page, preview] of Object.entries(recipientLinks)) {
-    routes[page] = preview.title;
-    await cp('.' + preview.image, out + preview.image);
+for (const [page, { image }] of Object.entries(recipientLinks)) {
+    routes[page] = recipientMetadata[page].title;
+    await cp('.' + image, out + image);
 }
 for (const [page, title] of Object.entries(routes)) {
     await mkdir(out + '/' + page, { recursive: true });
     const isWrite = page === 'write';
-    const preview = recipientLinks[page];
-    const pageTitle = page === 'gift-address' ? title : title + ' · 오렌지포스트카드';
+    const preview = recipientMetadata[page];
+    const pageTitle = preview ? title : title + ' · 오렌지포스트카드';
     // The local server fills in its LAN origin. Link previews never contain an order token.
     const previewTags = preview ? shareTags(preview, origin) : '';
     const html = `<!doctype html>

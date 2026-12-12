@@ -4,6 +4,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { recipientMessage } from '../../mock/recipient-links.mjs';
+import { recipientMetadata, shareTags } from '../../scripts/site-metadata.mjs';
 import { start } from '../dev.mjs';
 import { fixture } from './helpers.mjs';
 
@@ -93,6 +94,7 @@ test('only the paid owner can edit and only its gift link reads the text; other 
     assert.deepEqual((await gift(app, other.shareToken)).body, { analyticsKey: other.state.analyticsKey, shareKey: other.state.shareKey, registered: false, senderName: '보낸분' });
     assert.deepEqual((await order(app, other.ownerToken)).body, other.state);
     assert.deepEqual(await app.call('/api/inbox'), mailbox);
+    await checkPreviews(app, buyer, message);
 });
 
 test('long gift titles and multiline descriptions round-trip with LF; invalid edits preserve the saved text', async t => {
@@ -139,18 +141,23 @@ test('a database predating custom messages keeps its links and default OG; repla
     await app.boot();
     assert.deepEqual((await order(app, buyer.ownerToken)).body, { ...buyer.state, giftMessage: replacement });
     assert.deepEqual((await gift(app, buyer.shareToken)).body, { analyticsKey: buyer.state.analyticsKey, shareKey: buyer.state.shareKey, registered: false, senderName: '보낸분', giftMessage: replacement });
+    await checkPreviews(app, buyer, replacement);
+});
 
-    const meta = '<meta property="og:title" content="기본 제목"><meta property="og:description" content="기본 설명">';
+async function checkPreviews(app, buyer, custom) {
     for (const page of ['gift-address', 'address']) {
+        const preview = recipientMetadata[page];
+        const meta = `<title>${preview.title}</title>` + shareTags(preview, app.origin);
         await mkdir(join(app.dist, page));
         await writeFile(join(app.dist, page, 'index.html'), '<html><head>' + meta + '</head></html>');
         const html = await (await fetch(app.origin + '/' + page + '/#' + buyer.shareToken)).text();
         assert.ok(html.includes(meta));
-        for (const privateValue of [replacement.title, replacement.description, buyer.shareToken, buyer.ownerToken]) {
+        assert.doesNotMatch(html, /og:description/);
+        for (const privateValue of [custom.title, custom.description, buyer.shareToken, buyer.ownerToken]) {
             assert.ok(!html.includes(privateValue));
         }
     }
-});
+}
 
 test('competing edits keep title and description together, and address registration closes edits and recipient reads', async t => {
     const app = await fixture(t);

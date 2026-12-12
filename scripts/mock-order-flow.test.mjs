@@ -978,12 +978,11 @@ test('두 수신인 화면을 미리 본 뒤 고른 링크만 복사하고 HTTP�
       const landing = await sender.newPage();
       await landing.goto(url.href);
       await expect(landing.getByRole('heading', { name: '보낸분님이 보내고 싶은 ' + (image === 'gift' ? '선물이' : '엽서가') + ' 있어요.' })).toBeVisible();
-      await expect(landing.locator('meta[property="og:title"]')).toHaveAttribute('content', new RegExp(subject));
+      const previewTitle = image === 'gift' ? '주소를 입력해주세요' : '엽서를 받을 주소를 입력해주세요';
+      await expect(landing).toHaveTitle(previewTitle);
+      await expect(landing.locator('meta[property="og:title"]')).toHaveAttribute('content', previewTitle);
+      await expect(landing.locator('meta[property="og:description"]')).toHaveCount(0);
       await expect(landing.locator('.recipient-description')).toHaveText(subject + (image === 'gift' ? '을' : '를') + ' 받을 주소를 입력해 주세요.');
-      for (const property of ['og:title', 'og:description']) {
-        assert.ok(!(await landing.locator('meta[property="' + property + '"]').getAttribute('content')).includes(draft.senderName));
-      }
-      await expect(landing.locator('meta[property="og:description"]')).toHaveAttribute('content', /주소/);
       const imageURL = new URL(await landing.locator('meta[property="og:image"]').getAttribute('content'));
       await expect(landing.locator('.recipient-screen img, .gift-edit-tools')).toHaveCount(0);
       await expect(landing.locator('.recipient-intro > :first-child')).toHaveClass('recipient-title');
@@ -1016,6 +1015,7 @@ test('깜짝 문구는 복사 확정 때 해당 주문에만 저장되고 받는
     const classicPage = await receiver.newPage();
     await classicPage.goto(shareOrigin + '/address/#' + first.shareToken);
     async function metadata(page) {
+      await expect(page).toHaveTitle(page === giftPage ? '주소를 입력해주세요' : '엽서를 받을 주소를 입력해주세요');
       return page.locator('meta[property^="og:"]').evaluateAll(tags => tags.map(tag => [tag.getAttribute('property'), tag.content]));
     }
     const giftMetadata = await metadata(giftPage);
