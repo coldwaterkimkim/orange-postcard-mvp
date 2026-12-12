@@ -51,7 +51,7 @@ begin
             ('address', 'new', E'받는 분의 주소가 등록되었습니다.\n내 엽서 확인하기\n' || postcard.order_sms_link('new')),
             ('shipped', 'new', E'엽서를 우편으로 발송했습니다.\n내 엽서 확인하기\n' || postcard.order_sms_link('new')),
             ('otp', 'fresh', '인증번호는 012345입니다. 3분 안에 입력해 주세요.'),
-            ('reply', 'inquiry', E'남겨주신 문의에 답변이 등록되었습니다.\n답변 확인하기 https://orangepostcard.vercel.app/inquiries/#inquiry')
+            ('reply', 'inquiry', E'남겨주신 문의에 답변이 등록되었습니다.\n답변 확인하기 https://orangepostcard.vercel.app/inquiries/?via=sms#inquiry')
         ) as expected(kind, ref, message)
         left join postcard.sms_outbox q using (kind, ref)
         where q.body is distinct from ('[오렌지포스트카드] ' || expected.message)
@@ -96,8 +96,8 @@ begin
         job := public.postcard_sms_pull(token);
         exit when job is null;
         jobs := jobs+1;
-        if jobs>8 or not (job->>'to'='01000000000' and job->>'text' ~ '/(my-postcards/#r=1{64}|inquiries/#inquiry)$' or
-                          job->>'to'='01022222222' and job->>'text' ~ '/(my-postcards/#r=2{64}|inquiries/#other-inquiry)$') then
+        if jobs>8 or not (job->>'to'='01000000000' and job->>'text' ~ '/(my-postcards/#r=1{64}|inquiries/[?]via=sms#inquiry)$' or
+                          job->>'to'='01022222222' and job->>'text' ~ '/(my-postcards/#r=2{64}|inquiries/[?]via=sms#other-inquiry)$') then
             raise exception 'Duplicate claim or another customer’s link';
         end if;
     end loop;

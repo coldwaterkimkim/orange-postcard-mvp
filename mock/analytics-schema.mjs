@@ -37,7 +37,8 @@ const direction = oneOf('forward', 'back', 'restored');
 const step = oneOf('message', 'recipient', 'sender', 'review');
 const reason = oneOf('invalid', 'denied', 'unavailable', 'conflict', 'offline', 'timeout', 'rate_limit', 'network', 'save', 'clipboard', 'unknown');
 const order = { order_key: analysisId };
-const share = { ...order, mode, share_key: analysisId };
+const share = { ...order, mode, share_key: value => analysisId(value) ||
+    (typeof value === 'string' && /\.(gift|postcard)$/.test(value) && analysisId(value.split('.')[0]) && value.split('.').length === 2) };
 const paid = { ...order, source, stage: oneOf('awaiting_address', 'ready_to_produce', 'ready_to_ship', 'shipped', 'held', 'returned') };
 const transfer = oneOf('intent', 'menu', 'android_intent', 'safari', 'ios_safari', 'open', 'copy', 'clipboard', 'manual', 'link', 'window_open', 'other');
 const common = {
@@ -54,7 +55,7 @@ export const handoffFields = {
     external_browser_selected: {},
     external_open_attempted: { method: transfer, handoff_id: analysisId },
     external_link_copied: { method: transfer, handoff_id: analysisId },
-    external_browser_arrived: { previous_context: context, current_context: context, handoff_id: analysisId },
+    external_browser_arrived: { cta_position: position, previous_context: context, current_context: context, handoff_id: analysisId },
     inapp_continue_selected: {},
     inapp_prompt_closed: { close_method: oneOf('button', 'close', 'backdrop', 'escape', 'cancel', 'back', 'dismiss', 'other') },
 };

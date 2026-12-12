@@ -1,3 +1,4 @@
+import { orderActor, orderKeys, paidRedirect, paidView, paymentWindow, retryPayment, whenVisible } from './analytics.mjs';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { lookupPath, forgetOrder } from './order-access.js';
 import { api, orderPath, won } from './client.js';
@@ -97,7 +98,10 @@ export function Pay({ token }) {
     const working = useRef(false);
 
     useEffect(() => {
-        if (order?.status === 'paid') location.replace(orderPath('complete', token));
+        if (order?.status === 'paid') {
+            paidRedirect(order);
+            location.replace(orderPath('complete', token));
+        } else if (order && !error) return whenVisible(() => paymentWindow(order));
     }, [order, token]);
 
     async function submit(outcome) {
@@ -112,6 +116,7 @@ export function Pay({ token }) {
         } finally {
             const confirmed = await refresh();
             if (['cancelled', 'failed'].includes(confirmed?.status) && rememberRetry(token, confirmed.status)) {
+                retryPayment(confirmed.status);
                 location.replace('/write/');
                 return;
             }
@@ -210,6 +215,8 @@ function useRecipientLinkCopied(token, orderId, recorded, addressRevision) {
 
 function PaidOrder({ token, order, error, refresh, backLink, rememberGiftMessage, markAddressRegistered }) {
     const stage = fulfillmentState(order);
+    const keys = orderKeys(order);
+    useEffect(() => whenVisible(() => paidView(order, stage)), [keys.order_key]);
     const registered = stage !== 'awaiting_address';
     const shipping = stage === 'ready_to_ship';
     const shipped = stage === 'shipped';
@@ -273,10 +280,10 @@ function PaidOrder({ token, order, error, refresh, backLink, rememberGiftMessage
         {!registered && !order.onHold && <>
             <section className="paid-address" aria-labelledby="paid-address-title">
                 <h2 id="paid-address-title">주소를 아시나요? 바로 입력해주세요!</h2>
-                <SenderAddress addressRevision={order.addressRevision} token={token} onRegistered={markAddressRegistered}
+                <SenderAddress metrics={{ ...keys, actor: orderActor(order) }} addressRevision={order.addressRevision} token={token} onRegistered={markAddressRegistered}
                     draft={addressDraft} triggerRef={focusTarget} />
             </section>
-            <ShareOptions ownerToken={token} shareToken={order.shareToken} senderName={order.senderName} giftMessage={order.giftMessage}
+            <ShareOptions metrics={keys} ownerToken={token} shareToken={order.shareToken} senderName={order.senderName} giftMessage={order.giftMessage}
                 onSaved={rememberGiftMessage} onCopied={markCopied} />
         </>}
         <OrderInquiryLink orderId={order.orderId} />

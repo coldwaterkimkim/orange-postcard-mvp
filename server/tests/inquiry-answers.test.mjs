@@ -59,7 +59,7 @@ test('a guest receipt is private and can enable reply SMS only after the matchin
     const messages = await receipts(app);
     assert.equal(messages.length, 1);
     assert.equal(messages[0].phone, sender.senderPhone);
-    assert.equal(messages[0].link, app.origin + '/inquiries/#' + first.body.id);
+    assert.equal(messages[0].link, app.origin + '/inquiries/?via=sms#' + first.body.id);
     assert.equal((await app.call(customerPath, { headers: own })).body.inquiry.replySmsEnabled, true);
 });
 
@@ -129,7 +129,7 @@ test('only local operators can answer; the customer sees one immutable reply and
     assert.deepEqual(messages.filter(row => row.type === 'inquiry-answer'), [{
         id: 'inquiry-answer-' + id, type: 'inquiry-answer', inquiryId: id, phone: sender.senderPhone, fromPhone: smsFrom,
         createdAt: winner.reply.createdAt, text: '[오렌지포스트카드] 남겨주신 문의에 답변이 등록되었습니다.',
-        link: app.origin + '/inquiries/#' + id, linkLabel: '답변 확인하기',
+        link: app.origin + '/inquiries/?via=sms#' + id, linkLabel: '답변 확인하기',
     }]);
 });
 
@@ -152,7 +152,7 @@ for (const host of ['loopback', 'LAN']) {
         }
         assert.equal((await app.call(path + '/answer', { headers: admin, body: { body: '확인했습니다.' } })).status, 200);
         const [message] = await receipts(app);
-        assert.equal(message.link, origin + '/inquiries/#' + id);
+        assert.equal(message.link, origin + '/inquiries/?via=sms#' + id);
         const link = new URL(message.link);
         const apiPath = customerApi + '/' + link.hash.slice(1);
         assert.equal((await app.call(apiPath, { origin: link.origin })).status, 401);
@@ -240,5 +240,5 @@ test('a stage-two inquiry without an origin gets a relative link; a committed pe
     for (const result of results) assert.deepEqual(result.body.inquiry, { ...before, notificationStatus: 'sent' });
     const saved = await receipts(app);
     assert.equal(saved.length, 1);
-    assert.equal(saved[0].link, '/inquiries/#' + id);
+    assert.equal(saved[0].link, '/inquiries/?via=sms#' + id);
 });

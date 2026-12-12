@@ -7,9 +7,10 @@ const recipient = ['/address/', '/gift-address/'].includes(page);
 const ua = navigator.userAgent;
 const environment = document.querySelector('meta[name="postcard-analytics"]')?.content;
 const allowed = ['/', '/write/', '/pay/', '/complete/', '/address/', '/gift-address/', '/my-postcards/', '/inquiries/'].includes(page) &&
-    !/bot\b|spider|crawler|kakaotalk-scrap|kakaostory-scrap|facebookexternalhit|preview\/|slurp/i.test(ua) &&
+    !/bot\b|spider|crawler|kakao(?:talk|story)[ -]?scrap|facebookexternalhit|preview\/|slurp/i.test(ua) &&
     !navigator.globalPrivacyControl &&
-    (environment === 'test' || (environment === 'production' && !local && !window.__POSTCARD_PREVIEW__ && !navigator.webdriver));
+    (environment === 'test' || (environment === 'production' && location.protocol === 'https:' && !local &&
+        !document.querySelector('meta[name="postcard-preview-pin"]') && !navigator.webdriver));
 const traffic = navigator.webdriver ? 'automation' : environment === 'test' ? 'internal' : 'customer';
 
 function read(name, persistent = false) {
@@ -54,8 +55,10 @@ function campaign() {
 const currentCampaign = campaign();
 const deviceInfo = device();
 const initialFragment = Boolean(location.hash && location.hash !== '#new');
-const sms = page === '/my-postcards/' && /^#r=.+/.test(location.hash);
-const menu = read('menu') === page;
+const viaSms = new URLSearchParams(location.search).get('via') === 'sms' && initialFragment;
+const sms = (page === '/my-postcards/' && /^#r=.+/.test(location.hash)) ||
+    (viaSms && (page === '/complete/' || page === '/inquiries/'));
+const menu = allowed && read('menu') === page;
 const fromList = new URLSearchParams(location.search).get('from') === 'my-postcards';
 export const entrySource = recipient ? 'share' : sms ? 'sms' : menu ? 'menu' : fromList ? 'list' :
     page === '/inquiries/' && new URLSearchParams(location.search).has('order') ? 'order' :
@@ -69,11 +72,12 @@ function identity() {
     // A shared link is a separate role, even if the writer opens it in the same tab.
     const role = recipient ? 'link.' : 'visitor.';
     const prior = read(role + 'distinct', true);
-    const returning = analysisId(prior);
-    const distinct_id = returning ? prior : randomId();
+    const distinct_id = analysisId(prior) ? prior : randomId();
     const previous = read(role + 'visit');
     const journey = read(role + 'journey');
+    const returning = analysisId(previous) ? read(role + 'returning') === '1' : analysisId(prior);
     const visit_id = analysisId(previous) ? previous : randomId();
+    save(role + 'returning', returning ? '1' : '0');
     const journey_id = analysisId(journey) ? journey : randomId();
     save(role + 'distinct', distinct_id, true);
     save(role + 'visit', visit_id);
@@ -93,6 +97,7 @@ export function track(event, data = {}) {
     try {
         const state = identity();
         if (!state) return;
+        if ((recipient || page === '/complete/') && !analysisId(data.order_key) && event !== 'validation_failed') return;
         const { distinct_id, journey_id, visit_id } = state.ids;
         const properties = sanitizeEvent(event, {
             ...data, journey_id, visit_id, page, environment, ...deviceInfo, traffic_type: traffic,
@@ -114,8 +119,9 @@ export function once(event, data = {}, scope = '') {
     const id = checkoutAnalytics()?.visit_id;
     if (!id) return;
     const tag = id + '.' + event + '.' + scope;
-    if (seen.has(tag) || read(tag)) return;
+    if (seen.has(tag)) return;
     seen.add(tag);
+    if (read(tag)) return;
     save(tag, '1');
     track(event, data);
 }
@@ -138,7 +144,8 @@ export function trackEntry() {
         once('my_postcards_viewed', { source: entrySource });
         if (sms) track('sms_link_opened', { message_kind: 'order' });
     } else if (page === '/inquiries/') {
-        track('inquiry_page_viewed', { source: initialFragment && !menu ? 'unknown' : entrySource });
+        if (sms) once('sms_link_opened', { message_kind: 'reply' }, 'reply');
+        track('inquiry_page_viewed', { source: initialFragment && !menu && !sms ? 'unknown' : entrySource });
     }
 }
 
@@ -165,13 +172,14 @@ function journey({ detail }) {
     // The experience module owns handoff validation. Its event cannot supply other
     // common metadata, arbitrary events, URLs or checkout IDs.
     const data = pickFields(handoffFields[name], detail.properties || {});
+    if (data.cta_position) save('cta', data.cta_position);
     if (name === 'inapp_prompt_viewed') return once(name, data);
     if (name === 'external_browser_arrived') {
         if (!data.handoff_id || deviceInfo.browser_context === 'instagram' || document.hidden) return;
         data.current_context = deviceInfo.browser_context;
-        const key = 'arrival.' + data.handoff_id;
-        if (read(key, true)) return;
-        save(key, '1', true);
+        if (read('lastArrival', true) === data.handoff_id || seen.has(data.handoff_id)) return;
+        seen.add(data.handoff_id);
+        save('lastArrival', data.handoff_id, true);
         save('handoff', data.handoff_id);
         save('handoffUntil', Date.now() + 15 * 60000);
         session.handoff = data.handoff_id;
@@ -201,7 +209,32 @@ export function retryPayment(status) {
 
 export function orderKeys(data) {
     const id = data?.analyticsKey;
-    return analysisId(id) ? { order_key: id, share_key: data.shareKey } : {};
+    return analysisId(id) ? { order_key: id, ...(analysisId(data.shareKey) && { share_key: data.shareKey }) } : {};
+}
+export function shareKeys(keys, mode) {
+    return { ...keys, mode };
+}
+export function paidRedirect(order) {
+    const { order_key } = orderKeys(order);
+    if (allowed && order_key && read('attempt')) save('paid', order_key);
+}
+export function orderActor(order) {
+    return fromList || order.accessMode === 'verified' ? 'verified_sender' : 'sender';
+}
+export function paidView(order, stage) {
+    const { order_key } = orderKeys(order);
+    if (!allowed || !order_key) return;
+    const paid = read('paid') === order_key;
+    const source = paid ? 'payment' : entrySource;
+    track('paid_order_viewed', { order_key, source, stage });
+    if (paid) {
+        save('paid', null);
+        save('attempt', null);
+        save('cta', null);
+        save('visitor.journey', null);
+    } else if (performance.getEntriesByType?.('navigation')[0]?.type !== 'reload') {
+        once('order_revisited', { order_key, source, stage, elapsed: elapsedSince(order.paidAt ?? order.approvedAt) }, order_key);
+    }
 }
 export function copySucceeded(data) {
     const { order_key } = data;

@@ -179,7 +179,7 @@ export function openRelay(config, options = {}) {
             }
             if (kind === 'reply') {
                 if (!reply.get(ref, config.domestic)) return null;
-                return replyNotice + '\n' + replyLinkLabel + ' ' + config.origin + '/inquiries/#' + encodeURIComponent(ref);
+                return replyNotice + '\n' + replyLinkLabel + ' ' + config.origin + '/inquiries/?via=sms#' + encodeURIComponent(ref);
             }
             const row = payment.get(ref, config.domestic);
             if (!row) return null;

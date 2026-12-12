@@ -1,3 +1,5 @@
+import { elapsedSince, entrySource, once, track, whenVisible } from './analytics.mjs';
+import { analysisId } from './analytics-schema.mjs';
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { api, inquiryPath } from './client.js';
 import { InquiryCompose } from './inquiry-compose.jsx';
@@ -34,7 +36,10 @@ function ReplySms({ id, contact, onEnabled }) {
             await api('lookup/inquiries/' + encodeURIComponent(id) + '/notifications', {
                 body: {}, signal: current.signal, readResponse: false,
             });
-            if (!current.signal.aborted) { setStep('enabled'); onEnabled?.(); }
+            if (!current.signal.aborted) {
+                if (!verified) track('verified_session_reused', { purpose: 'reply_notification' });
+                setStep('enabled'); onEnabled?.();
+            }
         } catch (e) {
             if (current.signal.aborted) return;
             if (!verified && (e.status === 401 || (contact && [403, 404].includes(e.status)))) setStep('verify');
@@ -50,7 +55,7 @@ function ReplySms({ id, contact, onEnabled }) {
     return <div className="inquiry-reply-sms">
         {step === 'enabled' ? <p role="status">답변 알림 문자를 신청했어요.</p>
             : step === 'verify' ? <>
-                <VerifySender fixedContact={contact} intro="답변 알림을 받을 휴대전화 번호를 인증해 주세요."
+                <VerifySender purpose="reply_notification" fixedContact={contact} intro="답변 알림을 받을 휴대전화 번호를 인증해 주세요."
                     verifyLabel="인증하고 답변 문자 받기" onVerified={() => enable(true)} />
                 <button className="text-button" type="button" onClick={() => setStep('idle')}>취소</button>
             </> : <button className="secondary" type="button" onClick={() => enable()} disabled={step === 'saving'}>
@@ -60,6 +65,14 @@ function ReplySms({ id, contact, onEnabled }) {
 }
 
 function InquiryDetail({ inquiry, onEnabled }) {
+    useEffect(() => {
+        if (!inquiry.reply) return;
+        const inquiry_key = inquiry.analyticsKey;
+        return whenVisible(() => once('inquiry_answer_viewed', {
+            inquiry_key, source: entrySource === 'direct' ? 'unknown' : entrySource,
+            elapsed: elapsedSince(inquiry.reply.createdAt),
+        }, analysisId(inquiry_key) ? inquiry_key : 'unknown'));
+    }, [inquiry.analyticsKey, inquiry.reply?.createdAt]);
     return <div className="inquiry-detail">
         <InquiryMeta inquiry={inquiry} live />
         <h2>문의 내용</h2>
@@ -94,6 +107,12 @@ function InquiryViewer({ id, onSessionChange }) {
     const [wantsAuth, setWantsAuth] = useState(Boolean(id));
     const read = useRef(null);
     const authTitle = useRef(null);
+    const verifiedHere = useRef(false);
+    useEffect(() => {
+        if (view !== 'ready' || verifiedHere.current) return;
+        verifiedHere.current = true;
+        track('verified_session_reused', { purpose: 'inquiry' });
+    }, [view]);
 
     const refresh = useCallback(async (background = false) => {
         if (document.hidden || (background === true && read.current && !read.current.signal.aborted)) return;
@@ -146,7 +165,7 @@ function InquiryViewer({ id, onSessionChange }) {
         {view === 'checking' && <p role="status" className="inquiry-hint">문의를 확인하고 있어요…</p>}
         {view === 'guest' && <section className="inquiry-verify" aria-labelledby="inquiry-verify-heading">
             <h2 id="inquiry-verify-heading" ref={authTitle} tabIndex={-1}>{id ? '내 문의 확인하기' : '내 문의'}</h2>
-            {wantsAuth ? <VerifySender onVerified={refresh} intro="문의를 남길 때 사용한 이름과 휴대전화 번호로 인증해 주세요."
+            {wantsAuth ? <VerifySender purpose="inquiry" onVerified={() => { verifiedHere.current = true; return refresh(); }} intro="문의를 남길 때 사용한 이름과 휴대전화 번호로 인증해 주세요."
                 verifyLabel="인증하고 내 문의 보기" /> : <>
                 <p className="inquiry-hint">이전에 남긴 문의는 이름과 휴대전화 번호로 본인 확인 후 볼 수 있어요.</p>
                 <button type="button" className="secondary" onClick={verify}>내 문의 확인하기</button>

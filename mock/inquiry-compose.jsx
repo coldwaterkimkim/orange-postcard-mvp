@@ -1,3 +1,4 @@
+import { track } from './analytics.mjs';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from './client.js';
 import { uniqueId } from './draft.js';
@@ -20,6 +21,8 @@ export function InquiryCompose({ candidate, onCreated, onSessionChange }) {
     const [error, setError] = useState('');
     const [hint, setHint] = useState('');
     const requestId = useRef(null);
+    const started = useRef(false);
+    const checkedSession = useRef(false);
     const read = useRef(null);
     const write = useRef(null);
     const verifyHeading = useRef(null);
@@ -38,6 +41,8 @@ export function InquiryCompose({ candidate, onCreated, onSessionChange }) {
         try {
             const result = await api('lookup/inquiry-orders', { signal: current.signal });
             if (current.signal.aborted) return;
+            if (!checkedSession.current) track('verified_session_reused', { purpose: 'link_order' });
+            checkedSession.current = true;
             setOrders(result.orders);
             setOrdersError('');
             sessionChanged.current(true);
@@ -110,6 +115,7 @@ export function InquiryCompose({ candidate, onCreated, onSessionChange }) {
                 setRetry(null);
                 await loadOrders();
             } else if ([400, 413, 429].includes(e.status)) {
+                if (e.status !== 429) track('validation_failed', { field: 'inquiry', error_code: 'invalid' });
                 setError(e.status === 429 ? '잠시 후 다시 등록해 주세요.' :
                     e.status === 413 ? '문의 내용을 줄인 뒤 다시 등록해 주세요.' : '입력한 내용을 확인한 뒤 다시 등록해 주세요.');
                 setRetry(null);
@@ -126,6 +132,7 @@ export function InquiryCompose({ candidate, onCreated, onSessionChange }) {
     }
 
     function afterVerification() {
+        checkedSession.current = true;
         setChecking(true);
         setVerify(false);
         setError('');
@@ -139,7 +146,7 @@ export function InquiryCompose({ candidate, onCreated, onSessionChange }) {
 
     if (verify) return <section className="inquiry-verify" aria-labelledby="inquiry-verify-heading">
         <h2 id="inquiry-verify-heading" ref={verifyHeading} tabIndex={-1}>본인 확인</h2>
-        <VerifySender initialContact={contact} intro="주문할 때 입력한 이름과 휴대전화 번호로 인증해 주세요."
+        <VerifySender purpose="link_order" initialContact={contact} intro="주문할 때 입력한 이름과 휴대전화 번호로 인증해 주세요."
             verifyLabel="인증하고 계속하기" onVerified={afterVerification} />
         {error && <p className="error" role="alert">{error}</p>}
         <button type="button" className="text-button" onClick={() => { cancelRead(); setVerify(false); loadOrders(); }}>
@@ -154,7 +161,13 @@ export function InquiryCompose({ candidate, onCreated, onSessionChange }) {
         </fieldset>}
         <label className="inquiry-field" htmlFor="inquiry-body">문의 내용
             <textarea id="inquiry-body" name="body" rows={6} required readOnly={locked}
-                placeholder="궁금한 내용을 적어 주세요." value={body} onChange={e => { setBody(e.target.value); setError(''); }} />
+                placeholder="궁금한 내용을 적어 주세요." value={body} onChange={e => {
+                    if (!started.current && e.target.value.trim()) {
+                        started.current = true;
+                        track('inquiry_started', { linked_order: Boolean(orders && orderId && !missing) });
+                    }
+                    setBody(e.target.value); setError('');
+                }} />
         </label>
         {missing ? <div className="inquiry-field">
             <p className="error" role="alert">이 엽서는 인증한 이름과 휴대전화 번호로 확인할 수 없어요. 연결을 해제하면 문의를 등록할 수 있어요.</p>

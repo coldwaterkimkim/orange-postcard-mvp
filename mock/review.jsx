@@ -1,3 +1,4 @@
+import { checkoutAnalytics, startPayment, track } from './analytics.mjs';
 import React, { useEffect, useRef, useState } from 'react';
 import { api } from './client.js';
 import { rememberOrder } from './order-access.js';
@@ -13,6 +14,7 @@ function MessageEditor({ review, setReview, onSave, onCancel, overflowsPaper }) 
     return <form className="review-message-form" onSubmit={event => {
         event.preventDefault();
         if (!canContinue) return;
+        track('order_review_edited', { field: 'message' });
         onSave({ message: review.message, selectedTemplate: review.selectedTemplate });
         setReview({ mode: 'summary' });
     }}>
@@ -47,6 +49,7 @@ function ContactRow({ role, formData, review, setReview, onSave, locked }) {
     function save(event) {
         event.preventDefault();
         if (!contactReady(role, review[nameKey], review[phoneKey])) return;
+        track('order_review_edited', { field: role === 'receiver' ? 'recipient' : 'sender' });
         onSave({ [nameKey]: review[nameKey].trim(), [phoneKey]: review[phoneKey] });
         setReview({ mode: 'summary' });
     }
@@ -77,6 +80,8 @@ function ContactRow({ role, formData, review, setReview, onSave, locked }) {
     </section>;
 }
 
+let reviewCount = 0;
+
 export default function OrderReview({ formData, review, setReview, onClose, onSaveFields, overflowsPaper, canPay, retry }) {
     const dialog = useRef(null);
     const title = useRef(null);
@@ -91,6 +96,7 @@ export default function OrderReview({ formData, review, setReview, onClose, onSa
     useEffect(() => {
         const el = dialog.current;
         el.showModal();
+        track('order_review_viewed', { attempt: ++reviewCount });
         const initial = el.querySelector('textarea, .review-contact-form input') ?? title.current;
         initial.focus();
         const previous = document.body.style.overflow;
@@ -136,11 +142,12 @@ export default function OrderReview({ formData, review, setReview, onClose, onSa
         setError('');
         try {
             const attempt = prepareAttempt(formData);
-            const order = await api('orders', { body: { ...orderFields(formData), requestId: attempt.requestId } });
+            const order = await api('orders', { body: { ...orderFields(formData), requestId: attempt.requestId, analytics: checkoutAnalytics() } });
             saveAttempt({ ...attempt, ownerToken: order.ownerToken, orderId: order.orderId });
             rememberOrder(order.ownerToken);
             location.assign(order.checkoutUrl);
         } catch (e) {
+            if (e.status === 400) track('validation_failed', { field: 'order', error_code: 'invalid' });
             setError(e.status === 503 ? '지금은 결제를 시작할 수 없어요. 작성한 내용을 보관했어요.' : e.message);
             setBusy(false);
             working.current = false;
@@ -152,10 +159,10 @@ export default function OrderReview({ formData, review, setReview, onClose, onSa
             event.preventDefault();
             if (working.current) return;
             if (editing) setReview({ mode: 'summary' });
-            else onClose();
+            else { track('order_review_closed', { reason: 'escape' }); onClose(); }
         }} onKeyDown={keepFocus}>
         <div className="panel-heading"><h2 ref={title} tabIndex={-1} id="review-title">주문 확인</h2>
-            <button type="button" disabled={busy} className="text-button" onClick={onClose}>닫기</button></div>
+            <button type="button" disabled={busy} className="text-button" onClick={() => { track('order_review_closed', { reason: 'button' }); onClose(); }}>닫기</button></div>
         <p className="intro">엽서 1장</p>
         {retry && <p role="status" className="status-line">{retry}</p>}
         {retryOrderId && !busy && !editing && <a className="text-link"
@@ -176,6 +183,6 @@ export default function OrderReview({ formData, review, setReview, onClose, onSa
         <div className="order-total"><span>총 결제 금액</span><strong>3,900원</strong></div>
         {!editing && <CustomerNotices />}
         {error && <p role="alert" className="error">{error}</p>}
-        <button type="button" className="postcard-cta action" disabled={busy || editing || !canPay} onClick={pay}>{busy ? '주문 확인 중…' : '3,900원 결제하기'}</button>
+        <button type="button" className="postcard-cta action" disabled={busy || editing || !canPay} onClick={() => { startPayment(); pay(); }}>{busy ? '주문 확인 중…' : '3,900원 결제하기'}</button>
     </dialog>;
 }

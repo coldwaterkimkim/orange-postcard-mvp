@@ -45,10 +45,23 @@ begin
         return (select brand||'인증번호는 '||code||'입니다. 3분 안에 입력해 주세요.' from lookup_challenges where id=r);
     elsif k='reply' then
         return brand||'남겨주신 문의에 답변이 등록되었습니다.'||chr(10)
-            ||'답변 확인하기 https://orangepostcard.vercel.app/inquiries/#'||r;
+            ||'답변 확인하기 https://orangepostcard.vercel.app/inquiries/?via=sms#'||r;
     end if;
     return order_sms_text(k,r);
 end $$;
+
+-- Keep the message shown in the queue identical to the outgoing payload.
+-- Only unclaimed jobs may be updated. Existing delivered links stay valid.
+create or replace function postcard.replace_owner_sms() returns trigger language plpgsql set search_path='' as $$
+begin
+    new.body := postcard.sms_text(new.kind,new.ref);
+    return new;
+end $$;
+create trigger format_reply_sms before insert on postcard.sms_outbox for each row
+    when (new.kind='reply' and new.body like '%/inquiries/#%')
+    execute function postcard.replace_owner_sms();
+update postcard.sms_outbox set body=postcard.sms_text(kind,ref)
+    where kind='reply' and state='queued' and lease is null and body like '%/inquiries/#%';
 
 create function postcard.sms_day(t timestamptz) returns timestamptz language sql immutable
 set search_path='' as $$select date_trunc('day',t at time zone 'Asia/Seoul') at time zone 'Asia/Seoul'$$;

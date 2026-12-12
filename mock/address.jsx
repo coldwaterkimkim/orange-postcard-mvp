@@ -1,4 +1,5 @@
 import { uniqueId } from './draft.js';
+import { checkoutAnalytics, failure, once, orderKeys, shareKeys, track, whenVisible } from './analytics.mjs';
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { api } from './client.js';
 import { CustomerNotices } from './customer-notices.jsx';
@@ -11,12 +12,12 @@ const helperURL = helperOrigin && new URL('/build/mock-postcode.html', helperOri
 if (helperURL) helperURL.searchParams.set('parentOrigin', location.origin);
 const searchUnavailable = '주소 검색을 불러오지 못했어요. 주소를 직접 입력해 주세요.';
 
-export function SenderAddress({ token, addressRevision, onRegistered, draft, triggerRef, disabled }) {
+export function SenderAddress({ metrics, token, addressRevision, onRegistered, draft, triggerRef, disabled }) {
     const [open, setOpen] = useState(false);
     return <>
         <button ref={triggerRef} type="button" className="postcard-cta action" aria-haspopup="dialog" disabled={disabled}
             onClick={() => setOpen(true)}>우편번호 · 주소 검색하기</button>
-        {open && <AddressForm addressRevision={addressRevision} token={token} onRegistered={onRegistered} draft={draft}
+        {open && <AddressForm metrics={metrics} addressRevision={addressRevision} token={token} onRegistered={onRegistered} draft={draft}
             onClose={() => setOpen(false)} triggerRef={triggerRef} />}
     </>;
 }
@@ -65,7 +66,7 @@ function AddressSearchField({ id, label, value, hint, onSearch }) {
     </button>;
 }
 
-function AddressForm({ token, addressRevision, onRegistered, draft, onClose, triggerRef }) {
+function AddressForm({ metrics, token, addressRevision, onRegistered, draft, onClose, triggerRef }) {
     const sender = Boolean(draft);
     const initial = draft?.current;
     const [mode, setMode] = useState(initial?.mode ?? 'start');
@@ -88,7 +89,22 @@ function AddressForm({ token, addressRevision, onRegistered, draft, onClose, tri
 
     const nextFocus = useRef('');
 
-    function manual(message = '') {
+    const searchStart = useRef(null);
+    const invalid = useRef(false);
+    useEffect(() => {
+        if (sender) track('address_modal_opened', metrics);
+    }, []);
+    function observeInvalid(event) {
+        if (invalid.current) return;
+        invalid.current = true;
+        queueMicrotask(() => { invalid.current = false; });
+        track('validation_failed', { field: event.target.id === 'postcode' ? 'postcode' : 'base_address', error_code: 'invalid' });
+    }
+    function manual(message = '', error_code = 'unavailable') {
+        if (message) {
+            if (searchStart.current !== null) track('address_search_failed', { ...metrics, error_code });
+            searchStart.current = null;
+        } else if (mode !== 'manual') track('address_manual_selected', metrics);
         setError('');
         setNotice(message);
         if (mode === 'manual') { formRef.current.elements.namedItem('postcode')?.focus(); return; }
@@ -103,7 +119,7 @@ function AddressForm({ token, addressRevision, onRegistered, draft, onClose, tri
 
     useEffect(() => {
         if (mode !== 'search') return;
-        const timer = setTimeout(() => manual(searchUnavailable), 12000);
+        const timer = setTimeout(() => manual(searchUnavailable, 'timeout'), 12000);
         function receive(event) {
             if (event.source !== frame.current?.contentWindow || event.origin !== helperOrigin ||
                 event.data?.channel !== 'postcard-postcode') return;
@@ -112,6 +128,10 @@ function AddressForm({ token, addressRevision, onRegistered, draft, onClose, tri
             else if (type === 'error') manual(searchUnavailable);
             else if (type === 'select' && /^\d{5}$/.test(postcode) && typeof baseAddress === 'string' && baseAddress.trim()) {
                 if (postcode !== beforeSearch.current.postcode || baseAddress !== beforeSearch.current.base) setDetail('');
+                if (searchStart.current !== null) track('address_search_selected', {
+                    ...metrics, search_duration: Math.round((performance.now() - searchStart.current) / 1000),
+                });
+                searchStart.current = null;
                 setPostcode(postcode);
                 setBase(baseAddress);
                 nextFocus.current = 'detailAddress';
@@ -119,7 +139,7 @@ function AddressForm({ token, addressRevision, onRegistered, draft, onClose, tri
                 setNotice(sender ? '주소를 선택했어요.' : '');
             }
         }
-        function offline() { manual(searchUnavailable); }
+        function offline() { manual(searchUnavailable, 'offline'); }
         window.addEventListener('message', receive);
         if (sender) window.addEventListener('offline', offline);
         return () => {
@@ -132,7 +152,8 @@ function AddressForm({ token, addressRevision, onRegistered, draft, onClose, tri
     async function register(event) {
         event.preventDefault();
         if (submitLock.current || !fields || (sender && !ready)) return;
-        if (!base.trim()) { document.getElementById('baseAddress')?.focus(); setError('기본주소를 입력해 주세요.'); return; }
+        track('address_submit_attempted', { ...metrics, method: mode === 'manual' ? 'manual' : 'search' });
+        if (!base.trim()) { track('validation_failed', { field: 'base_address', error_code: 'invalid' }); document.getElementById('baseAddress')?.focus(); setError('기본주소를 입력해 주세요.'); return; }
         submitLock.current = true;
         setBusy(true);
         setError('');
@@ -148,9 +169,13 @@ function AddressForm({ token, addressRevision, onRegistered, draft, onClose, tri
             attempt.current = { value, submissionId };
         }
         try {
-            const result = await api('address', { token, signal, body: { ...body, submissionId: attempt.current.submissionId } });
+            const context = checkoutAnalytics();
+            const analytics = context && { ...context, method: mode === 'manual' ? 'manual' : 'search',
+                ...(!sender && { share_mode: metrics.mode }) };
+            const result = await api('address', { token, signal, body: { ...body, submissionId: attempt.current.submissionId, analytics } });
             if (result.registered && !signal.aborted) onRegistered();
         } catch (e) {
+            track('address_submit_failed', { ...metrics, reason_code: failure(e) });
             if (e.status === 409 || e.status === 404) {
                 setError('이 링크의 상태가 변경되어 입력한 주소는 저장되지 않았어요. 최신 링크를 확인해 주세요.');
                 return;
@@ -172,13 +197,17 @@ function AddressForm({ token, addressRevision, onRegistered, draft, onClose, tri
             setMode(sender ? beforeSearch.current.mode : (base ? 'selected' : 'start'));
             return;
         }
-        if (!helperURL || (sender && !navigator.onLine)) { manual(searchUnavailable); return; }
+        searchStart.current = performance.now();
+        track('address_search_started', { ...metrics, entry_method: event.currentTarget.id === 'postcode' ? 'postcode' :
+            event.currentTarget.id === 'baseAddress' ? 'base_address' : 'button' });
+        if (!helperURL || (sender && !navigator.onLine)) { manual(searchUnavailable, navigator.onLine ? 'unavailable' : 'offline'); return; }
         beforeSearch.current = { mode, postcode, base, triggerId: event.currentTarget.id };
         nextFocus.current = sender ? 'address-search-back' : '';
         setMode('search');
     }
     function close() {
         if (submitLock.current) return;
+        track('address_modal_closed', { ...metrics, last_step: mode });
         draft.current = { mode: mode === 'search' ? beforeSearch.current.mode : mode, postcode, base, detail };
         onClose();
     }
@@ -194,7 +223,7 @@ function AddressForm({ token, addressRevision, onRegistered, draft, onClose, tri
             placeholder={sender ? '숫자 5자리' : undefined} readOnly={mode !== 'manual'}
             required inputMode="numeric" maxLength={5} pattern="[0-9]{5}"
             title="우편번호 숫자 5자리" onChange={e => { setPostcode(e.target.value); setDetail(''); }} />;
-    const form = <form ref={formRef} className="address-form" onSubmit={register} autoComplete="off">
+    const form = <form ref={formRef} className="address-form" onInvalid={observeInvalid} onSubmit={register} autoComplete="off">
         <div className={sender ? 'address-dialog-body' : undefined}>
             <fieldset disabled={busy || !token} aria-labelledby={sender ? 'address-dialog-title' : undefined}>
                 {!sender && <legend>받을 주소</legend>}
@@ -243,6 +272,8 @@ export function useAddressStatus(token, initiallyRegistered = null, endpoint = '
     const [observed, setObserved] = useState(null);
     const [delay, observe] = useRefreshPace(5000);
     const [invalid, setInvalid] = useState(false);
+    const [analyticsKey, setAnalyticsKey] = useState(null);
+    const [shareKey, setShareKey] = useState(null);
     const [giftMessage, setGiftMessage] = useState(null);
     const [senderName, setSenderName] = useState('');
     const registered = initiallyRegistered === true ? true : observed ?? initiallyRegistered;
@@ -260,6 +291,8 @@ export function useAddressStatus(token, initiallyRegistered = null, endpoint = '
             if (!request.signal.aborted) {
                 setInvalid(false);
                 observe(result);
+                setAnalyticsKey(result.analyticsKey ?? null);
+                setShareKey(result.shareKey ?? null);
                 setSenderName(result.senderName ?? '');
                 if (endpoint === 'gift-address') {
                     const next = result.giftMessage ?? null;
@@ -282,7 +315,7 @@ export function useAddressStatus(token, initiallyRegistered = null, endpoint = '
     }, [initiallyRegistered, refresh, cancelRead]);
     useVisibleRefresh(refresh, cancelRead, invalid ? null : delay, registered !== true && !!token);
 
-    return { registered, senderName, giftMessage, error, refresh, markRegistered: () => { cancelRead(); setObserved(true); } };
+    return { registered, analyticsKey, shareKey, senderName, giftMessage, error, refresh, markRegistered: () => { cancelRead(); setObserved(true); } };
 }
 
 export function AddressFinish({ title, description, children }) {
@@ -295,9 +328,9 @@ export function AddressFinish({ title, description, children }) {
     </section>;
 }
 
-function RecipientScreen({ message, token, onRegistered, preview, editButton, children }) {
+function RecipientScreen({ metrics, message, token, onRegistered, preview, editButton, children }) {
     const { title, description } = message;
-    const form = <AddressForm token={token} onRegistered={onRegistered} />;
+    const form = <AddressForm metrics={metrics} token={token} onRegistered={onRegistered} />;
     return <div className="recipient-screen">
         <header className="recipient-intro">
             {editButton}
@@ -321,10 +354,27 @@ export function RecipientPreview({ message, editButton, children }) {
 
 export function SharedAddress({ token, page = 'address' }) {
     const gift = page === 'gift-address';
-    const { registered, senderName, giftMessage, error, refresh, markRegistered } = useAddressStatus(token, null, gift ? 'gift-address' : 'address');
+    const { registered, analyticsKey, shareKey, senderName, giftMessage, error, refresh, markRegistered } = useAddressStatus(token, null, gift ? 'gift-address' : 'address');
+    const metrics = { ...shareKeys(orderKeys({ analyticsKey, shareKey }), gift ? 'gift' : 'postcard'), actor: 'recipient_link' };
+    useEffect(() => {
+        if (registered !== false || !metrics.order_key || error) return;
+        function interact(event) {
+            if (!event.isTrusted || document.hidden || !event.target.closest?.('.recipient-screen')) return;
+            const action = event.type === 'keydown' ? 'keyboard' : event.type;
+            once('recipient_interacted', { ...metrics, action }, metrics.share_key + '.' + metrics.mode);
+        }
+        const cancel = whenVisible(() => {
+            once('recipient_link_viewed', metrics, metrics.share_key + '.' + metrics.mode);
+            for (const type of ['click', 'input', 'keydown']) document.addEventListener(type, interact, true);
+        });
+        return () => {
+            cancel();
+            for (const type of ['click', 'input', 'keydown']) document.removeEventListener(type, interact, true);
+        };
+    }, [registered, metrics.share_key, error]);
     if (registered) return <AddressFinish title="주소 입력이 완료되었습니다." description={<>2~3일 뒤 우편함을 확인해주세요.<br /><span>이제 이 창을 닫아도 돼요.</span></>} />;
     return <>
-        {registered === false && <RecipientScreen message={(gift && giftMessage) || recipientMessage(page, senderName)}
+        {registered === false && <RecipientScreen metrics={metrics} message={(gift && giftMessage) || recipientMessage(page, senderName)}
             token={token} onRegistered={markRegistered} />}
         {registered === null && !error && <p role="status">등록 상태를 확인하고 있어요…</p>}
         {error && <><p role="alert" className="error">{error}</p>

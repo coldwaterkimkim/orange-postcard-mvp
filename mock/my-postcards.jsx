@@ -1,3 +1,4 @@
+import { track, whenVisible } from './analytics.mjs';
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { VerifySender } from './verify-sender.jsx';
 import { api } from './client.js';
@@ -54,6 +55,16 @@ export function MyPostcards({ token }) {
     const title = useRef(null);
     const moveFocus = useRef(false);
     const returnPosition = useRef(null);
+    const verifiedHere = useRef(false);
+    useEffect(() => {
+        if (screen !== 'orders') return;
+        return whenVisible(() => {
+            if (!verifiedHere.current) track('verified_session_reused', { purpose: 'lookup' });
+            const count = orders.length;
+            track('order_list_viewed', { count_bucket: count === 0 ? '0' : count === 1 ? '1' :
+                count <= 5 ? '2-5' : count <= 10 ? '6-10' : '11+' });
+        });
+    }, [screen]);
 
     const cancelRead = useCallback(() => read.current?.abort(), []);
     const refresh = useCallback(async (background = false) => {
@@ -69,7 +80,7 @@ export function MyPostcards({ token }) {
                     return;
                 }
                 const order = await api('lookup/order', { token: reference, signal: current.signal });
-                if (!current.signal.aborted) location.replace(detailPath(order.orderId));
+                if (!current.signal.aborted) location.replace(detailPath(order.orderId, true));
                 return;
             }
             const result = await api('lookup/orders', { signal: current.signal });
@@ -164,7 +175,7 @@ export function MyPostcards({ token }) {
             <button type="button" className="text-button" onClick={logout} disabled={loggingOut}>다른 정보로 인증하기</button>
             {error && <p role="alert" className="error">{error}</p>}
         </>}
-        {screen === 'verify' && <VerifySender onVerified={() => { moveFocus.current = true; return refresh(); }} />}
+        {screen === 'verify' && <VerifySender purpose="lookup" onVerified={() => { verifiedHere.current = true; moveFocus.current = true; return refresh(); }} />}
         {screen === 'error' && <><p role="alert" className="error">{error}</p><button type="button" className="secondary" onClick={refresh} disabled={refreshing}>다시 확인하기</button></>}
         {screen === 'orders' && <>
             {error && <p role="alert" className="error">{error}</p>}

@@ -94,7 +94,7 @@ reset role;
 do $$ begin
     assert (select count(*) from postcard.sms_outbox)=2;
     assert not exists(select from postcard.sms_outbox q where q.kind<>'reply' or q.phone<>'01022222222'
-        or q.body <> E'[오렌지포스트카드] 남겨주신 문의에 답변이 등록되었습니다.\n답변 확인하기 https://orangepostcard.vercel.app/inquiries/#' || q.ref);
+        or q.body <> E'[오렌지포스트카드] 남겨주신 문의에 답변이 등록되었습니다.\n답변 확인하기 https://orangepostcard.vercel.app/inquiries/?via=sms#' || q.ref);
 end $$;
 
 set local role anon;

@@ -1,3 +1,4 @@
+import { track } from './analytics.mjs';
 import React, { useEffect, useRef, useState } from 'react';
 import { contactReady, displayPhone, NameField, PhoneField } from '../write/phone-field.jsx';
 import { api } from './client.js';
@@ -6,6 +7,7 @@ const digitCode = /^\d{6}$/;
 
 export function VerifySender({
     onVerified,
+    purpose,
     fixedContact,
     initialContact,
     intro = '주문할 때 입력한 보내는 사람 이름과 휴대전화 번호로 확인할 수 있어요.',
@@ -51,6 +53,8 @@ export function VerifySender({
                 await api('lookup/verify', { body: { challengeId: challenge, code }, signal: current.signal, readResponse: false });
                 if (!current.signal.aborted) await onVerified();
             } else {
+                // No order-checkout OTP events. Only explicit lookup/inquiry flows participate.
+                if (purpose) track(challenge ? 'verification_resent' : 'verification_started', { purpose });
                 const result = await api('lookup/start', { body: {
                     senderName: contact.senderName.trim(), senderPhone: contact.senderPhone,
                 }, signal: current.signal });

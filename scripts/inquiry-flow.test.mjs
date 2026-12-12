@@ -170,7 +170,7 @@ test('관리자가 답변하면 문자가 한 번 기록되고 고객은 유효�
   await expect(message).not.toContainText(reply);
   const link = message.getByRole('link', { name: '답변 확인하기' });
   const detailLink = new URL(await link.getAttribute('href'), origin);
-  assert.equal(detailLink.href, origin + '/inquiries/#' + first.id);
+  assert.equal(detailLink.href, origin + '/inquiries/?via=sms#' + first.id);
   await link.click();
   await expect(mailbox.getByText(reply, { exact: true })).toBeVisible();
   await expect(mailbox).toHaveURL(detailLink.href);

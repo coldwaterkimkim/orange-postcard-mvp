@@ -25,7 +25,7 @@ export function openInquiryInbox(db, clock, smsFrom) {
             return rows.all().map(({ inquiryId, phone, fromPhone, createdAt, origin }) => ({
                 id: 'inquiry-answer-' + inquiryId, type: 'inquiry-answer', inquiryId, phone, fromPhone,
                 createdAt: new Date(createdAt).toISOString(), text: replyNotice,
-                link: (origin ?? '') + '/inquiries/#' + inquiryId, linkLabel: replyLinkLabel,
+                link: (origin ?? '') + '/inquiries/?via=sms#' + inquiryId, linkLabel: replyLinkLabel,
             }));
         },
     };

@@ -1,5 +1,6 @@
 import './cloud-runtime.js';
 import './analytics.mjs';
+import { writingMetrics } from './write-metrics.mjs';
 import React from 'react';
 import { createRoot } from 'react-dom/client';
 import Wizard from '../write/app.jsx';
@@ -40,7 +41,9 @@ async function start() {
             }
         } catch { /* The saved request ID also protects a retry after a lost response. */ }
     }
-    root.render(<Wizard checkout={{ draft: readDraft(), retry: takeRetry(), saveDraft, Review: OrderReview }} />);
+    const draft = readDraft();
+    const retry = takeRetry();
+    root.render(<Wizard checkout={{ draft, retry, saveDraft, Review: OrderReview, metrics: writingMetrics(draft, retry) }} />);
 }
 
 window.addEventListener('pageshow', event => { if (event.persisted) location.reload(); });

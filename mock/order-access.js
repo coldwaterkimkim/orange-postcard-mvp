@@ -21,8 +21,8 @@ export function lookupPath(ref) {
     return '/my-postcards/' + (reference.test(ref) ? '#r=' + ref : '');
 }
 
-export function detailPath(id) {
-    return '/complete/?from=my-postcards#r=' + encodeURIComponent(id);
+export function detailPath(id, viaSms = false) {
+    return '/complete/?from=my-postcards' + (viaSms ? '&via=sms' : '') + '#r=' + encodeURIComponent(id);
 }
 
 export function orderAccess(page, fragment) {

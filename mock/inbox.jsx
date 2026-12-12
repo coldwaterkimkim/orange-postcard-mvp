@@ -14,12 +14,13 @@ const clock = new Intl.DateTimeFormat('ko-KR', {
 });
 
 function answerLink({ inquiryId, link }) {
-    const path = inquiryPath(inquiryId);
+    const legacy = inquiryPath(inquiryId);
+    const path = legacy.replace('/#', '/?via=sms#');
     if (!link) return path;
     try {
         const url = new URL(link, location.origin);
         // The server supplies the customer's origin. Only link to this inquiry on it.
-        if (['http:', 'https:'].includes(url.protocol) && url.href === url.origin + path) return url.href;
+        if (['http:', 'https:'].includes(url.protocol) && (url.href === url.origin + path || url.href === url.origin + legacy)) return url.href;
     } catch { /* Older messages can use the inbox origin. */ }
     return path;
 }

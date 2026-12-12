@@ -86,7 +86,7 @@ test('baseline excludes past events; real events use lookup-only links, one dome
     const second = x.relay();
     second.tick();
     assert.equal(x.received.length, 5);
-    assert.equal(x.received.at(-1), '[오렌지포스트카드] 남겨주신 문의에 답변이 등록되었습니다.\n답변 확인하기 https://postcard.example/inquiries/#' + id);
+    assert.equal(x.received.at(-1), '[오렌지포스트카드] 남겨주신 문의에 답변이 등록되었습니다.\n답변 확인하기 https://postcard.example/inquiries/?via=sms#' + id);
     assert.deepEqual(second.status(), { accepted: 5, historical: 1 });
     assert.deepEqual(tables(), oldTables);
     assert.equal(statSync(join(x.config.state, 'journal.sqlite')).mode & 0o777, 0o600);

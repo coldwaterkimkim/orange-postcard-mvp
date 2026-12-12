@@ -1,3 +1,4 @@
+import { copySucceeded, shareKeys, track } from './analytics.mjs';
 import React, { useLayoutEffect, useRef, useState } from 'react';
 import { RecipientPreview } from './address.jsx';
 import { api, orderPath } from './client.js';
@@ -60,7 +61,7 @@ async function copyRecipientLink(el, url, save, isCurrent) {
     return isCurrent() && copySelection(el, url);
 }
 
-function ShareDialog({ shareToken, senderName, giftMessage, saving, onSave, onCopied, triggerRef, onClose }) {
+function ShareDialog({ metrics, shareToken, senderName, giftMessage, saving, onSave, onCopied, triggerRef, onClose }) {
     const dialog = useRef(null);
     const title = useRef(null);
     const manualField = useRef(null);
@@ -78,11 +79,37 @@ function ShareDialog({ shareToken, senderName, giftMessage, saving, onSave, onCo
     const message = giftDraft ?? giftMessage ?? recipientMessage('gift-address', senderName);
     const valid = !gift || validGiftMessage(message);
     const locked = busy || saving;
+    const details = shareKeys(metrics, gift ? 'gift' : 'postcard');
+    const wasCustomized = useRef(false);
+    function editStarted() {
+        const original = recipientMessage('gift-address', senderName);
+        wasCustomized.current = message.title !== original.title || message.description !== original.description;
+        track('gift_edit_started', { ...metrics, previously_customized: wasCustomized.current });
+    }
+    function editCancelled() {
+        track('gift_edit_cancelled', { ...metrics, previously_customized: wasCustomized.current });
+    }
+    function editCompleted() {
+        const previous = beforeEdit.current ?? recipientMessage('gift-address', senderName);
+        const title = previous.title !== message.title;
+        const description = previous.description !== message.description;
+        track('gift_edit_completed', { ...metrics, changed_fields: title && description ? 'both' :
+            title ? 'title' : description ? 'description' : 'none' });
+    }
+    function close() {
+        if (editing) editCancelled();
+        onClose();
+    }
+
+    useLayoutEffect(() => {
+        if (screen === 'preview') track('share_preview_viewed', details);
+    }, [screen, page]);
 
     useLayoutEffect(() => {
         const el = dialog.current;
         const trigger = triggerRef.current;
         el.showModal();
+        track('share_modal_opened', metrics);
         return () => {
             activeCopy.current = null;
             el.close();
@@ -114,6 +141,7 @@ function ShareDialog({ shareToken, senderName, giftMessage, saving, onSave, onCo
     async function copy() {
         const el = dialog.current;
         if (!el?.open || activeCopy.current || saving || !valid) return;
+        track('share_copy_attempted', { ...details, method: 'automatic' });
         const attempt = Symbol();
         activeCopy.current = attempt;
         setBusy(true);
@@ -124,9 +152,14 @@ function ShareDialog({ shareToken, senderName, giftMessage, saving, onSave, onCo
             // Another tab may have changed the wording since this preview opened.
             const save = gift ? onSave({ title: message.title.trim(), description: message.description.trim() }) : null;
             const copied = await copyRecipientLink(el, url, save, isCurrent);
-            if (copied) onCopied();
+            if (copied) {
+                if (editing) { editCompleted(); setEditing(false); }
+                copySucceeded(details);
+                onCopied();
+            } else if (isCurrent()) track('share_copy_failed', { ...details, reason_code: 'clipboard' });
             if (isCurrent()) setScreen(copied ? 'copied' : 'manual');
         } catch (error) {
+            if (isCurrent()) track('share_copy_failed', { ...details, reason_code: 'save' });
             if (isCurrent()) setSaveError(error.status === 413
                 ? '문구가 너무 길어 저장할 수 없어요. 제목이나 설명을 줄여 주세요.'
                 : '깜짝 문구를 저장하지 못했어요. 다시 시도해 주세요.');
@@ -139,9 +172,11 @@ function ShareDialog({ shareToken, senderName, giftMessage, saving, onSave, onCo
         const field = event.currentTarget;
         const nativeEvent = event.nativeEvent;
         if (!nativeEvent.isTrusted || field.selectionStart !== 0 || field.selectionEnd !== field.value.length) return;
+        track('share_copy_attempted', { ...details, method: 'manual' });
         // Leave the selected field in place through the browser's default copy action.
         window.setTimeout(() => {
-            if (nativeEvent.defaultPrevented) return;
+            if (nativeEvent.defaultPrevented) return track('share_copy_failed', { ...details, reason_code: 'clipboard' });
+            copySucceeded(details);
             onCopied();
             if (field.isConnected && dialog.current?.open) setScreen('copied');
         }, 0);
@@ -155,18 +190,20 @@ function ShareDialog({ shareToken, senderName, giftMessage, saving, onSave, onCo
         manual: '링크를 직접 복사해 주세요',
     };
     return <dialog ref={dialog} className="order-dialog share-dialog" aria-labelledby="share-dialog-title"
-        onCancel={e => { e.preventDefault(); onClose(); }}>
+        onCancel={e => { e.preventDefault(); close(); }}>
         <header className="panel-heading">
             <h2 ref={title} tabIndex={-1} id="share-dialog-title"
                 className={screen === 'copied' ? 'share-copy-success' : undefined}>{headings[screen]}</h2>
-            <button type="button" className="text-button" onClick={onClose}>닫기</button>
+            <button type="button" className="text-button" onClick={close}>닫기</button>
         </header>
         {screen === 'choices' && <div className="share-choices">
             {Object.entries(recipientLinks).map(([page, mode]) => (
                 <button key={page} value={page} type="button" className="share-choice"
                     aria-labelledby={page + '-choice'} aria-describedby={page + '-explanation'}
                     onClick={() => {
+                        track('share_mode_selected', shareKeys(metrics, page === 'gift-address' ? 'gift' : 'postcard'));
                         if (page === 'gift-address' && !validGiftMessage(message)) {
+                            editStarted();
                             setEditing(true);
                         }
                         setPage(page);
@@ -182,12 +219,15 @@ function ShareDialog({ shareToken, senderName, giftMessage, saving, onSave, onCo
             <RecipientPreview message={gift ? message : recipientMessage(page, senderName)}
                 editButton={gift && <div className="gift-edit-tools">
                     {editing && <button type="button" disabled={locked} onClick={() => {
+                        editCancelled();
                         setGiftDraft(beforeEdit.current);
                         setSaveError('');
                         setEditing(false);
                     }}><span>취소</span></button>}
                     <button ref={editButton} type="button" disabled={locked || (editing && !valid)} onClick={() => {
-                        if (!editing) {
+                        if (editing) editCompleted();
+                        else {
+                            editStarted();
                             beforeEdit.current = { title: message.title, description: message.description };
                             setGiftDraft(beforeEdit.current);
                         }
@@ -211,12 +251,16 @@ function ShareDialog({ shareToken, senderName, giftMessage, saving, onSave, onCo
         </div>}
         {(screen === 'preview' || screen === 'manual') &&
             <button type="button" className="secondary share-choose-again" disabled={locked}
-                onClick={() => { setEditing(false); setSaveError(''); setScreen('choices'); }}>다른 방식 고르기</button>}
+                onClick={() => {
+                    if (editing) editCancelled();
+                    track('share_mode_reselected', { ...metrics, previous_mode: details.mode });
+                    setEditing(false); setSaveError(''); setScreen('choices');
+                }}>다른 방식 고르기</button>}
         {screen === 'copied' && <p className="share-instruction">카카오톡이나 문자에 붙여넣어 보내주세요.</p>}
     </dialog>;
 }
 
-export function ShareOptions({ ownerToken, shareToken, senderName, giftMessage, onSaved, onCopied }) {
+export function ShareOptions({ metrics, ownerToken, shareToken, senderName, giftMessage, onSaved, onCopied }) {
     const [open, setOpen] = useState(false);
     const [saving, setSaving] = useState(false);
     const shareTrigger = useRef(null);
@@ -241,7 +285,7 @@ export function ShareOptions({ ownerToken, shareToken, senderName, giftMessage, 
             <span id="paid-share-label">받는 분께 주소 입력 링크 보내기</span>
             <span className="paid-share-help" id="paid-share-help">(받는 분이 링크를 통해 직접 적을 수 있어요.)</span>
         </button>
-        {open && <ShareDialog shareToken={shareToken} senderName={senderName} giftMessage={giftMessage} saving={saving} onSave={saveGiftMessage} triggerRef={shareTrigger}
+        {open && <ShareDialog metrics={metrics} shareToken={shareToken} senderName={senderName} giftMessage={giftMessage} saving={saving} onSave={saveGiftMessage} triggerRef={shareTrigger}
             onCopied={onCopied} onClose={() => setOpen(false)} />}
         <p className="paid-later-note">주소는 나중에 입력해도 괜찮아요.<br />
             문자 또는 홈의 <strong>내 엽서 확인하기</strong>에서 이어서 입력할 수 있어요.</p>

@@ -1,10 +1,9 @@
 import './cloud-runtime.js';
 import { setupBrowserPrompt } from './browser-prompt.js';
-import { enabled, trackEntry, whenVisible } from './analytics.mjs';
+import './home-metrics.mjs';
+import { track } from './analytics.mjs';
 import { maintainDrafts } from './draft.js';
 maintainDrafts();
-
-if (enabled) whenVisible(trackEntry);
 
 function setupMenu(menu) {
     const toggle = menu.querySelector('#home-menu-toggle');
@@ -17,6 +16,7 @@ function setupMenu(menu) {
         if (panel.open) return;
         returnPosition = { top: window.scrollY, left: window.scrollX };
         panel.showModal();
+        track('menu_opened');
         toggle.setAttribute('aria-expanded', 'true');
         closeButton.focus({ preventScroll: true });
     }

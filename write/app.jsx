@@ -95,9 +95,12 @@ export default function Wizard({ checkout }) {
     const reviewPaper = useRef(null);
     const editingBody = review?.mode === 'message';
 
+    const metrics = checkout?.metrics;
+    useEffect(() => metrics?.mount(), [metrics]);
+
     // Focus textarea after flip
     useEffect(() => {
-        if (isFlipped) {
+        if (!checkout && isFlipped) {
             // Removed auto-focus so placeholders can be seen.
             // Tracking Step 2: Form Focus (Start Postcard)
             if (typeof window.sendTrackingEvent === 'function') {
@@ -122,15 +125,22 @@ export default function Wizard({ checkout }) {
             // Tracking Step 3: Complete Step 1 / Move to Step 2
             window.sendTrackingEvent('complete_write_step_1');
         }
+        metrics?.next(message.length, message.split('\n').length);
         setStep((prev) => Math.min(prev + 1, 3));
     };
-    const prevStep = () => setStep((prev) => Math.max(prev - 1, 1));
+    const prevStep = () => {
+        metrics?.back();
+        setStep((prev) => Math.max(prev - 1, 1));
+    };
 
     // Dynamic Font Scaling Logic
     const [dynamicFontSize, setDynamicFontSize] = useState(18); // Default text-lg is 18px
     const { fieldProps, warning, resetInputState, canContinue: canContinueMessage } = useMessageInput(
         message,
-        message => updatePostcard({ message }),
+        message => {
+            if (message) metrics?.begin('input');
+            updatePostcard({ message });
+        },
         overflowsPaper,
     );
 
@@ -172,6 +182,7 @@ export default function Wizard({ checkout }) {
     }
 
     const handleTapToAdopt = (selectedText, index) => {
+        metrics?.begin('example');
         resetInputState();
         updatePostcard({
             message: selectedText,
@@ -314,6 +325,7 @@ export default function Wizard({ checkout }) {
                                 {/* Dynamic CTA Button */}
                                 <StepButton
                                     onClick={nextStep}
+                                    onPointerDownCapture={e => { if (e.isPrimary && e.button === 0 && !canContinueMessage) metrics?.invalid('message'); }}
                                     disabled={!canContinueMessage}
                                     className="mt-6"
                                 >
@@ -362,6 +374,7 @@ export default function Wizard({ checkout }) {
                                     }
                                     nextStep();
                                 }}
+                                onPointerDownCapture={e => { if (e.isPrimary && e.button === 0 && !receiverReady) metrics?.invalid(formData.receiverName.trim() ? 'recipient_phone' : 'recipient_name'); }}
                                 disabled={!receiverReady}
                                 className="mt-12"
                             >
@@ -397,6 +410,7 @@ export default function Wizard({ checkout }) {
                                 data-gtm="submit"
                                 onClick={() => {
                                     if (checkout) {
+                                        metrics?.next();
                                         setRetry('');
                                         setReview({ mode: 'summary' });
                                         return;
@@ -408,6 +422,7 @@ export default function Wizard({ checkout }) {
                                         window.location.assign('/');
                                     }
                                 }}
+                                onPointerDownCapture={e => { if (e.isPrimary && e.button === 0 && !paymentReady) metrics?.invalid(formData.senderName?.trim() ? 'sender_phone' : 'sender_name'); }}
                                 disabled={!paymentReady}
                                 className="mt-16"
                             >
@@ -426,6 +441,7 @@ export default function Wizard({ checkout }) {
                     <Review retry={retry} formData={formData} review={review} setReview={setReview}
                         canPay={paymentReady && canContinueMessage} onSaveFields={updatePostcard} overflowsPaper={overflowsPaper}
                         onClose={() => {
+                            metrics?.resume();
                             setReview(null);
                             requestAnimationFrame(() => document.querySelector('[data-gtm="submit"]')?.focus());
                         }} />
