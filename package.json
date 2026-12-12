@@ -9,7 +9,9 @@
     "preview": "python3 -m http.server 8000 --bind 127.0.0.1 --directory dist",
     "dev": "npm run build && npm run build:dev --if-present && node --env-file-if-exists=.postcard-local/sms.env server/dev.mjs",
     "test:server": "node --test server/tests/*.test.mjs",
-    "test:mock": "npm run build && npm run build:dev && npm run test:server && node --test scripts/*.test.mjs"
+    "test:mock": "npm run build && npm run build:dev && npm run test:server && node --test scripts/*.test.mjs",
+    "test:postgres": "bash scripts/test-postgres.sh",
+    "test:worker": "python3 -B -m unittest discover -s scripts -p \"*_test.py\""
   },
   "dependencies": {
     "emoji-regex": "10.6.0",
