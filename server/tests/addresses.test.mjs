@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { fixture } from './helpers.mjs';
+import { adminLogin, fixture } from './helpers.mjs';
 
 const sample = { postcode: '00000', baseAddress: '가상시 합성로 1', detailAddress: '모형 일호' };
 
@@ -57,13 +57,18 @@ test('simultaneous owner and shared submissions save only the first address and 
     }
     const competing = [sample, { ...sample, detailAddress: '모형 이호' }];
     const attempts = await Promise.all(competing.map((body, i) => app.call('/api/address', { token: [ownerToken, shareToken][i], body })));
-    for (const result of attempts) assert.deepEqual(result, { status: 200, body: { registered: true } });
+    assert.deepEqual(attempts.map(result => result.status).sort(), [200, 409]);
+    const winner = attempts.findIndex(result => result.status === 200);
+    assert.deepEqual(attempts[winner].body, { registered: true });
+    assert.doesNotMatch(JSON.stringify(attempts), /합성로|모형/);
+    assert.deepEqual(await app.call('/api/address', { token: [ownerToken, shareToken][winner], body: competing[winner] }),
+        attempts[winner]);
     await app.call('/api/address', { token: shareToken, body: { ...sample, detailAddress: '나중 입력' } });
     const db = new DatabaseSync(app.filename, { readOnly: true });
     try {
         const stored = db.prepare('SELECT detailAddress FROM addresses').all();
         assert.equal(stored.length, 1);
-        assert.ok(competing.some(value => value.detailAddress === stored[0].detailAddress));
+        assert.equal(stored[0].detailAddress, competing[winner].detailAddress);
     } finally { db.close(); }
     const state = (await app.call('/api/order', { token: ownerToken })).body;
     assert.deepEqual(Object.keys(state).sort(), ['addressRegistered', 'amount', 'fulfillmentStatus', 'orderId', 'postcardNumber', 'receiverName', 'senderName', 'shareToken', 'status']);
@@ -147,4 +152,59 @@ test('stopping the order server closes both listeners', async t => {
         await assert.rejects(fetch(origin), error => error.cause?.code === 'ECONNREFUSED' ||
             error.cause?.code === 'UND_ERR_SOCKET' || error.cause?.code === 'ECONNRESET');
     }
+});
+
+test('hold, resume and correction serialize stale link, stale producer and competing registrations', async t => {
+    const adminPassword = 'fixture-operator';
+    const app = await fixture(t, { adminPassword });
+    const headers = await adminLogin(app, adminPassword);
+    const { ownerToken, orderId } = await app.create();
+    const owner = () => app.call('/api/order', { token: ownerToken }).then(result => result.body);
+    const op = (action, body = {}) => app.call('/api/admin/orders/' + orderId + '/' + action, { headers, body });
+    const submit = (token, body) => app.call('/api/address', { token, body });
+    assert.equal((await op('hold')).status, 409);
+    await app.pay(ownerToken, 'approve');
+    const { shareToken } = await owner();
+    await app.call('/api/order/recipient-link-copied', { token: ownerToken, body: {} });
+    await submit(shareToken, sample);
+    await op('produce');
+    assert.equal((await op('reissue', { mode: 'envelope' })).status, 409);
+    assert.equal((await op('hold')).body.order.onHold, true);
+    assert.equal((await owner()).shareToken, undefined);
+    assert.equal((await op('ship', { addressRevision: 1 })).status, 409);
+    assert.equal((await submit(shareToken, sample)).status, 409);
+    assert.equal((await op('resume', { addressRevision: 1 })).body.order.fulfillmentStatus, 'ready_to_ship');
+    assert.equal((await op('hold')).status, 409);
+    await op('hold', { addressRevision: 2 });
+    assert.equal((await op('reissue', { addressRevision: 3, mode: 'standard' })).status, 400);
+    const rotate = () => op('reissue', { addressRevision: 3, mode: 'envelope' });
+    const rotated = await Promise.all([rotate(), rotate()]);
+    assert.deepEqual(rotated.map(r => r.status).sort(), [200,409]);
+    const detail = rotated.find(r => r.status === 200).body.order;
+    const current = await owner();
+    assert.equal(current.fulfillmentStatus, 'awaiting_address');
+    assert.equal(current.addressRevision, 4);
+    assert.equal(current.recipientLinkCopied, undefined);
+    assert.notEqual(current.shareToken, shareToken);
+    assert.equal(detail.replacementToken, current.shareToken);
+    assert.equal(detail.addressHistory.length, 4);
+    assert.doesNotMatch(JSON.stringify(detail), /합성로|모형/);
+    assert.doesNotMatch(JSON.stringify((await app.call('/api/admin/orders', { headers })).body), /replacementToken|addressHistory/);
+    for (const endpoint of ['address', 'gift-address']) {
+        assert.equal((await app.call('/api/' + endpoint, { token: shareToken })).status, 404);
+    }
+    assert.equal((await submit(shareToken, sample)).status, 404);
+    assert.equal((await submit(ownerToken, sample)).status, 409);
+    assert.equal((await app.call('/api/order/recipient-link-copied', { token: ownerToken, body: {} })).status, 409);
+    const updated = { ...sample, detailAddress: '새 주소', submissionId: 'synthetic-submit-1234' };
+    assert.equal((await submit(current.shareToken, updated)).status, 200);
+    assert.equal((await submit(current.shareToken, updated)).status, 200);
+    assert.equal((await submit(ownerToken, { ...updated, addressRevision: 4, submissionId: 'synthetic-submit-5678' })).status, 409);
+    assert.equal((await submit(current.shareToken, { ...updated, detailAddress: '다른 주소' })).status, 409);
+    assert.deepEqual((await app.call('/api/address', { token: current.shareToken })).body, { registered: true });
+    assert.equal((await owner()).fulfillmentStatus, 'ready_to_produce');
+    assert.equal((await op('produce')).status, 409);
+    assert.equal((await op('produce', { addressRevision: 4 })).body.order.rework, 'envelope');
+    assert.equal((await op('ship', { addressRevision: 4 })).body.order.fulfillmentStatus, 'shipped');
+    assert.equal((await op('hold', { addressRevision: 4 })).status, 409);
 });

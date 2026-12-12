@@ -91,7 +91,7 @@ async function adminApi(req, res, path, { fulfillment, inquiries }, auth, origin
     const testRoute = /^\/api\/admin\/test-orders(?:\/(open|reset))?$/.exec(path);
     if (tests.handle && testRoute && req.method === 'POST') return tests.handle(testRoute[1] || 'create', body, origin);
     if (req.method === 'GET' && path === '/api/admin/orders') return fulfillment.list();
-    const match = /^\/api\/admin\/orders\/([^/]+)(?:\/(produce|ship|contact))?$/.exec(path);
+    const match = /^\/api\/admin\/orders\/([^/]+)(?:\/(produce|ship|contact|hold|resume|reissue))?$/.exec(path);
     if (match && !match[2] && req.method === 'GET') return fulfillment.detail(match[1]);
     if (match?.[2] === 'contact' && req.method === 'POST') return fulfillment.contact(match[1], body, token);
     if (match && match[2] && req.method === 'POST') return fulfillment.advance(match[1], match[2], body);

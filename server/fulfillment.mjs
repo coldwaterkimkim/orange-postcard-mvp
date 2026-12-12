@@ -1,3 +1,4 @@
+import { addressFlags, changeAddressControl, checkRevision } from './address-control.mjs';
 import { createHash } from 'node:crypto';
 import { fields, HttpError } from './input.mjs';
 
@@ -70,20 +71,22 @@ export function openFulfillment(db, clock, transaction) {
     ) STRICT`);
     const summary = `o.orderId,o.senderName,o.receiverName,o.status,o.createdAt,o.paymentUpdatedAt,
         p.day,p.sequence,coalesce(approval.approvedAt,o.recordedPaidAt) AS paidAt,a.orderId IS NOT NULL AS registered,
-        a.readyAt,a.producedAt,a.shippedAt`;
-    const tables = `FROM orders o LEFT JOIN addresses a ON a.orderId=o.orderId
+        a.readyAt,a.producedAt,a.shippedAt,l.addressRevision,l.heldAt,l.rework`;
+    const tables = `FROM orders o LEFT JOIN address_links l ON l.orderId=o.orderId LEFT JOIN addresses a ON a.orderId=o.orderId
         LEFT JOIN postcard_numbers p ON p.orderId=o.orderId LEFT JOIN order_approvals approval ON approval.orderId=o.orderId`;
     const list = db.prepare(`SELECT ${summary} ${tables}
         ORDER BY (o.status='paid' AND a.orderId IS NOT NULL AND a.producedAt IS NULL) DESC,
             CASE WHEN a.producedAt IS NULL THEN a.readyAt END ASC NULLS LAST, o.rowid ASC`);
-    const one = db.prepare(`SELECT ${summary},o.message,o.senderPhone,o.receiverPhone,a.postcode,a.baseAddress,a.detailAddress
+    const one = db.prepare(`SELECT ${summary},l.shareToken,o.message,o.senderPhone,o.receiverPhone,a.postcode,a.baseAddress,a.detailAddress
         ${tables} WHERE o.orderId=?`);
     const produce = db.prepare('UPDATE addresses SET producedAt=max(?,coalesce(readyAt,?)) WHERE orderId=? AND producedAt IS NULL');
     const ship = db.prepare('UPDATE addresses SET shippedAt=max(?,producedAt) WHERE orderId=? AND producedAt IS NOT NULL AND shippedAt IS NULL');
 
     function project(row) {
-        const { day, sequence, registered, createdAt, paymentUpdatedAt, paidAt, readyAt, producedAt, shippedAt, ...order } = row;
-        return { ...order, ...(day && { postcardNumber: { day, sequence } }),
+        const { day, sequence, registered, addressRevision, heldAt, rework, shareToken, createdAt, paymentUpdatedAt, paidAt, readyAt, producedAt, shippedAt, ...order } = row;
+        return { ...order, ...addressFlags(row, true),
+            ...(shareToken && rework && !registered && heldAt === null && { replacementToken: shareToken }),
+            ...(day && { postcardNumber: { day, sequence } }),
             fulfillmentStatus: fulfillmentStatus(row.status, registered, producedAt, shippedAt),
             createdAt: iso(createdAt), paymentUpdatedAt: iso(paymentUpdatedAt ?? paidAt), paidAt: iso(paidAt),
             readyAt: iso(readyAt), producedAt: iso(producedAt), shippedAt: iso(shippedAt) };
@@ -93,7 +96,12 @@ export function openFulfillment(db, clock, transaction) {
         if (!row) throw new HttpError(404, '주문을 찾을 수 없어요.');
         row.senderPhone = maskPhone(row.senderPhone);
         row.receiverPhone = maskPhone(row.receiverPhone);
-        return { order: project(row) };
+        const order = project(row);
+        if (row.addressRevision) {
+            order.addressHistory = db.prepare('SELECT kind,at,mode FROM address_events WHERE orderId=? ORDER BY revision DESC')
+                .all(orderId).map(event => ({ ...event, at: iso(event.at) }));
+        }
+        return { order };
     }
     return {
         list() { return { orders: list.all().map(project) }; },
@@ -113,9 +121,15 @@ export function openFulfillment(db, clock, transaction) {
             });
         },
         advance(orderId, action, body) {
-            fields(body, []);
             return transaction(() => {
                 const result = detail(orderId);
+                if (['hold', 'resume', 'reissue'].includes(action)) {
+                    changeAddressControl(db, result.order, action, body, clock());
+                    return detail(orderId);
+                }
+                fields(body, ['addressRevision']);
+                checkRevision(body, result.order.addressRevision ?? 0);
+                if (result.order.onHold) throw new HttpError(409, '처리 보류 중인 주문이에요.');
                 const { fulfillmentStatus: status } = result.order;
                 if (status === null || status === 'awaiting_address') {
                     throw new HttpError(409, '결제와 주소 등록이 끝난 주문만 처리할 수 있어요.');

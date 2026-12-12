@@ -32,15 +32,9 @@ export function useOrder(token, watchPaid = false) {
         try {
             const next = await api('order', { token, signal: request.signal });
             if (request.signal.aborted) return;
-            setOrder(current => {
-                if (current?.orderId === next.orderId && next.status === 'paid') {
-                    const previous = fulfillmentState(current);
-                    if (fulfillmentStates.indexOf(previous) > fulfillmentStates.indexOf(fulfillmentState(next))) {
-                        return { ...next, addressRegistered: true, fulfillmentStatus: previous };
-                    }
-                }
-                return next;
-            });
+            // A confirmed correction can legitimately move an order back to address entry.
+            // The abort check above rejects stale reads, regardless of stage direction.
+            setOrder(next);
             setError('');
             if (next.status === 'paid' && finalizedDraft.current !== next.orderId) {
                 finishPaidDraft(token, next.orderId);
@@ -75,6 +69,7 @@ export function useOrder(token, watchPaid = false) {
         setOrder(current => current && { ...current, giftMessage });
     }
     function markAddressRegistered() {
+        controller.current?.abort();
         setOrder(current => current && { ...current, addressRegistered: true,
             fulfillmentStatus: fulfillmentState(current) === 'awaiting_address' ? 'ready_to_produce' : fulfillmentState(current),
         });
@@ -161,9 +156,9 @@ function OrderProgress({ stage }) {
     </ol>;
 }
 
-function useRecipientLinkCopied(token, orderId, recorded) {
+function useRecipientLinkCopied(token, orderId, recorded, addressRevision) {
     // Only an unacknowledged copy needs a tab-local retry marker. It contains no access token.
-    const retryKey = 'postcard.mock.pending-copy.' + orderId;
+    const retryKey = 'postcard.mock.pending-copy.' + orderId + (addressRevision ? '.' + addressRevision : '');
     const [status, setStatus] = useState(() => {
         if (recorded) return 'recorded';
         try { if (sessionStorage.getItem(retryKey)) return 'pending'; } catch { /* Storage is optional. */ }
@@ -185,7 +180,7 @@ function useRecipientLinkCopied(token, orderId, recorded) {
             const request = new AbortController();
             const timeout = setTimeout(() => request.abort(), 12000);
             try {
-                const result = await api('order/recipient-link-copied', { token, body: {}, signal: request.signal });
+                const result = await api('order/recipient-link-copied', { token, body: addressRevision ? { addressRevision } : {}, signal: request.signal });
                 if (result.recipientLinkCopied !== true) throw new Error('Unconfirmed copy record');
                 if (!stopped) setStatus('recorded');
             } catch (error) {
@@ -199,7 +194,7 @@ function useRecipientLinkCopied(token, orderId, recorded) {
         record();
         // A hash change can open another order while this order's write is still in flight.
         return () => { stopped = true; clearTimeout(retryTimer); };
-    }, [recorded, retryKey, status, token]);
+    }, [recorded, retryKey, status, token, addressRevision]);
 
     function markCopied() {
         if (recorded || status !== 'initial') return;
@@ -214,7 +209,7 @@ function PaidOrder({ token, order, error, refresh, backLink, rememberGiftMessage
     const registered = stage !== 'awaiting_address';
     const shipping = stage === 'ready_to_ship';
     const shipped = stage === 'shipped';
-    const { copied, markCopied } = useRecipientLinkCopied(token, order.orderId, order.recipientLinkCopied === true);
+    const { copied, markCopied } = useRecipientLinkCopied(token, order.orderId, order.recipientLinkCopied === true, order.addressRevision);
     const focusTarget = useRef(null);
     const wasRegistered = useRef(registered);
     const addressDraft = useRef(null);
@@ -235,7 +230,11 @@ function PaidOrder({ token, order, error, refresh, backLink, rememberGiftMessage
     let heading = copied ? <>{recipientLabel(order.receiverName, '의')} 주소 입력을 <br />기다리고 있어요.</>
         : <>{recipientLabel(order.receiverName)} 엽서를 전달할 주소를 <br />입력해 주세요.</>;
     let description = '주소가 등록되면 바로 보내드릴게요.';
-    if (shipped) {
+    if (order.onHold) {
+        step = '처리 보류';
+        heading = '주문을 확인하고 있어요';
+        description = '확인이 끝나면 다음 단계를 안내해 드릴게요.';
+    } else if (shipped) {
         step = '발송 완료';
         heading = '엽서를 발송했어요';
         description = <>{recipientLabel(order.receiverName)} 우편으로 전달될 예정이에요.</>;
@@ -267,10 +266,10 @@ function PaidOrder({ token, order, error, refresh, backLink, rememberGiftMessage
             <p className="paid-description">{description}</p>
         </div>
         {error && <OrderIssue error={error} retry={refresh} />}
-        {!registered && <>
+        {!registered && !order.onHold && <>
             <section className="paid-address" aria-labelledby="paid-address-title">
                 <h2 id="paid-address-title">주소를 아시나요? 바로 입력해주세요!</h2>
-                <SenderAddress token={token} onRegistered={markAddressRegistered}
+                <SenderAddress addressRevision={order.addressRevision} token={token} onRegistered={markAddressRegistered}
                     draft={addressDraft} triggerRef={focusTarget} />
             </section>
             <ShareOptions ownerToken={token} shareToken={order.shareToken} senderName={order.senderName} giftMessage={order.giftMessage}
@@ -293,6 +292,6 @@ export function Complete({ token }) {
     if (order.status !== 'paid') return <>{fromList && backLink}<h1>{statuses[order.status]}</h1>
         <a className="secondary" href={orderPath('pay', token)}>결제창 열기</a>
         <OrderInquiryLink orderId={order.orderId} /></>;
-    return <PaidOrder key={order.orderId} token={token} order={order} error={error} refresh={refresh} backLink={backLink}
+    return <PaidOrder key={order.orderId + ':' + (order.addressRevision ?? 0)} token={token} order={order} error={error} refresh={refresh} backLink={backLink}
         rememberGiftMessage={rememberGiftMessage} markAddressRegistered={markAddressRegistered} />;
 }

@@ -115,3 +115,9 @@
 }
 .admin-phone { display: flex; flex-wrap: wrap; align-items: center; gap: 0 10px; font-variant-numeric: tabular-nums; }
 .admin-phone .text-button { min-height: 44px; font-size: 14px; }
+.admin-address-actions { font-size: 14px; }
+.admin-address-actions fieldset { display: grid; gap: 10px; min-width: 0; border: 1px solid var(--line); padding: 14px; }
+.admin-address-actions label, .admin-address-actions summary { display: block; padding: 8px 0; }
+.admin-address-actions summary { display: list-item; cursor: pointer; }
+.admin-address-actions input[readonly] { width: 100%; min-width: 0; font: inherit; }
+.admin-address-actions .text-button { min-height: 44px; }

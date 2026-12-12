@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from
 import { api } from './client.js';
 import { orderNumberLabel } from './order-label.mjs';
 import { useVisibleRefresh } from './visible-refresh.js';
+import { AddressActions } from './admin-address.jsx';
 import { AdminContacts } from './admin-contacts.jsx';
 import { AdminInquiries } from './admin-inquiries.jsx';
 
@@ -10,6 +11,7 @@ const filters = [
     ['ready_to_ship', '발송할 엽서'],
     ['shipped', '발송 완료'],
     ['awaiting_address', '주소 대기'],
+    ['held', '처리 보류'],
     ['unpaid', '미결제'],
     ['all', '전체 주문'],
 ];
@@ -26,7 +28,15 @@ const dateFormat = new Intl.DateTimeFormat('ko-KR', {
     timeZone: 'Asia/Seoul', year: 'numeric', month: '2-digit', day: '2-digit',
     hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
 });
+function queueKey(order) {
+    return order.onHold ? 'held' : order.fulfillmentStatus || 'unpaid';
+}
 function stageName(order) {
+    if (order.onHold) return '처리 보류';
+    if (order.fulfillmentStatus === 'ready_to_produce') {
+        if (order.rework === 'envelope') return '봉투 교체';
+        if (order.rework === 'remake') return '재제작';
+    }
     return stages[order.fulfillmentStatus] || stages[order.status] || '상태 확인 필요';
 }
 const stageTimeFields = {
@@ -98,13 +108,14 @@ function OrderDetail({ id, summary, onBack, onUpdate, onDenied }) {
         setBusy(true); setError(''); setNotice('');
         try {
             const { order: result } = await api(action ? path + '/' + action.endpoint : path, {
-                signal: current.signal, body: action ? {} : undefined,
+                signal: current.signal, body: action?.body,
             });
             if (current.signal.aborted) return;
             setOrder(result);
             if (action) {
                 onUpdate(result);
-                setNotice(action.endpoint === 'produce' ? '제작 완료를 기록했어요.' : '발송을 등록했어요.');
+                setNotice(({ produce: '제작 완료를 기록했어요.', ship: '발송을 등록했어요.', hold: '처리를 보류했어요.',
+                    resume: '보류를 해제했어요.', reissue: '기존 링크를 폐기하고 새 주소 입력 링크를 발급했어요.' })[action.endpoint]);
             }
         } catch (e) {
             if (current.signal.aborted || onDenied(e)) return;
@@ -116,7 +127,7 @@ function OrderDetail({ id, summary, onBack, onUpdate, onDenied }) {
                     if (current.signal.aborted) return;
                     setOrder(latest); onUpdate(latest);
                     setNotice('현재 주문 상태를 다시 확인했어요.');
-                    if (actions[latest.fulfillmentStatus]?.endpoint === action.endpoint) setError(e.message);
+                    setError(e.message);
                     return;
                 } catch (other) {
                     if (current.signal.aborted || onDenied(other)) return;
@@ -137,12 +148,13 @@ function OrderDetail({ id, summary, onBack, onUpdate, onDenied }) {
 
     // Refresh the private detail only after the compact list signals a change.
     const outdated = Boolean(order && summary &&
-        (order.fulfillmentStatus !== summary.fulfillmentStatus || order.status !== summary.status));
+        (order.fulfillmentStatus !== summary.fulfillmentStatus || order.status !== summary.status || order.addressRevision !== summary.addressRevision));
     useEffect(() => {
         if (outdated) load(null, true);
     }, [summary, outdated, load]);
 
-    const action = order && actions[order.fulfillmentStatus];
+    const action = order && !order.onHold && actions[order.fulfillmentStatus];
+    const run = next => load({ ...next, body: { ...next.body, addressRevision: order.addressRevision ?? 0 } });
     return <section className="admin-detail" aria-labelledby="admin-detail-title">
         <div className="admin-panel-heading">
             <h2 id="admin-detail-title" ref={title} tabIndex={-1}>주문 상세</h2>
@@ -169,7 +181,10 @@ function OrderDetail({ id, summary, onBack, onUpdate, onDenied }) {
             </dl>
             {notice && <p role="status" className="admin-notice">{notice}</p>}
             {action && <button type="button" className="postcard-cta action" disabled={busy || outdated}
-                onClick={() => load(action)}>{busy ? '처리 중…' : action.label}</button>}
+                onClick={() => run(action)}>{busy ? '처리 중…' : action.endpoint === 'produce' && order.rework === 'envelope'
+                    ? '봉투 교체 완료' : action.label}</button>}
+            <AddressActions key={order.addressRevision ?? 0} order={order} disabled={busy || outdated}
+                run={run} dateFormat={dateFormat} />
         </>}
     </section>;
 }
@@ -183,11 +198,11 @@ function OrderDesk({ orders, refreshing, reload, onUpdate, onDenied }) {
 
     const counts = { all: orders.length };
     for (const order of orders) {
-        const key = order.fulfillmentStatus || 'unpaid';
+        const key = queueKey(order);
         counts[key] = (counts[key] || 0) + 1;
     }
     const term = search.trim().toLowerCase();
-    const visible = orders.filter(order => (filter === 'all' || (order.fulfillmentStatus || 'unpaid') === filter)
+    const visible = orders.filter(order => (filter === 'all' || queueKey(order) === filter)
         && [order.orderId, order.senderName, order.receiverName, orderNumberLabel(order)]
             .some(value => value?.toLowerCase().includes(term)));
     function back() {
@@ -285,7 +300,7 @@ export function Admin() {
         read.current = null;
         setRefreshing(false);
         setOrders(rows => rows.map(row => row.orderId === order.orderId ? {
-            ...row, status: order.status, fulfillmentStatus: order.fulfillmentStatus,
+            ...row, addressRevision: order.addressRevision, onHold: order.onHold, rework: order.rework, status: order.status, fulfillmentStatus: order.fulfillmentStatus,
             readyAt: order.readyAt, producedAt: order.producedAt, shippedAt: order.shippedAt,
         } : row));
     }, []);

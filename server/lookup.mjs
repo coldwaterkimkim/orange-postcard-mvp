@@ -36,9 +36,10 @@ export function openLookup(db, clock, transaction, settleDue, smsFrom) {
     const identity = db.prepare('SELECT senderName,senderPhone FROM lookup_sessions WHERE digest=? AND expiresAt>?');
     const paidOrders = db.prepare(`
         SELECT o.receiverName,o.orderId,p.day,p.sequence,a.orderId IS NOT NULL AS addressRegistered,
-            a.producedAt,a.shippedAt
+            a.producedAt,a.shippedAt,l.heldAt
         FROM orders o LEFT JOIN order_approvals approval ON approval.orderId=o.orderId
         LEFT JOIN postcard_numbers p ON p.orderId=o.orderId LEFT JOIN addresses a ON a.orderId=o.orderId
+        LEFT JOIN address_links l ON l.orderId=o.orderId
         WHERE o.status='paid' AND o.senderPhone=? AND o.senderName=?
         -- Trusted history has a KST day and payment sequence. Unknown legacy rows come last.
         ORDER BY coalesce(p.day,date(approval.approvedAt/1000.0,'unixepoch','+9 hours')) DESC,
@@ -123,8 +124,8 @@ export function openLookup(db, clock, transaction, settleDue, smsFrom) {
             return withSender(token, sender => {
                 settleDue();
                 const orders = paidOrders.all(sender.senderPhone, sender.senderName)
-                    .map(({ day, sequence, addressRegistered, producedAt, shippedAt, ...order }) => ({
-                        ...order, ...(day && { postcardNumber: { day, sequence } }), addressRegistered: !!addressRegistered,
+                    .map(({ day, sequence, addressRegistered, producedAt, shippedAt, heldAt, ...order }) => ({
+                        ...order, ...(heldAt !== null && { onHold: true }), ...(day && { postcardNumber: { day, sequence } }), addressRegistered: !!addressRegistered,
                         fulfillmentStatus: fulfillmentStatus('paid', addressRegistered, producedAt, shippedAt),
                     }));
                 return { orders };

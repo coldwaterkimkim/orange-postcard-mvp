@@ -32,7 +32,7 @@ function OrderList({ orders, onEdit, loggingOut }) {
             return <li key={order.orderId}><a href={detailPath(order.orderId)} onClick={rememberPosition}>
                 <strong>{recipientLabel(order.receiverName)}</strong>
                 <span className={stage === 'awaiting_address' ? 'lookup-status needs-address' : 'lookup-status'}>
-                    <span className="lookup-state">{customerStageLabels[stage]}</span>
+                    <span className="lookup-state">{order.onHold ? '처리 보류' : customerStageLabels[stage]}</span>
                     <span className="lookup-arrow" aria-hidden="true" />
                 </span>
                 <span className="lookup-date">{orderNumberLabel(order)}</span>

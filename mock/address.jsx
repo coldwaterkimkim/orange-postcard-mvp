@@ -8,12 +8,12 @@ const helperURL = helperOrigin && new URL('/build/mock-postcode.html', helperOri
 if (helperURL) helperURL.searchParams.set('parentOrigin', location.origin);
 const searchUnavailable = '주소 검색을 불러오지 못했어요. 주소를 직접 입력해 주세요.';
 
-export function SenderAddress({ token, onRegistered, draft, triggerRef, disabled }) {
+export function SenderAddress({ token, addressRevision, onRegistered, draft, triggerRef, disabled }) {
     const [open, setOpen] = useState(false);
     return <>
         <button ref={triggerRef} type="button" className="postcard-cta action" aria-haspopup="dialog" disabled={disabled}
             onClick={() => setOpen(true)}>우편번호 · 주소 검색하기</button>
-        {open && <AddressForm token={token} onRegistered={onRegistered} draft={draft}
+        {open && <AddressForm addressRevision={addressRevision} token={token} onRegistered={onRegistered} draft={draft}
             onClose={() => setOpen(false)} triggerRef={triggerRef} />}
     </>;
 }
@@ -62,7 +62,7 @@ function AddressSearchField({ id, label, value, hint, onSearch }) {
     </button>;
 }
 
-function AddressForm({ token, onRegistered, draft, onClose, triggerRef }) {
+function AddressForm({ token, addressRevision, onRegistered, draft, onClose, triggerRef }) {
     const sender = Boolean(draft);
     const initial = draft?.current;
     const [mode, setMode] = useState(initial?.mode ?? 'start');
@@ -79,6 +79,10 @@ function AddressForm({ token, onRegistered, draft, onClose, triggerRef }) {
     const formRef = useRef(null);
     const beforeSearch = useRef({ mode, triggerId: '' });
     const submitLock = useRef(false);
+    const attempt = useRef(null);
+    const submission = useRef(null);
+    useEffect(() => () => submission.current?.abort(), []);
+
     const nextFocus = useRef('');
 
     function manual(message = '') {
@@ -104,6 +108,7 @@ function AddressForm({ token, onRegistered, draft, onClose, triggerRef }) {
             if (type === 'ready') clearTimeout(timer);
             else if (type === 'error') manual(searchUnavailable);
             else if (type === 'select' && /^\d{5}$/.test(postcode) && typeof baseAddress === 'string' && baseAddress.trim()) {
+                if (postcode !== beforeSearch.current.postcode || baseAddress !== beforeSearch.current.base) setDetail('');
                 setPostcode(postcode);
                 setBase(baseAddress);
                 nextFocus.current = 'detailAddress';
@@ -129,21 +134,26 @@ function AddressForm({ token, onRegistered, draft, onClose, triggerRef }) {
         setBusy(true);
         setError('');
         // A stalled request must eventually release the modal's close and retry controls.
-        const controller = sender ? new AbortController() : null;
-        const timeout = controller && setTimeout(() => controller.abort(), 15000);
-        const signal = controller?.signal;
+        const controller = new AbortController();
+        submission.current = controller;
+        const timeout = setTimeout(() => controller.abort(), 15000);
+        const { signal } = controller;
+        const body = { postcode: postcode.trim(), baseAddress: base.trim(), detailAddress: detail.trim(), addressRevision };
+        const value = JSON.stringify(body);
+        if (attempt.current?.value !== value) {
+            const submissionId = Array.from(crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2, '0')).join('');
+            attempt.current = { value, submissionId };
+        }
         try {
-            const result = await api('address', { token, signal, body: {
-                postcode: postcode.trim(), baseAddress: base.trim(), detailAddress: detail.trim(),
-            } });
-            if (result.registered) onRegistered();
+            const result = await api('address', { token, signal, body: { ...body, submissionId: attempt.current.submissionId } });
+            if (result.registered && !signal.aborted) onRegistered();
         } catch (e) {
-            // A different browser can finish first, or our success response can get lost.
-            try {
-                const result = await api('address', { token, signal });
-                if (result.registered) { onRegistered(); return; }
-            } catch { /* Keep the input and allow a retry after connectivity returns. */ }
-            setError(signal?.aborted ? '주소 등록을 확인하지 못했어요. 다시 시도해 주세요.' : e.message);
+            if (e.status === 409 || e.status === 404) {
+                setError('이 링크의 상태가 변경되어 입력한 주소는 저장되지 않았어요. 최신 링크를 확인해 주세요.');
+                return;
+            }
+            // Retry with the same opaque ID. A GET alone cannot identify the winning submission.
+            setError(signal.aborted ? '주소 등록을 확인하지 못했어요. 다시 시도해 주세요.' : e.message);
         } finally {
             clearTimeout(timeout);
             submitLock.current = false;
@@ -160,7 +170,7 @@ function AddressForm({ token, onRegistered, draft, onClose, triggerRef }) {
             return;
         }
         if (!helperURL || (sender && !navigator.onLine)) { manual(searchUnavailable); return; }
-        beforeSearch.current = { mode, triggerId: event.currentTarget.id };
+        beforeSearch.current = { mode, postcode, base, triggerId: event.currentTarget.id };
         nextFocus.current = sender ? 'address-search-back' : '';
         setMode('search');
     }
@@ -180,7 +190,7 @@ function AddressForm({ token, onRegistered, draft, onClose, triggerRef }) {
         : <input id="postcode" name="postcode" autoComplete="postal-code" value={postcode}
             placeholder={sender ? '숫자 5자리' : undefined} readOnly={mode !== 'manual'}
             required inputMode="numeric" maxLength={5} pattern="[0-9]{5}"
-            title="우편번호 숫자 5자리" onChange={e => setPostcode(e.target.value)} />;
+            title="우편번호 숫자 5자리" onChange={e => { setPostcode(e.target.value); setDetail(''); }} />;
     const form = <form ref={formRef} className="address-form" onSubmit={register} autoComplete="off">
         <div className={sender ? 'address-dialog-body' : undefined}>
             <fieldset disabled={busy || !token} aria-labelledby={sender ? 'address-dialog-title' : undefined}>
@@ -209,7 +219,7 @@ function AddressForm({ token, onRegistered, draft, onClose, triggerRef }) {
                         ? <AddressSearchField id="baseAddress" label="기본주소" value={base} hint="도로명·건물명·지번으로 검색" onSearch={toggleSearch} />
                         : <input id="baseAddress" name="baseAddress" autoComplete="address-line1" value={base} required maxLength={200}
                             placeholder={sender ? '예) 서울 중구 세종대로 110' : undefined}
-                            readOnly={mode !== 'manual'} onChange={e => setBase(e.target.value)} />}
+                            readOnly={mode !== 'manual'} onChange={e => { setBase(e.target.value); setDetail(''); }} />}
                     <label htmlFor="detailAddress">상세주소 <span>(선택)</span></label>
                     <input id="detailAddress" name="detailAddress" autoComplete="address-line2" value={detail}
                         maxLength={160} placeholder="동·호수 등" onChange={e => setDetail(e.target.value)} />
@@ -248,7 +258,12 @@ export function useAddressStatus(token, initiallyRegistered = null, endpoint = '
                 setObserved(current => current === true || result.registered);
                 setError('');
             }
-        } catch (e) { if (!request.signal.aborted) setError(e.message); }
+        } catch (e) {
+            if (!request.signal.aborted) {
+                if ([401, 404, 409].includes(e.status)) setObserved(null);
+                setError([404, 409].includes(e.status) ? '사용할 수 없는 주소 링크예요. 보내는 분께 새 링크를 요청해 주세요.' : e.message);
+            }
+        }
     }, [token, endpoint]);
 
     useEffect(() => {
