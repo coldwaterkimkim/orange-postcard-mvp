@@ -80,10 +80,56 @@ async function visit({ origin }) {
     } finally { await context.close(); }
 }
 
+// Identical 120s clock, zero network latency, simulated shipment at 61s. The
+// before/after checkouts use their own supported way of opening the paid tab.
+async function observeOrder({ origin }, legacy) {
+    const context = await browser.newContext({ viewport, serviceWorkers: 'block' });
+    try {
+        await context.route('**/*', route => new URL(route.request().url()).origin === origin
+            ? route.continue() : route.abort());
+        const page = await context.newPage();
+        const start = Date.UTC(2026, 0, 2);
+        await page.clock.install({ time: start - 60000 });
+        await page.clock.pauseAt(start);
+        const token = 'e'.repeat(64);
+        await page.addInitScript(({ start, token }) => {
+            sessionStorage.setItem('postcard.mock.order-access', token);
+            window.reads = [];
+            const original = window.fetch;
+            window.fetch = async (url, init) => {
+                if (url !== '/api/order') return original(url, init);
+                const ms = Date.now() - start;
+                window.reads.push(ms);
+                return Response.json({
+                    orderId: 'aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa', status: 'paid', amount: 3900,
+                    senderName: '테스트', receiverName: '테스트', addressRegistered: true,
+                    fulfillmentStatus: ms < 61000 ? 'ready_to_ship' : 'shipped',
+                });
+            };
+        }, { start, token });
+        await page.goto(origin + '/complete/' + (legacy ? '#' + token : ''));
+        await page.locator('.paid-order').waitFor({ state: 'attached', timeout: 5000 });
+        let shown;
+        for (let seconds = 1; seconds <= 120; seconds++) {
+            await page.clock.runFor(1000);
+            if (!shown && seconds >= 61 && (await page.locator('h1').innerText()).includes('발송했어요')) shown = seconds;
+        }
+        const times = await page.evaluate(() => window.reads);
+        assert.ok(shown && times[0] === 0);
+        return { requests60s: times.filter(ms => ms > 0 && ms <= 60000).length,
+            secondsToShipmentDisplay: shown - 61, laterRequests: times.filter(ms => ms > shown * 1000).length };
+    } finally { await context.close(); }
+}
+
 try {
     const baseline = await prepare(process.argv[2] || '3b7ef2e', 'baseline');
     const candidate = await prepare(process.argv[3] || 'HEAD', 'candidate');
     browser = await chromium.launch({ args: ['--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1'] });
+    const before = await observeOrder(baseline, true);
+    const after = await observeOrder(candidate, false);
+    console.table({ before, after });
+    assert.equal(after.laterRequests, 0);
+    assert.ok(after.requests60s < before.requests60s && after.secondsToShipmentDisplay <= 10);
     for (let round = 0; round <= rounds; round++) {
         for (const build of round % 2 ? [candidate, baseline] : [baseline, candidate]) {
             const sample = await visit(build);
