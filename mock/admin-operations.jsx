@@ -163,12 +163,18 @@ export function AdminOperations({ onDenied, dateFormat, OrderDetail }) {
     const mutation = useRef(null);
     const cancel = useCallback(() => { read.current?.abort(); read.current = null; }, []);
     const load = useCallback(async () => {
-        if (read.current || mutation.current || detail) return;
+        if (read.current || mutation.current) return;
         const controller = new AbortController();
         read.current = controller;
         const { signal } = controller;
         try {
             const path = 'admin/operations';
+            // Keep the session check alive without fetching private details again
+            // or replacing a draft while an order or inquiry is open.
+            if (detail) {
+                await api(path, { signal, readResponse: false });
+                return;
+            }
             const [summary, list] = await Promise.all([
                 api(path, { signal }), filter && api(path, { body: { filter, offset }, signal }),
             ]);
@@ -183,8 +189,8 @@ export function AdminOperations({ onDenied, dateFormat, OrderDetail }) {
             if (read.current === controller) read.current = null;
         }
     }, [onDenied, filter, offset, detail]);
-    useVisibleRefresh(load, cancel, 30000, !detail);
-    useEffect(() => { load(); return cancel; }, [load, cancel]);
+    useVisibleRefresh(load, cancel, 30000);
+    useEffect(() => { if (!detail) load(); return cancel; }, [load, cancel, detail]);
     useEffect(() => () => mutation.current?.abort(), []);
     useLayoutEffect(() => { if (!detail) heading.current?.focus(); }, [filter, offset, detail]);
     const update = useCallback(() => setNotice('처리 내용을 저장했습니다.'), []);

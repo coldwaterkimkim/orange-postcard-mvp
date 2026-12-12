@@ -141,7 +141,8 @@ async function api(req, res, path, store, auth, origin, tests) {
         setSession(res, token, lookup);
         return { ok: true };
     }
-    if (req.method === 'GET' && path === '/api/lookup/orders') return store.lookup.orders(sessionToken(req));
+    const reportLifetime = ms => res.setHeader('X-Postcard-Access-Ms', String(Math.max(0, ms)));
+    if (req.method === 'GET' && path === '/api/lookup/orders') return store.lookup.orders(sessionToken(req), reportLifetime);
     if (req.method === 'GET' && path === '/api/lookup/inquiry-orders') return store.inquiries.orders(sessionToken(req));
     if (req.method === 'POST' && path === '/api/inquiries') {
         return store.inquiries.createGuest(await readJson(req), req.socket.remoteAddress, origin);
@@ -182,7 +183,7 @@ async function api(req, res, path, store, auth, origin, tests) {
         session: sessionToken(req),
         reference: /^Bearer ([a-f0-9]{64}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/.exec(req.headers.authorization || '')?.[1] || '',
     } : bearer(req);
-    if (req.method === 'GET' && path === '/api/order') return store.order(access());
+    if (req.method === 'GET' && path === '/api/order') return store.order(access(), reportLifetime);
     if (req.method === 'POST' && path === '/api/order/recipient-link-copied') {
         return store.markRecipientLinkCopied(access(), await readJson(req));
     }

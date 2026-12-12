@@ -1,5 +1,6 @@
 import { orderActor, orderKeys, paidRedirect, paidView, paymentWindow, retryPayment, whenVisible } from './analytics.mjs';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { useOrderSession } from './order-session.js';
 import { lookupPath, forgetOrder } from './order-access.js';
 import { api, orderPath, won } from './client.js';
 import { SenderAddress } from './address.jsx';
@@ -22,6 +23,13 @@ export function useOrder(token, watchPaid = false) {
     const controller = useRef(null);
     const finalizedDraft = useRef(null);
     const cancelRead = useCallback(() => controller.current?.abort(), []);
+    const end = useCallback(() => {
+        cancelRead();
+        observe(null); setOrder(null);
+        forgetOrder(token);
+        location.replace(lookupPath(token?.reference));
+    }, [cancelRead, token, observe]);
+    const { arm, reset } = useOrderSession(end, Boolean(token?.reference));
     const refresh = useCallback(async (background = false) => {
         if (background === true && (document.hidden || (controller.current && !controller.current.signal.aborted))) return;
         controller.current?.abort();
@@ -32,7 +40,7 @@ export function useOrder(token, watchPaid = false) {
         const request = new AbortController();
         controller.current = request;
         try {
-            const next = await api('order', { token, signal: request.signal });
+            const next = await api('order', { token, signal: request.signal, onLifetime: arm });
             if (request.signal.aborted) return;
             // A confirmed correction can legitimately move an order back to address entry.
             // The abort check above rejects stale reads, regardless of stage direction.
@@ -46,16 +54,15 @@ export function useOrder(token, watchPaid = false) {
         } catch (e) {
             if (!request.signal.aborted) {
                 if ([401, 403, 404].includes(e.status)) {
-                    observe(null); setOrder(null);
-                    forgetOrder(token);
-                    location.replace(lookupPath(token.reference));
+                    reset(); end();
+                    return;
                 }
                 setError(e.message);
             }
         } finally {
             if (controller.current === request) controller.current = null;
         }
-    }, [token, observe]);
+    }, [token, observe, arm, end, reset]);
 
     useEffect(() => {
         if (!document.hidden) refresh();
@@ -64,7 +71,7 @@ export function useOrder(token, watchPaid = false) {
 
     const shipped = order?.fulfillmentStatus === 'shipped';
     const interval = order?.status === 'processing' ? 1000 : watchPaid && order?.status === 'paid' ? delay : null;
-    useVisibleRefresh(refresh, cancelRead, interval, !shipped);
+    useVisibleRefresh(refresh, cancelRead, shipped ? null : interval);
 
     function rememberGiftMessage(giftMessage) {
         // A GET started before the confirmed edit must not restore the older wording.

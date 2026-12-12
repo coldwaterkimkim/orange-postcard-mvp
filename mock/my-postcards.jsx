@@ -1,6 +1,7 @@
 import { track, whenVisible } from './analytics.mjs';
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { VerifySender } from './verify-sender.jsx';
+import { useOrderSession } from './order-session.js';
 import { api } from './client.js';
 import { detailPath, validReference } from './order-access.js';
 import { orderNumberLabel, recipientLabel } from './order-label.mjs';
@@ -67,6 +68,15 @@ export function MyPostcards({ token }) {
     }, [screen]);
 
     const cancelRead = useCallback(() => read.current?.abort(), []);
+    const end = useCallback(() => {
+        cancelRead();
+        returnPosition.current = null;
+        observe(null);
+        setOrders([]);
+        setError('');
+        setScreen('verify');
+    }, [cancelRead, observe]);
+    const { arm, reset } = useOrderSession(end, true);
     const refresh = useCallback(async (background = false) => {
         if (logoutRequest.current || (background === true && (document.hidden || (read.current && !read.current.signal.aborted)))) return;
         read.current?.abort();
@@ -83,19 +93,15 @@ export function MyPostcards({ token }) {
                 if (!current.signal.aborted) location.replace(detailPath(order.orderId, true));
                 return;
             }
-            const result = await api('lookup/orders', { signal: current.signal });
+            const result = await api('lookup/orders', { signal: current.signal, onLifetime: arm });
             if (current.signal.aborted) return;
             if (observe(result.orders) || background !== true) setOrders(result.orders);
             setError('');
             setScreen('orders');
         } catch (e) {
             if (current.signal.aborted) return;
-            if (e.status === 401) {
-                returnPosition.current = null;
-                observe(null);
-                setOrders([]);
-                setError('');
-                setScreen('verify');
+            if (e.status === 401 || (!reference && e.status === 403)) {
+                reset(); end();
             } else if (reference && [403, 404].includes(e.status)) {
                 setOrders([]);
                 setScreen('unavailable');
@@ -106,7 +112,7 @@ export function MyPostcards({ token }) {
         } finally {
             if (read.current === current) { read.current = null; setRefreshing(false); }
         }
-    }, [reference, observe]);
+    }, [reference, observe, arm, reset, end]);
 
     useEffect(() => {
         returnPosition.current = takePosition();
@@ -156,10 +162,8 @@ export function MyPostcards({ token }) {
         }
         if (current.signal.aborted) return;
         takePosition();
-        observe(null);
-        setOrders([]);
         moveFocus.current = true;
-        setScreen('verify');
+        reset(); end();
         window.scrollTo(0, 0);
     }
 

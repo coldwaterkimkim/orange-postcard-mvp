@@ -20,9 +20,10 @@ export function openOrderAccess(db, clock, requireSender) {
         if (typeof access === 'string') {
             row = checkout.get(access, clock());
         } else {
-            const { senderName, senderPhone } = requireSender(access.session);
+            const { senderName, senderPhone, expiresAt } = requireSender(access.session);
             const ref = access.reference;
             row = verified.get(senderName, senderPhone, ref, ref, ref);
+            if (row) row.lookupExpiresAt = expiresAt;
         }
         if (!row && !optional) throw new HttpError(404, '주문을 찾을 수 없어요.');
         return row;

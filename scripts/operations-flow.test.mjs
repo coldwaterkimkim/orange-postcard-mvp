@@ -23,6 +23,7 @@ test('a narrow operator screen opens the filtered order, returns to the summary 
     const order = await post('orders', draft());
     await post('mock-payment', {outcome:'approve'},order.ownerToken);
     await post('inquiries', {requestId:crypto.randomUUID(),senderName:'테스트',senderPhone:'01000000000',body:'접수했나요?'});
+    await page.clock.install();
     await page.goto('/admin/');
     await page.locator('input[type=password]').fill(password);
     const click = name => page.getByRole('button',{name}).click({timeout:4000});
@@ -48,4 +49,12 @@ test('a narrow operator screen opens the filtered order, returns to the summary 
     await page.setViewportSize({width:1120,height:940});
     await page.getByText(/문자 발송 중지·재개/).click();
     await expect(page.getByRole('heading',{name:'오늘의 주문'})).toBeVisible();
+    await click(/주소 대기.*1건/);
+    await click(/엽서.*주소 대기/);
+    const detail = page.getByRole('heading',{ name:'주문 상세' });
+    await expect(detail).toBeVisible();
+    await page.context().clearCookies();
+    await page.clock.fastForward(31_000);
+    await expect(page.locator('input[type=password]')).toBeVisible();
+    await expect(detail).toHaveCount(0);
 });

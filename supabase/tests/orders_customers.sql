@@ -66,7 +66,7 @@ begin
     assert pg_temp.rpc('POST','orders',draft,null,other_phone_session)->>'checkoutUrl'='/pay/', 'Customer session is independent';
     other_order := pg_temp.rpc('POST','orders',draft || '{"senderPhone":"01022222222","requestId":"isolated-request-0002"}'::jsonb,null,other_phone_session);
     assert other_order->>'ownerToken' ~ '^[0-9a-f]{64}$', 'Second verified customer can order';
-    assert pg_temp.rpc('GET','lookup/orders','{}',null,customer)='{"orders":[]}'::jsonb, 'No-order lookup';
+    assert pg_temp.rpc('GET','lookup/orders','{}',null,customer)-'__accessMs'='{"orders":[]}'::jsonb, 'No-order lookup';
     inquiry_id := pg_temp.rpc('POST','lookup/inquiries',inquiry_draft,null,customer)->>'id';
     assert inquiry_id is not null, 'No-order inquiry';
     assert pg_temp.rpc('POST','lookup/inquiries',inquiry_draft,null,customer)->>'id'=inquiry_id, 'Idempotent inquiry';

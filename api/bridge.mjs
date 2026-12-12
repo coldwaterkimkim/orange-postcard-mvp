@@ -97,6 +97,10 @@ export default async function bridge(req, res) {
         if (!response.ok) return fail(503,'주문 서버에 연결할 수 없어요. 잠시 뒤 다시 시도해 주세요.');
         const result = await response.json();
         if (result.__error) return fail(result.__error,result.message);
+        if (Object.hasOwn(result,'__accessMs')) {
+            res.setHeader('X-Postcard-Access-Ms', String(result.__accessMs));
+            delete result.__accessMs;
+        }
         if (Object.hasOwn(result,'__session')) {
             if (!session || (result.__session !== null && !token.test(result.__session))) throw Error('Invalid session');
             res.setHeader('Set-Cookie',session.name+'='+(result.__session || '')+'; Path='+session.path+

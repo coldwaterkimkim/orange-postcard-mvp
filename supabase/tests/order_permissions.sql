@@ -46,6 +46,9 @@ begin
         assert pg_temp.access_rpc('lookup/address',ref,'wrong',address)->>'__error'='404';
     end loop;
     data := pg_temp.access_rpc('lookup/orders',null,'mine');
+    assert (data->>'__accessMs')::bigint between 1 and 1800000;
+    assert (pg_temp.access_rpc('lookup/order',owner_id,'mine')->>'__accessMs')::bigint between 1 and 1800000;
+    assert not (pg_temp.access_rpc('lookup/order',owner_id,'expired') ? '__accessMs');
     assert jsonb_array_length(data->'orders')=2 and data::text !~ '(ownerToken|shareToken|locator)';
     assert pg_temp.access_rpc('lookup/order',repeat('a',64),'mine')->>'orderId'=owner_id;
     assert pg_temp.access_rpc('lookup/order',repeat('b',64),'mine')->>'orderId'=owner_id;

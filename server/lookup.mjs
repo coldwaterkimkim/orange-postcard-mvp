@@ -33,7 +33,7 @@ export function openLookup(db, clock, transaction, settleDue, smsFrom, recordRes
     const peerRate = db.prepare('SELECT COUNT(*) AS count FROM lookup_challenges WHERE peer=? AND issuedAt>?');
     const challenge = db.prepare('SELECT * FROM lookup_challenges WHERE id=? AND issuedAt>? AND remaining>0');
     const removeSession = db.prepare('DELETE FROM lookup_sessions WHERE digest=?');
-    const identity = db.prepare('SELECT senderName,senderPhone FROM lookup_sessions WHERE digest=? AND expiresAt>?');
+    const identity = db.prepare('SELECT senderName,senderPhone,expiresAt FROM lookup_sessions WHERE digest=? AND expiresAt>?');
     const paidOrders = db.prepare(`
         SELECT o.receiverName,o.orderId,p.day,p.sequence,a.orderId IS NOT NULL AS addressRegistered,
             a.producedAt,a.shippedAt,l.heldAt
@@ -121,7 +121,7 @@ export function openLookup(db, clock, transaction, settleDue, smsFrom, recordRes
             if (!session) throw new HttpError(401, '인증번호가 다르거나 만료됐어요.');
             return session;
         },
-        orders(token) {
+        orders(token, reportLifetime) {
             return withSender(token, sender => {
                 settleDue();
                 const orders = paidOrders.all(sender.senderPhone, sender.senderName)
@@ -129,6 +129,7 @@ export function openLookup(db, clock, transaction, settleDue, smsFrom, recordRes
                         ...order, ...(heldAt !== null && { onHold: true }), ...(day && { postcardNumber: { day, sequence } }), addressRegistered: !!addressRegistered,
                         fulfillmentStatus: fulfillmentStatus('paid', addressRegistered, producedAt, shippedAt),
                     }));
+                reportLifetime?.(sender.expiresAt - clock());
                 return { orders };
             });
         },

@@ -126,10 +126,11 @@ export function openStore(filename, clock = Date.now, smsFrom = null) {
                 return { orderId: row.orderId, ownerToken: row.ownerToken, status: row.status, amount: row.amount };
             });
         },
-        order(token) {
+        order(token, reportLifetime) {
             return transaction(() => {
                 settleDue();
-                const { orderId, amount, status, receiverName, senderName } = byOwner(token);
+                const { orderId, amount, status, receiverName, senderName, lookupExpiresAt, ownerExpiresAt } = byOwner(token);
+                reportLifetime?.((lookupExpiresAt ?? ownerExpiresAt) - clock());
                 const keys = analytics.keys(orderId, status === 'paid');
                 if (status !== 'paid') return { orderId, amount, status, ...keys, addressRegistered: false, fulfillmentStatus: null };
                 const order = { orderId, amount, status, ...keys, receiverName, senderName, ...addresses.info(orderId) };
