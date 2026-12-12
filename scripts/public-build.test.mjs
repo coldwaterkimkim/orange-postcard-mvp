@@ -25,13 +25,14 @@ test('공개 빌드는 PIN과 로컬 도구를 제외하고 홈 검색, 정책, 
         assert.doesNotMatch(html, /preview-(?:lock|content|pin|script)|POSTCARD_GATE_PASSWORD|__POSTCARD_PREVIEW_ORIGIN__|postcard-analytics" content="test"/);
         assert.match(html, /<meta name="postcard-runtime" content="cloud">/);
         assert.match(html, /<script defer src="\/build\/mock-(home|write|pages)\.js">/);
-        if (page) assert.match(html, /<meta name="robots" content="noindex,nofollow">/);
-        else {
+        if (page) {
+            assert.match(html, /<meta name="robots" content="noindex,nofollow">/);
+            assert.doesNotMatch(html, /class="policy-footer"/);
+        } else {
             assert.doesNotMatch(html, /noindex|googletagmanager\.com|_vercel\/insights/);
             assert.ok(html.includes(`<link rel="canonical" href="${PREVIEW_APP_ORIGIN}/">`));
-            for (const topic of ['개인정보 처리방침', '배송·취소·환불', '이용약관', '사업자 정보']) {
-                assert.ok(html.includes('<summary>' + topic + '</summary>'));
-            }
+            const summaries = [...html.matchAll(/<summary>([^<]*)<\/summary>/g)].map(match => match[1]);
+            assert.deepEqual(summaries, ['개인정보 처리방침', '배송·취소·환불', '이용약관', '사업자 정보']);
         }
         if (['', 'address/', 'gift-address/'].includes(page)) {
             assert.ok(html.includes(`<meta property="og:image" content="${PREVIEW_APP_ORIGIN}/assets/orange-postcard-og-v1.png">`));
@@ -77,7 +78,9 @@ async function checkFlow(browser, output, files) {
     });
     await page.goto(origin + '/');
     await expect(page.locator('#home-menu-toggle')).toBeVisible();
-    await expect(page.getByRole('link', { name: '고객 문의하기' })).toHaveAttribute('href', '/inquiries/');
+    const footer = page.getByRole('contentinfo');
+    await expect(footer.locator('summary')).toHaveCount(4);
+    await expect(footer.getByRole('link', { name: '고객 문의하기' })).toHaveAttribute('href', '/inquiries/');
     await page.locator('#hero-cta-button').click();
     await page.getByText('여기서 계속 작성하기').click();
     await expect(page.getByRole('button', { name: '터치해서 엽서 작성하기' })).toBeVisible();

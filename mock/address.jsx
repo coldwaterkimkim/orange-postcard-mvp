@@ -2,7 +2,6 @@ import { uniqueId } from './draft.js';
 import { checkoutAnalytics, failure, once, orderKeys, shareKeys, track, whenVisible } from './analytics.mjs';
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { api } from './client.js';
-import { CustomerNotices } from './customer-notices.jsx';
 import { useRefreshPace, useVisibleRefresh } from './visible-refresh.js';
 import { pairedOrigin } from './postcode-origin.js';
 import { recipientMessage } from './recipient-links.mjs';
@@ -237,7 +236,7 @@ function AddressForm({ metrics, token, addressRevision, onRegistered, draft, onC
                 {mode === 'search' && <iframe title="카카오 우편번호 검색" className="postcode-frame" ref={frame}
                     referrerPolicy="no-referrer" sandbox="allow-same-origin allow-scripts allow-forms" src={helperURL.href} />}
                 {!sender && !fields && manualButton}
-                {!sender && <CustomerNotices recipient />}
+                {!sender && <p className="policy-note">주소는 우편 발송에 쓰며, 보관 기간은 미정이에요. 미리보기에서는 예시 주소를 입력해 주세요.</p>}
                 {notice && <p role="status" className="field-help">{notice}</p>}
                 {fields && <div className="address-fields">
                     <label htmlFor="postcode">우편번호</label>

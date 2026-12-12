@@ -34,7 +34,7 @@
 }
 
 /* Shared by the static home, the order review and both recipient forms. */
-.policy-footer, .customer-notices {
+.policy-footer, .policy-note {
   font-size: 14px;
   line-height: 1.55;
   word-break: keep-all;
@@ -64,16 +64,12 @@
 .policy-footer a { margin-top: 8px; text-decoration: underline; text-underline-offset: 3px; }
 .policy-footer :focus-visible { outline: 2px solid #a83b14; outline-offset: 2px; }
 .policy-footer .policy-copy { padding: 4px 0 18px; }
-.policy-copy p + p { margin-top: 10px; }
-.customer-notices { margin: 0 0 8px; scroll-margin-block: 12px; }
-.address-form .customer-notices { margin: 12px 0 4px; }
-.policy-choices { display: grid; grid-template-columns: 1fr 1fr; column-gap: 8px; margin-top: 6px; }
-.policy-choices button { min-height: 40px; text-align: left; text-decoration: underline; text-underline-offset: 3px; }
-.policy-choices button[aria-expanded="true"] { color: #a83b14; text-decoration-thickness: 2px; }
-.policy-choices button:first-child, .policy-footer details:first-of-type summary { font-weight: 750; }
-.customer-notices .policy-copy { border-left: 2px solid #dc6525; margin-top: 6px; padding: 2px 0 2px 12px; }
+.policy-footer .policy-copy p + p { margin-top: 10px; }
+.policy-footer details:first-of-type summary { font-weight: 750; }
+.policy-note { margin: 0 0 8px; }
+.address-form .policy-note { margin: 12px 0 4px; }
 
-/* Keep the total, disclosures and action together on short review screens. */
+/* Keep the total, preview note and action together on short review screens. */
 .order-dialog:has(> .review-row) > .intro { margin: 4px 0 10px; }
 .order-dialog:has(> .review-row) > .review-row { padding: 6px 0 10px; }
 .order-dialog:has(> .review-row) > .order-total { padding: 12px 0; }
