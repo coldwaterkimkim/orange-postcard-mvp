@@ -5,6 +5,7 @@ import hmac
 import http.client
 import ipaddress
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -99,7 +100,7 @@ def provider_result(row):
     mid = row.get('messageId')
     if not re.fullmatch(r'[1-4][0-9]{3}', code):
         return {'state': 'unknown'}
-    result = {'state': 'failed', 'reasonCode': code}
+    result = {'state': 'unknown', 'reasonCode': code}
     if isinstance(mid, str) and MESSAGE_ID.fullmatch(mid):
         result['messageId'] = mid
     if code in ('2000', '3000', '4000'):
@@ -140,16 +141,35 @@ class Solapi:
         finally:
             conn.close()
 
-    def send(self, *, from_number, to, text, kind):
+    def account(self, path, field):
+        # Account contracts vary. A missing/invalid field is never treated as zero or infinity.
+        if not re.fullmatch(r'/[a-zA-Z0-9/_-]+', path) or not re.fullmatch(r'[a-zA-Z0-9_.]+', field):
+            return None
+        try:
+            status, value = self.api('GET', path)
+            for part in field.split('.'):
+                value = value.get(part) if isinstance(value, dict) else None
+            if (status == 200 and type(value) in (int, float) and 0 <= value <= 1e10
+                    and math.isfinite(value)):
+                return value
+        except (OSError, http.client.HTTPException):
+            pass
+        return None
+
+    def send(self, *, from_number, to, text, kind, dispatch=None):
+        message = {'to': to, 'from': from_number, 'text': text, 'type': kind}
+        if dispatch:
+            message['customFields'] = {'dispatch': dispatch}
         status, body = self.api('POST', '/messages/v4/send-many/detail', {
-            'messages': [{'to': to, 'from': from_number, 'text': text, 'type': kind}],
+            'messages': [message],
             'showMessageList': True,
         })
         failures = body.get('failedMessageList')
         if isinstance(failures, list) and len(failures) == 1:
             result = provider_result(failures[0])
-            result['state'] = 'failed'
-            return result
+            if 200 <= status < 500 and status != 408 and not body.get('messageList') and 'reasonCode' in result:
+                return dict(result, state='failed')
+            return {'state': 'unknown'}
         if 400 <= status < 500 and status != 408:
             return {'state': 'failed', 'reasonCode': 'http' + str(status)}
         messages = body.get('messageList')
@@ -157,16 +177,20 @@ class Solapi:
             return provider_result(messages[0])
         return {'state': 'unknown'}
 
-    def delivery(self, mid):
+    def delivery(self, mid, expected_dispatch=None):
         query = urlencode({'messageId': mid, 'limit': 1})
         status, body = self.api('GET', '/messages/v4/list?' + query)
         rows = body.get('messageList')
         if status != 200 or not isinstance(rows, dict) or mid not in rows or not isinstance(rows[mid], dict):
             return {'delivery': 'unknown'}
+        if expected_dispatch:
+            metadata = rows[mid].get('customFields')
+            if not isinstance(metadata, dict) or metadata.get('dispatch') != expected_dispatch:
+                return {'delivery': 'unknown'}
         code = str(rows[mid].get('statusCode', ''))
         if not re.fullmatch(r'[1-4][0-9]{3}', code):
             return {'delivery': 'unknown'}
-        delivery = 'delivered' if code == '4000' else 'pending' if code in ('2000', '3000') else 'failed'
+        delivery = 'delivered' if code == '4000' else 'failed' if code.startswith('4') else 'pending'
         return {'delivery': delivery, 'statusCode': code}
 
 
@@ -194,7 +218,7 @@ class Sender:
         finally:
             db.close()
 
-    def send(self, data):
+    def send(self, data, *, tag=False):
         if not isinstance(data, dict) or set(data) != {'id', 'to', 'text'}:
             raise RequestError(400, 'invalidRequest')
         ref, text = data['id'], data['text']
@@ -220,7 +244,8 @@ class Sender:
                     raise RequestError(409, 'idConflict')
                 return json.loads(old_result)
         try:
-            result = self.provider.send(from_number=self.from_number, to=recipient, text=text, kind=kind)
+            result = self.provider.send(from_number=self.from_number, to=recipient, text=text, kind=kind,
+                                        **({'dispatch': ref} if tag else {}))
         except (OSError, http.client.HTTPException):
             return unknown
         with self.connection() as db:

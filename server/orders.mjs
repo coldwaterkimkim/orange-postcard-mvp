@@ -4,6 +4,7 @@ import { checkoutLifetime, paidLifetime, openOrderAccess } from './order-access.
 import { openLookup } from './lookup.mjs';
 import { openInquiries } from './inquiries.mjs';
 import { openFulfillment } from './fulfillment.mjs';
+import { openSmsControl } from './sms-control.mjs';
 import { openInbox } from './inbox.mjs';
 import { openPostcardNumbers } from './postcard-numbers.mjs';
 import { openAddresses } from './addresses.mjs';
@@ -37,6 +38,7 @@ export function openStore(filename, clock = Date.now, smsFrom = null) {
         const inquiries = openInquiries(db, clock, lookup.withSender, settleDue, transaction, smsFrom);
         return { numbers, addresses, inbox, fulfillment, lookup, inquiries, byOwner };
     });
+    const sms = transaction(() => openSmsControl(db, transaction));
     let timer;
 
     function transaction(fn) {
@@ -84,6 +86,7 @@ export function openStore(filename, clock = Date.now, smsFrom = null) {
     cleanup.unref();
     return {
         lookup,
+        sms,
         inquiries,
         fulfillment,
         create(body) {
@@ -178,7 +181,7 @@ export function openStore(filename, clock = Date.now, smsFrom = null) {
         inbox() {
             return transaction(() => {
                 settleDue();
-                return inbox.list([...lookup.messages(), ...inquiries.messages()]);
+                return inbox.list([...lookup.messages(), ...inquiries.messages().filter(sms.visible)]);
             });
         },
         preview(body) {

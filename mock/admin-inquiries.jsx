@@ -3,11 +3,15 @@ import { displayPhone } from '../write/phone-field.jsx';
 import { api } from './client.js';
 import { inquiryOrderLabel } from './inquiry-order.js';
 import { useVisibleRefresh } from './visible-refresh.js';
+import { deliveryLabels } from './sms-labels.js';
 
 const filters = [
     ['pending', '미답변'], ['answered', '답변 완료'], ['failed', '알림 실패'], ['all', '전체 문의'],
 ];
-const notificationLabels = { pending: '알림 대기', failed: '알림 실패', sent: '발송 요청 완료', unverified: '미인증 · 문자 미발송' };
+
+const notificationLabels = { pending: '알림 대기', failed: '알림 등록 실패', sent: '개발 메시지함 기록', unverified: '미인증 · 문자 미발송' };
+const notificationText = item => deliveryLabels[item.deliveryStatus] || notificationLabels[item.notificationStatus];
+const isFailed = item => item.notificationStatus === 'failed' || item.deliveryStatus === 'failed';
 
 function useInquiryRead(path, receive, onDenied, poll, mutation) {
     const request = useRef(null);
@@ -66,10 +70,11 @@ function InquiryDetail({ id, summary, onBack, onUpdate, onDenied, dateFormat }) 
     }, []);
     const read = useInquiryRead(path, receive, onDenied, false, mutation);
     const outdated = Boolean(detail && summary && (detail.status !== summary.status ||
+        summary.deliveryStatus !== detail.deliveryStatus || summary.smsAttempts !== detail.smsAttempts ||
         (summary.notificationStatus !== undefined && detail.notificationStatus !== summary.notificationStatus)));
     useEffect(() => {
         if (outdated) read.refresh(true);
-    }, [outdated, summary?.status, summary?.notificationStatus, read.refresh]);
+    }, [outdated, summary?.status, summary?.notificationStatus, summary?.deliveryStatus, summary?.smsAttempts, read.refresh]);
     useLayoutEffect(() => { title.current?.focus(); }, []);
     useLayoutEffect(() => {
         if (moveToReply.current && replyHeading.current) {
@@ -79,7 +84,7 @@ function InquiryDetail({ id, summary, onBack, onUpdate, onDenied, dateFormat }) 
     }, [detail?.reply]);
     useEffect(() => () => mutation.current?.abort(), []);
 
-    const retryable = detail?.reply && ['pending', 'failed'].includes(detail.notificationStatus);
+    const retryable = detail?.reply && (['pending', 'failed'].includes(detail.notificationStatus) || detail.deliveryStatus === 'failed');
     const canAnswer = detail?.status === 'pending' && !detail.reply && Boolean(draft.trim());
     async function submit(kind) {
         if (mutation.current || needsCheck || outdated || !(kind === 'answer' ? canAnswer : retryable)) return;
@@ -87,12 +92,17 @@ function InquiryDetail({ id, summary, onBack, onUpdate, onDenied, dateFormat }) 
         mutation.current = current;
         read.cancel();
         setWorking(kind); setActionError(''); setNotice('');
-        const body = kind === 'answer' ? { body: draft.trim() } : {};
+        const retry = kind === 'notify' && detail.deliveryStatus === 'failed';
+        const body = kind === 'answer' ? { body: draft.trim() } : retry ?
+            { action: 'retry', id: detail.smsId, attempts: detail.smsAttempts } : {};
         try {
             let result;
             let failure;
             try {
-                result = await api(path + '/' + kind, { body, signal: current.signal });
+                if (retry) {
+                    await api('admin/sms', { body, signal: current.signal });
+                    result = await api(path, { signal: current.signal });
+                } else result = await api(path + '/' + kind, { body, signal: current.signal });
             } catch (e) {
                 if (current.signal.aborted || onDenied(e)) return;
                 failure = e;
@@ -107,7 +117,7 @@ function InquiryDetail({ id, summary, onBack, onUpdate, onDenied, dateFormat }) 
             onUpdate(inquiry);
             if (kind === 'answer' && inquiry.reply) {
                 setNotice(inquiry.reply.body === body.body ? '답변을 등록했어요.' : '이미 등록된 답변을 확인해 주세요.');
-            } else if (kind === 'notify' && inquiry.notificationStatus === 'sent') {
+            } else if (kind === 'notify' && inquiry.notificationStatus === 'sent' && !isFailed(inquiry)) {
                 setNotice('답변 알림을 기록했어요.');
             } else if (failure) {
                 setActionError(failure.status === 413 ? '답변 내용을 줄인 뒤 다시 등록해 주세요.' :
@@ -148,10 +158,11 @@ function InquiryDetail({ id, summary, onBack, onUpdate, onDenied, dateFormat }) 
                 <p className="admin-message">{detail.reply.body}</p>
                 <dl className="admin-facts admin-times">
                     <dt>답변 시각</dt><dd><time dateTime={detail.reply.createdAt}>{dateFormat.format(new Date(detail.reply.createdAt))}</time></dd>
-                    <dt>답변 문자</dt><dd>{notificationLabels[detail.notificationStatus] || '기록 없음'}</dd>
+                    <dt>답변 문자</dt><dd>{notificationText(detail) || '기록 없음'}</dd>
                 </dl>
+                {detail.deliveryStatus === 'unknown' && <p className="admin-notice">운영 현황에서 솔라피 내역을 대조해 주세요. 확인 전에는 다시 보내지 않아요.</p>}
                 {retryable && <div className="admin-inquiry-notify">
-                    <p>{detail.notificationStatus === 'failed'
+                    <p>{detail.deliveryStatus === 'failed' ? '답변은 저장됐어요. 문자 전달에 실패했어요.' : detail.notificationStatus === 'failed'
                         ? '답변은 저장됐어요. 문자 알림을 등록하지 못했어요.'
                         : '답변은 저장됐어요. 문자 알림은 대기 중이에요.'}</p>
                     <button type="button" className="secondary" disabled={Boolean(working) || needsCheck || outdated}
@@ -183,7 +194,7 @@ export function AdminInquiries({ onDenied, dateFormat }) {
     function update(inquiry) {
         read.cancel();
         setItems(rows => rows?.map(row => row.id === inquiry.id ?
-            { ...row, status: inquiry.status, notificationStatus: inquiry.notificationStatus } : row));
+            { ...row, status: inquiry.status, notificationStatus: inquiry.notificationStatus, deliveryStatus: inquiry.deliveryStatus, smsAttempts: inquiry.smsAttempts } : row));
     }
     function back() {
         setId(null);
@@ -195,8 +206,8 @@ export function AdminInquiries({ onDenied, dateFormat }) {
     const visible = [];
     for (const row of rows) {
         counts[row.status]++;
-        if (row.notificationStatus === 'failed') counts.failed++;
-        if (filter === 'all' || filter === row.status || (filter === 'failed' && row.notificationStatus === 'failed')) visible.push(row);
+        if (isFailed(row)) counts.failed++;
+        if (filter === 'all' || filter === row.status || (filter === 'failed' && isFailed(row))) visible.push(row);
     }
     if (filter === 'pending') visible.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
 
@@ -219,7 +230,7 @@ export function AdminInquiries({ onDenied, dateFormat }) {
                     <strong>{row.senderName}</strong><span className="admin-order-state">{row.status === 'answered' ? '답변 완료' : '미답변'}</span>
                     <span className="admin-inquiry-preview">{row.preview}</span>
                     <small><time dateTime={row.createdAt}>{dateFormat.format(new Date(row.createdAt))}</time>
-                        {row.notificationStatus && <span> · {notificationLabels[row.notificationStatus]}</span>}</small>
+                        {row.notificationStatus && <span> · {notificationText(row)}</span>}</small>
                 </button>
             </li>)}</ul>}
             {items && !visible.length && <p className="admin-empty">이 상태의 문의가 없어요.</p>}

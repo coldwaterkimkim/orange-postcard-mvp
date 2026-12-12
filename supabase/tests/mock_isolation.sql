@@ -36,7 +36,7 @@ begin
     job := public.postcard_sms_pull(token);
     assert job->>'action'='receipt' and job->>'id'='prior-receipt', 'Lost an outstanding receipt';
     assert public.postcard_sms_pull(token) is null, 'Handed a prior mock SMS to the worker';
-    assert exists(select from postcard.sms_outbox where id='prior-send' and state='queued' and lease is null),
-        'Historical data changed';
+    assert exists(select from postcard.sms_outbox where id='prior-send' and state='expired' and reason='ineligible' and lease is null and body is null and next_attempt is null),
+        'Historical mock must become terminal without dispatch';
 end $$;
 rollback;

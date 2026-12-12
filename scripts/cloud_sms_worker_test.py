@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from unittest.mock import Mock, call
 
-from cloud_sms_worker import SupabaseQueue, process_one, worker_token
+from cloud_sms_worker import SupabaseQueue, process_one, worker_token, report_account
 from solapi_sender import Sender
 
 
@@ -29,7 +29,7 @@ class WorkerTests(unittest.TestCase):
     def test_multiple_recipients_are_routed_once_and_cannot_be_swapped_on_retry(self):
         second = dict(self.job, id='b' * 64, text='두 번째', to='+82 10-3333-4444')
         jobs = [self.job, second, dict(second, to='01033334444'), dict(self.job, to=second['to'])]
-        for job, expected in zip(jobs, ['accepted', 'accepted', 'accepted', 'failed']):
+        for job, expected in zip(jobs, ['accepted', 'accepted', 'accepted', 'unknown']):
             self.queue.call.side_effect = [job, {'ok': True}]
             self.assertTrue(process_one(self.queue, self.sender))
             self.assertEqual(self.queue.call.call_args[1]['p_state'], expected)
@@ -46,6 +46,47 @@ class WorkerTests(unittest.TestCase):
         process_one(self.queue, self.sender)
         self.assertEqual(self.provider.send.call_count, 1)
         self.assertEqual(self.queue.call.call_args[1]['p_state'], 'unknown')
+
+    def test_dispatch_recovery_rechecks_and_journal_loss(self):
+        job = dict(self.job, journalId=self.job['id'])
+        recovery = dict(job, action='recover')
+        self.provider.delivery.return_value = {'delivery': 'pending', 'statusCode': '2000'}
+        self.queue.call.side_effect = [job, {'send': False}, recovery, {'ok': True}]
+        process_one(self.queue, self.sender)
+        process_one(self.queue, self.sender)
+        self.provider.send.assert_not_called()
+        self.assertEqual(self.queue.call.call_args[1]['p_state'], 'unknown')
+        self.queue.call.side_effect = [job, {'send': True}, TimeoutError(), recovery, {'ok': True}]
+        with self.assertRaises(TimeoutError):
+            process_one(self.queue, self.sender)
+        process_one(self.queue, Sender(self.sender.journal, '01000000000', self.provider))
+        self.provider.send.assert_called_once()
+        self.assertEqual(self.queue.call.call_args[1]['p_state'], 'accepted')
+        self.assertEqual(self.provider.send.call_args[1]['dispatch'], job['id'])
+        retry = dict(job, journalId='d' * 64, action='retry')
+        self.queue.call.side_effect = [retry, {'send': True}, {'ok': True}] * 2
+        process_one(self.queue, self.sender)
+        process_one(self.queue, self.sender)
+        self.assertEqual(self.provider.send.call_count, 2)
+
+    def test_account_and_uncertain_lookup_are_read_only(self):
+        from solapi_sender import Solapi
+        api = Solapi({'SOLAPI_API_KEY': 'fake', 'SOLAPI_API_SECRET': 'fake'})
+        api.api = Mock(side_effect=[(200, {'balance': 900.1}), (200, {'daily': {'remaining': 20}}),
+                                   TimeoutError(), (200, {'remaining': -1})])
+        report_account(self.queue, api, {'POSTCARD_SOLAPI_QUOTA_REMAINING_FIELD': 'daily.remaining'})
+        self.queue.call.assert_called_with('account', p_balance=900.1, p_remaining=20)
+        report_account(self.queue, api, {})
+        self.queue.call.assert_called_with('account', p_balance=None, p_remaining=None)
+        self.sender.provider = api
+        job = dict(self.job, action='match', journalId=self.job['id'], messageId=self.mid)
+        for dispatch, state in [('other', 'unknown'), (job['id'], 'delivered')]:
+            row = {'statusCode': '4000', 'customFields': {'dispatch': dispatch}}
+            api.api = Mock(return_value=(200, {'messageList': {self.mid: row}}))
+            self.queue.call.side_effect = [job, {'ok': True}]
+            process_one(self.queue, self.sender)
+            self.assertEqual(api.api.call_args[0][0], 'GET')
+            self.assertEqual(self.queue.call.call_args[1]['p_state'], state)
 
     def test_receipt_is_read_only(self):
         self.provider.delivery.return_value = {'delivery': 'delivered', 'statusCode': '4000'}

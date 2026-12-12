@@ -74,7 +74,7 @@ function setSession(res, token, { cookie, path, seconds } = lookupSession) {
         '; Path=' + path + '; HttpOnly; SameSite=Strict; Max-Age=' + (token ? seconds : 0));
 }
 
-async function adminApi(req, res, path, { fulfillment, inquiries }, auth, origin, tests) {
+async function adminApi(req, res, path, { fulfillment, inquiries, sms }, auth, origin, tests) {
     const token = sessionToken(req, adminSession);
     if (req.method === 'POST' && path === '/api/admin/login') {
         setSession(res, auth.login(await readJson(req), token), adminSession);
@@ -90,15 +90,18 @@ async function adminApi(req, res, path, { fulfillment, inquiries }, auth, origin
     }
     const testRoute = /^\/api\/admin\/test-orders(?:\/(open|reset))?$/.exec(path);
     if (tests.handle && testRoute && req.method === 'POST') return tests.handle(testRoute[1] || 'create', body, origin);
+    if (req.method === 'POST' && path === '/api/admin/sms') return sms.command(body);
     if (req.method === 'GET' && path === '/api/admin/orders') return fulfillment.list();
     const match = /^\/api\/admin\/orders\/([^/]+)(?:\/(produce|ship|contact|hold|resume|reissue))?$/.exec(path);
     if (match && !match[2] && req.method === 'GET') return fulfillment.detail(match[1]);
     if (match?.[2] === 'contact' && req.method === 'POST') return fulfillment.contact(match[1], body, token);
     if (match && match[2] && req.method === 'POST') return fulfillment.advance(match[1], match[2], body);
-    if (req.method === 'GET' && path === '/api/admin/inquiries') return inquiries.admin.list();
+    if (req.method === 'GET' && path === '/api/admin/inquiries') {
+        return { inquiries: inquiries.admin.list().inquiries.map(sms.decorate) };
+    }
     const inquiry = /^\/api\/admin\/inquiries\/([^/]+)(?:\/(answer|notify))?$/.exec(path);
-    if (inquiry && !inquiry[2] && req.method === 'GET') return inquiries.admin.detail(inquiry[1]);
-    if (inquiry && inquiry[2] && req.method === 'POST') return inquiries.admin[inquiry[2]](inquiry[1], body);
+    if (inquiry && !inquiry[2] && req.method === 'GET') return { inquiry: sms.decorate(inquiries.admin.detail(inquiry[1]).inquiry) };
+    if (inquiry && inquiry[2] && req.method === 'POST') return { inquiry: sms.decorate(inquiries.admin[inquiry[2]](inquiry[1], body).inquiry) };
     throw new HttpError(404, '요청 경로를 확인해 주세요.');
 }
 

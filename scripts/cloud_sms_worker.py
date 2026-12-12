@@ -71,11 +71,33 @@ def process_one(queue, sender):
         return False
     if not isinstance(job, dict) or not re.fullmatch(r'[0-9a-f]{64}', job.get('id', '')):
         raise ValueError('Invalid outbox event')
-    if job['action'] == 'send':
+    ref = job.get('journalId', job['id'])
+    if not isinstance(ref, str) or not re.fullmatch(r'[0-9a-f]{64}', ref):
+        raise ValueError('Invalid journal reference')
+    if job['action'] in ('send', 'retry'):
+        if job.get('journalId'):
+            # Re-read consent, order state, OTP lifetime, quiet hours and stops at dispatch.
+            checked = queue.call('confirm', p_id=job['id'], p_lease=job['lease'])
+            if not isinstance(checked, dict) or checked.get('send') is not True:
+                return True
         try:
-            result = sender.send({'id': job['id'], 'to': job['to'], 'text': job['text']})
+            result = sender.send({'id': ref, 'to': job['to'], 'text': job['text']},
+                                 tag='journalId' in job)
+        except RequestError as exc:
+            result = {'state': 'unknown' if exc.status == 409 else 'failed'}
+    elif job['action'] == 'recover':
+        # An expired lease is never permission to send. Even a missing journal is ambiguous.
+        try:
+            result = sender.receipt(ref)
         except RequestError:
-            result = {'state': 'failed'}
+            result = {'state': 'unknown'}
+    elif job['action'] == 'match' and MESSAGE_ID.fullmatch(job.get('messageId', '')):
+        mid = job['messageId']
+        report = sender.provider.delivery(mid, expected_dispatch=ref)
+        state = {'delivered': 'delivered', 'failed': 'failed', 'pending': 'accepted'}.get(
+            report.get('delivery'), 'unknown')
+        result = {'state': state, 'messageId': mid if state != 'unknown' else None,
+                  'statusCode': report.get('statusCode')}
     elif job['action'] == 'receipt' and MESSAGE_ID.fullmatch(job.get('messageId', '')):
         mid = job['messageId']
         report = sender.provider.delivery(mid)
@@ -91,6 +113,15 @@ def process_one(queue, sender):
     if not isinstance(acknowledged, dict) or not acknowledged.get('ok'):
         raise ConnectionError('Outbox lease expired')
     return True
+
+
+def report_account(queue, provider, env):
+    balance = provider.account('/cash/v1/balance', 'balance')
+    remaining = provider.account(env.get('POSTCARD_SOLAPI_QUOTA_PATH', '/messages/v4/quotas'),
+                                 env.get('POSTCARD_SOLAPI_QUOTA_REMAINING_FIELD', 'remaining'))
+    if remaining is not None and (remaining != int(remaining) or remaining > 2147483647):
+        remaining = None
+    queue.call('account', p_balance=balance, p_remaining=None if remaining is None else int(remaining))
 
 
 def main():
@@ -114,10 +145,17 @@ def main():
             return
         sender = Sender(journal, from_number, Solapi(private))
         delay = 0
+        next_account = 0
         while True:
             if delay:
                 time.sleep(delay)
             try:
+                if time.monotonic() >= next_account:
+                    next_account = time.monotonic() + 300
+                    try:
+                        report_account(queue, sender.provider, os.environ)
+                    except (OSError, http.client.HTTPException, ValueError):
+                        print('Account snapshot unavailable.', file=sys.stderr, flush=True)
                 processed = process_one(queue, sender)
                 # Drain a backlog immediately. Idle lookup latency stays below ten seconds.
                 delay = 0 if processed else 10

@@ -14,6 +14,7 @@ export function VerifySender({
     const [typedContact, setContact] = useState(() => initialContact ?? { senderName: '', senderPhone: '' });
     const contact = fixedContact ?? typedContact;
     const [challenge, setChallenge] = useState('');
+    const [delayed, setDelayed] = useState(false);
     const [code, setCode] = useState('');
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState('');
@@ -56,6 +57,7 @@ export function VerifySender({
                 if (!current.signal.aborted) {
                     setCode('');
                     setChallenge(result.challengeId);
+                    setDelayed(result.smsDelayed === true);
                 }
             }
         } catch (e) {
@@ -77,6 +79,7 @@ export function VerifySender({
                 ? '의 문자 메시지에서 인증번호 6자리를 확인해 입력해 주세요.'
                 : '로 보낸 모의 문자의 인증번호 6자리를 입력해 주세요.')
             : intro}</p>
+        {challenge && delayed && <p role="status" className="lookup-help">인증번호 발송이 지연되고 있어요. 3분 안에 도착하지 않으면 잠시 후 새 인증번호를 받아 주세요.</p>}
         <fieldset disabled={busy} aria-label={challenge ? '인증번호 확인' : '보내는 사람 확인'}>
             {challenge ? <label className="lookup-code" htmlFor="lookup-code">인증번호
                 <input ref={input} id="lookup-code" type="text" inputMode="numeric" autoComplete="one-time-code"

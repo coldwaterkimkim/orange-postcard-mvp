@@ -7,7 +7,7 @@ insert into postcard.orders(orderid,ownertoken,requestid,message,receivername,re
            ('new','token1','new','엽서','받는 분','01011111111','발신인','01000000000',3900,'paid'),
            ('other','token2','other','엽서','받는 분','01011111111','발신인','01022222222',3900,'paid');
 -- Delivery tests model provider-confirmed orders, never a mock checkout.
-update postcard.orders set paymentprovider='fixture' where orderid in ('historical','new','other');
+update postcard.orders set paymentprovider='fixture' where orderid='historical';
 insert into postcard.order_approvals(orderid,approvedat) values ('historical',postcard.now_ms());
 update postcard.orders set paymentprovider='fixture',locator=case orderid when 'new' then repeat('1',64) else repeat('2',64) end
     where orderid in ('new','other');
