@@ -5,7 +5,7 @@ const outcomes = { approve: 'paid', cancel: 'cancelled', fail: 'failed', delay: 
 export const mockPayment = {
     checkoutUrl(order) {
         const page = order.status === 'paid' ? 'complete' : 'pay';
-        return '/' + page + '/#' + order.ownerToken;
+        return '/' + page + '/';
     },
     result(body) {
         fields(body, ['outcome']);

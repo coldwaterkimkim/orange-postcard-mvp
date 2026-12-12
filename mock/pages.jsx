@@ -6,6 +6,7 @@ import { SharedAddress } from './address.jsx';
 import { MyPostcards } from './my-postcards.jsx';
 import { Admin } from './admin.jsx';
 import { Inquiries } from './inquiries.jsx';
+import { orderAccess } from './order-access.js';
 import { tokenFromLink } from './client.js';
 
 const routes = { pay: Pay, complete: Complete, address: SharedAddress, 'gift-address': SharedAddress, 'my-postcards': MyPostcards, inquiries: Inquiries, admin: Admin };
@@ -13,8 +14,10 @@ if (typeof __POSTCARD_INCLUDE_INBOX__ === 'undefined' || __POSTCARD_INCLUDE_INBO
 function render() {
     const page = location.pathname.split('/')[1];
     const Page = routes[page];
-    const token = tokenFromLink();
-    root.render(<main className="order-page"><Page key={token} token={token} page={page} /></main>);
+    const fragment = tokenFromLink();
+    const token = page === 'pay' || page === 'complete' ? orderAccess(page, fragment) : fragment;
+    if (token === null) { root.render(null); return; }
+    root.render(<main className="order-page"><Page key={fragment} token={token} page={page} /></main>);
 }
 const root = createRoot(document.getElementById('root'));
 window.addEventListener('hashchange', render);

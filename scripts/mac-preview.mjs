@@ -11,9 +11,10 @@ const maxBytes = 8192;
 const digest = value => createHash('sha256').update(value).digest();
 const uuid = '[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}';
 const routes = {
-    GET: new Set(['order', 'address', 'gift-address', 'lookup/orders', 'lookup/inquiries', 'lookup/inquiry-orders',
+    GET: new Set(['lookup/order', 'lookup/address', 'order', 'address', 'gift-address', 'lookup/orders', 'lookup/inquiries', 'lookup/inquiry-orders',
         'admin/orders', 'admin/inquiries']),
-    POST: new Set(['orders', 'mock-payment', 'address', 'order/save-link', 'order/gift-message', 'order/recipient-link-copied',
+    POST: new Set(['lookup/address', 'lookup/order/save-link', 'lookup/order/gift-message', 'lookup/order/recipient-link-copied',
+        'orders', 'mock-payment', 'address', 'order/save-link', 'order/gift-message', 'order/recipient-link-copied',
         'lookup/start', 'lookup/verify', 'lookup/logout', 'lookup/inquiries', 'admin/login', 'admin/logout']),
 };
 const detail = new RegExp('^(?:lookup/inquiries|admin/(?:orders|inquiries))/' + uuid + '$');
@@ -91,7 +92,9 @@ export async function startMacPreview({ bridgeToken, publicOrigin, testTo, port 
                 const cookie = (req.headers.cookie || '').split(';').map(part => part.trim())
                     .find(part => part.startsWith(name + '=') && /^[0-9a-f]{64}$/.test(part.slice(name.length + 1)));
                 if (cookie) headers.Cookie = cookie;
-            } else if (/^Bearer [0-9a-f]{64}$/.test(req.headers.authorization || '')) {
+            }
+            if ((!name && /^Bearer [0-9a-f]{64}$/.test(req.headers.authorization || '')) ||
+                (name === 'postcard_lookup' && new RegExp('^Bearer (?:[a-f0-9]{64}|' + uuid + ')$').test(req.headers.authorization || ''))) {
                 headers.Authorization = req.headers.authorization;
             }
             let body;
@@ -123,7 +126,7 @@ export async function startMacPreview({ bridgeToken, publicOrigin, testTo, port 
             if (upstream.ok && (path === '/api/orders' || path === '/api/lookup/start')) {
                 const value = await upstream.json();
                 if (path === '/api/orders') {
-                    if (!/^\/(?:pay|complete)\/#(?:[0-9a-f]{64})$/.test(value.checkoutUrl)) throw new Error('Invalid checkout path');
+                    if (!/^\/(?:pay|complete)\/$/.test(value.checkoutUrl)) throw new Error('Invalid checkout path');
                     value.checkoutUrl = publicOrigin + value.checkoutUrl;
                 } else {
                     if (!/^[0-9a-f]{48}$/.test(value.challengeId)) throw new Error('Invalid challenge');

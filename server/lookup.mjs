@@ -35,7 +35,7 @@ export function openLookup(db, clock, transaction, settleDue, smsFrom) {
     const removeSession = db.prepare('DELETE FROM lookup_sessions WHERE digest=?');
     const identity = db.prepare('SELECT senderName,senderPhone FROM lookup_sessions WHERE digest=? AND expiresAt>?');
     const paidOrders = db.prepare(`
-        SELECT o.receiverName,o.orderId,o.ownerToken,p.day,p.sequence,a.orderId IS NOT NULL AS addressRegistered,
+        SELECT o.receiverName,o.orderId,p.day,p.sequence,a.orderId IS NOT NULL AS addressRegistered,
             a.producedAt,a.shippedAt
         FROM orders o LEFT JOIN order_approvals approval ON approval.orderId=o.orderId
         LEFT JOIN postcard_numbers p ON p.orderId=o.orderId LEFT JOIN addresses a ON a.orderId=o.orderId
@@ -60,7 +60,17 @@ export function openLookup(db, clock, transaction, settleDue, smsFrom) {
     function withSender(token, action) {
         return transaction(() => action(requireSender(token)));
     }
+    function purgeExpired() {
+        const now = clock();
+        // Keep only the rate-limit evidence until the hour rolls over.
+        db.prepare('DELETE FROM lookup_challenges WHERE issuedAt<=?').run(now - HOUR);
+        db.prepare("UPDATE lookup_challenges SET remaining=0,code='',senderName='' WHERE issuedAt<=? AND code<>''").run(now - CODE_TTL);
+        db.prepare('DELETE FROM lookup_sessions WHERE expiresAt<=?').run(now);
+        db.prepare('DELETE FROM lookup_verify_limits WHERE since<=?').run(now - 10 * MINUTE);
+    }
+    purgeExpired();
     return {
+        purgeExpired: () => transaction(purgeExpired),
         requireSender,
         withSender,
         start(body, peer) {

@@ -71,7 +71,7 @@ export function VerifySender({
         }
     }
 
-    return <form className="lookup-form" onSubmit={event => { event.preventDefault(); authenticate(Boolean(challenge)); }}>
+    return <form autoComplete="off" className="lookup-form" onSubmit={event => { event.preventDefault(); authenticate(Boolean(challenge)); }}>
         <p className="lookup-intro">{challenge
             ? displayPhone(contact.senderPhone) + (preview
                 ? '의 문자 메시지에서 인증번호 6자리를 확인해 입력해 주세요.'
@@ -84,7 +84,7 @@ export function VerifySender({
                     onChange={event => { setCode(event.target.value.replace(/\D/g, '')); setError(''); }} />
             </label> : fixedContact ? <p>{contact.senderName} · {displayPhone(contact.senderPhone)}</p> : <>
                 <NameField role="sender" id="lookup-name" value={contact.senderName} onChange={updateContact} />
-                <PhoneField name="senderPhone" id="lookup-phone" value={contact.senderPhone} onChange={updateContact} />
+                <PhoneField autoComplete="off" name="senderPhone" id="lookup-phone" value={contact.senderPhone} onChange={updateContact} />
             </>}
             {error && <p role="alert" className="error">{error}</p>}
             <button type="submit" className="postcard-cta action" disabled={busy || (challenge ? !codeReady : !contactValid)}>

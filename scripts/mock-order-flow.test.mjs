@@ -59,6 +59,12 @@ async function paidOrder(request, origin, receiverName) {
   return { ownerToken, ...await order.json() };
 }
 
+async function openSyntheticCheckout(page, origin, token) {
+  await page.goto(origin + '/');
+  await page.evaluate(value => sessionStorage.setItem('postcard.mock.order-access', value), token);
+  await page.goto(origin + '/complete/');
+}
+
 async function installOfflineTestRoutes(context, origins) {
   await context.route('**/*', async route => {
     const url = new URL(route.request().url());
@@ -124,7 +130,7 @@ test('운영 결제는 주문한 번호를 인증하고, 결제창에서 세션�
       if (path === '/api/lookup/checkout') {
         attempts.push(request.postDataJSON());
         if (!authenticated) return route.fulfill({ status: 401, json: {} });
-        return ok({ orderId, ownerToken, checkoutUrl: origin + '/pay/#' + ownerToken });
+        return ok({ orderId, ownerToken, checkoutUrl: origin + '/pay/' });
       }
       if (path === '/api/lookup/start') {
         contacts.push(request.postDataJSON());
@@ -166,7 +172,7 @@ test('운영 결제는 주문한 번호를 인증하고, 결제창에서 세션�
     await page.getByRole('button', { name: '인증하고 계속하기' }).click();
     await page.waitForURL('**/complete/**');
     await expect(page.locator('.paid-entry-title')).toBeVisible();
-    assert.equal(new URL(page.url()).hash, '#' + ownerToken);
+    assert.equal(new URL(page.url()).hash, '');
     assert.deepEqual(outcomes, ['approve', 'approve']);
     assert.deepEqual(contacts[0], contacts[1]);
     status = 'pending';
@@ -309,7 +315,7 @@ test('인증한 발신인은 주소 등록 여부와 관계없이 결제 최신�
     await expect(listRows.nth(0)).toContainText(/\d+월 \d+일 \d+번째 엽서/);
     await expect(page.getByRole('main')).not.toContainText(/결제전|취소주문|다른발신인|다른번호/);
     await listRows.nth(0).click();
-    await expect(page).toHaveURL(new RegExp('/complete/.*#' + paidLater.ownerToken + '$'));
+    await expect(page).toHaveURL(new RegExp('/complete/.*#r=' + paidLater.orderId + '$'));
     await page.getByRole('button', { name: '우편번호 · 주소 검색하기' }).click();
     await fillSyntheticAddress(page);
     await expectAddressProgress(page, true);
@@ -323,7 +329,7 @@ test('인증한 발신인은 주소 등록 여부와 관계없이 결제 최신�
     const scroll = await page.evaluate(() => window.scrollY);
     assert.ok(scroll > 0, '목록을 스크롤한 뒤 상세 주문을 연다');
     await listRows.nth(1).click();
-    await expect(page).toHaveURL(new RegExp('/complete/.*#' + paidFirst.ownerToken + '$'));
+    await expect(page).toHaveURL(new RegExp('/complete/.*#r=' + paidFirst.orderId + '$'));
     await page.getByRole('link', { name: /목록으로/ }).click();
     await expect(listRows).toHaveCount(2);
     await expect.poll(() => page.evaluate(y => Math.abs(window.scrollY - y), scroll)).toBeLessThanOrEqual(2);
@@ -424,13 +430,14 @@ test('주문 확인과 결제 재시도는 작성 내용과 주문 한 건을 �
     for (const outcome of ['결제 취소', '결제 실패']) {
       const review = await page.getByRole('dialog').count() ? page.getByRole('dialog') : await openReview(page);
       await submitReview(page, review);
-      orderTokens.push(new URL(page.url()).hash);
+      orderTokens.push(await page.evaluate(() => sessionStorage.getItem('postcard.mock.order-access')));
       await page.getByRole('button', { name: outcome, exact: true }).click();
       await expect(page.getByRole('dialog')).toBeVisible();
       await expect(page.getByRole('dialog')).toContainText(editedMessage);
     }
     await submitReview(page, page.getByRole('dialog'));
-    orderTokens.push(new URL(page.url()).hash);
+    orderTokens.push(await page.evaluate(() => sessionStorage.getItem('postcard.mock.order-access')));
+    assert.match(orderTokens[0], /^[0-9a-f]{64}$/);
     assert.equal(new Set(orderTokens).size, 1);
     for (const body of orderRequests) {
       assert.deepEqual(body, { requestId: orderRequests[0].requestId, message: editedMessage,
@@ -580,8 +587,10 @@ test('결제 문자 한 건으로 돌아온 발신인은 나중 입력 안내를
     await submitReview(ownerPage, await openReview(ownerPage));
     await ownerPage.getByRole('button', { name: '모의 승인', exact: true }).click();
     await ownerPage.waitForURL('**/complete/**');
-    const ownerLink = ownerPage.url();
-    const ownerToken = new URL(ownerLink).hash.slice(1);
+    assert.equal(ownerPage.url(), origin + '/complete/');
+    await ownerPage.reload();
+    await expect(ownerPage.locator('.paid-entry-title')).toBeVisible();
+    const ownerToken = await ownerPage.evaluate(() => sessionStorage.getItem('postcard.mock.order-access'));
     const duplicateApproval = await sender.request.post(origin + '/api/mock-payment', {
       headers: { Origin: origin, Authorization: 'Bearer ' + ownerToken }, data: { outcome: 'approve' },
     });
@@ -594,12 +603,18 @@ test('결제 문자 한 건으로 돌아온 발신인은 나중 입력 안내를
     await expect(paid).toContainText('010-0000-0000');
     await expect(paid).toContainText('010-9000-1111');
     const paidTime = await paid.locator('time').getAttribute('datetime');
-    const receiptLink = new URL(await paid.getByRole('link', { name: '내 주문 보기' }).getAttribute('href'));
-    assert.equal(receiptLink.pathname, '/complete/');
-    assert.equal(receiptLink.hash, '#' + ownerToken);
-    await paid.getByRole('link', { name: '내 주문 보기' }).click();
+    const receiptLink = new URL(await paid.getByRole('link', { name: '내 엽서 확인하기' }).getAttribute('href'));
+    assert.equal(receiptLink.pathname, '/my-postcards/');
+    assert.match(receiptLink.hash, /^#r=[a-f0-9]{64}$/);
+    assert.ok(!receiptLink.hash.includes(ownerToken));
+    await paid.getByRole('link', { name: '내 엽서 확인하기' }).click();
     ownerPage = inbox;
+    await expect(ownerPage.locator('#lookup-name')).toHaveValue('');
+    await expect(ownerPage.locator('#lookup-phone')).toHaveValue('');
+    await verifySender(ownerPage, origin, draft);
     await ownerPage.waitForURL('**/complete/**');
+    const ownerLink = ownerPage.url();
+    assert.ok(!ownerLink.includes(ownerToken));
     await expect(ownerPage.getByRole('button', { name: '직접 물어보고 나중에 입력할게요' })).toHaveCount(0);
     const followup = ownerPage.locator('.paid-later-note');
     await expect(followup).toBeVisible();
@@ -610,18 +625,17 @@ test('결제 문자 한 건으로 돌아온 발신인은 나중 입력 안내를
     await expect(followup.locator('strong')).toHaveCount(1);
     await expect(followup.locator('strong')).toHaveText('내 엽서 확인하기');
     await expect(ownerPage.getByRole('button', { name: '우편번호 · 주소 검색하기' })).toBeVisible();
-    await expect(ownerPage).toHaveURL(receiptLink.href);
+    await expect(ownerPage).toHaveURL(ownerLink);
     await expectAddressProgress(ownerPage, false);
 
-    // A fresh device can return from the original SMS without saving another message.
-    const freshBrowser = await device();
-    const recovery = await freshBrowser.newPage();
+    // A second tab reuses the verified lookup session without another code.
+    const recovery = await sender.newPage();
     await recovery.goto(origin + '/inbox/');
-    const sms = recovery.getByRole('listitem');
+    const sms = recovery.getByRole('listitem').filter({ has: recovery.getByRole('heading', { name: '결제 완료' }) });
     await expect(sms).toHaveCount(1);
     assert.equal(await sms.locator('time').getAttribute('datetime'), paidTime);
-    await expect(sms.getByRole('link', { name: '내 주문 보기' })).toHaveAttribute('href', receiptLink.href);
-    await sms.getByRole('link', { name: '내 주문 보기' }).click();
+    await expect(sms.getByRole('link', { name: '내 엽서 확인하기' })).toHaveAttribute('href', receiptLink.href);
+    await sms.getByRole('link', { name: '내 엽서 확인하기' }).click();
     await expect(recovery.getByRole('button', { name: '우편번호 · 주소 검색하기' })).toBeVisible();
     await recovery.evaluate(() => {
       Object.defineProperty(navigator, 'clipboard', { configurable: true, value: {
@@ -643,7 +657,7 @@ test('결제 문자 한 건으로 돌아온 발신인은 나중 입력 안내를
     const shareLink = await recovery.evaluate(() => window.copiedRecipientURL);
     assert.equal(new URL(shareLink).origin, shareOrigin);
     assert.notEqual(new URL(shareLink).hash, receiptLink.hash);
-    await freshBrowser.close();
+    await recovery.close();
     const receiver = await device({ viewport: { width: 320, height: 600 }, isMobile: true, hasTouch: true });
     const address = await receiver.newPage();
     await address.goto(shareLink);
@@ -708,8 +722,7 @@ test('결제 문자 한 건으로 돌아온 발신인은 나중 입력 안내를
     await ownerPage.goto(origin + '/inbox/');
     await expect(ownerPage.getByRole('heading', { name: '주소 등록 완료', exact: true })).toHaveCount(1);
     await expect(ownerPage.getByRole('heading', { name: '결제 완료', exact: true })).toHaveCount(1);
-    await openMyPostcards(ownerPage, origin);
-    await verifySender(ownerPage, origin, draft);
+    await openMyPostcards(ownerPage, receiptLink.origin);
     const restoredOrder = ownerPage.getByRole('link', { name: /받는분님께/ });
     await expect(restoredOrder).toContainText('제작 단계');
     await restoredOrder.click();
@@ -753,6 +766,9 @@ test('발신인의 주문에서 직접 등록하고 샘플 알림은 로컬 메�
       await route.fulfill({ response, json: order });
     });
     await legacy.goto(orderUrl);
+    await expect(legacy.locator('#lookup-name')).toBeVisible();
+    const token = await owner.evaluate(() => sessionStorage.getItem('postcard.mock.order-access'));
+    await openSyntheticCheckout(legacy, origin, token);
     await legacy.getByText('주문번호 끝 ' + numberOnPayment.slice(-8), { exact: true }).click();
     await expect(legacy.getByText(numberOnPayment, { exact: true })).toBeVisible();
     await legacy.close();
@@ -917,8 +933,8 @@ test('두 수신인 화면을 미리 본 뒤 고른 링크만 복사하고 HTTP�
     await expectAddressProgress(page, false);
 
     // Open the same synthetic order from the HTTP sharing origin and exercise selection-based copying.
-    const lanOwner = new URL('/complete/' + new URL(orderUrl).hash, recipient.origin).href;
-    await page.goto(lanOwner);
+    const checkout = await page.evaluate(() => sessionStorage.getItem('postcard.mock.order-access'));
+    await openSyntheticCheckout(page, recipient.origin, checkout);
     await expect(entryHeading).toHaveText(waitingForRecipient);
     if (!['localhost', '127.0.0.1', '[::1]'].includes(recipient.hostname)) {
       assert.equal(await page.evaluate(() => window.isSecureContext), false);
@@ -940,11 +956,11 @@ test('두 수신인 화면을 미리 본 뒤 고른 링크만 복사하고 HTTP�
     await dialog.getByRole('button', { name: '닫기', exact: true }).click();
 
     const manualOrder = await paidOrder(sender.request, origin, '직접복사');
-    const manualOwnerUrl = recipient.origin + '/complete/#' + manualOrder.ownerToken;
+    const manualOwnerUrl = recipient.origin + '/complete/';
     const manualRecipientUrl = recipient.origin + '/gift-address/#' + manualOrder.shareToken;
     const manualEntry = /직접복사님께 엽서를 전달할 주소를\s*입력해 주세요\./;
     const manualWaiting = /직접복사님의 주소 입력을\s*기다리고 있어요\./;
-    await page.goto(manualOwnerUrl);
+    await openSyntheticCheckout(page, recipient.origin, manualOrder.ownerToken);
     await expect(entryHeading).toHaveText(manualEntry);
     await page.evaluate(() => {
       Object.defineProperty(navigator, 'clipboard', { configurable: true, value: undefined });
@@ -1035,7 +1051,7 @@ test('깜짝 문구는 복사 확정 때 해당 주문에만 저장되고 받는
     const giftMetadata = await metadata(giftPage);
     const classicMetadata = await metadata(classicPage);
     const page = await sender.newPage();
-    await page.goto(origin + '/complete/#' + first.ownerToken);
+    await openSyntheticCheckout(page, origin, first.ownerToken);
     await page.evaluate(() => {
       window.writtenLinks = [];
       Object.defineProperty(navigator, 'clipboard', { configurable: true, value: {
@@ -1228,7 +1244,7 @@ test('깜짝 문구는 복사 확정 때 해당 주문에만 저장되고 받는
     assert.deepEqual(await read('gift-address', first.shareToken), { registered: true });
 
     // While A is viewing the default preview, B confirms different wording for the same order.
-    await page.goto(origin + '/complete/#' + second.ownerToken);
+    await openSyntheticCheckout(page, origin, second.ownerToken);
     await expect(page.locator('.paid-entry-title')).toHaveText(/두번째님께 엽서를 전달할 주소를\s*입력해 주세요\./);
     await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', { configurable: true, value: {
       writeText: async url => { window.lastLink = url; },

@@ -6,7 +6,7 @@ function customMessage({ title, description }) {
     return title === null ? {} : { giftMessage: { title, description } };
 }
 
-export function openAddresses(db, clock) {
+export function openAddresses(db, clock, byOwner) {
     db.exec(`
         CREATE TABLE IF NOT EXISTS address_links (
             orderId TEXT PRIMARY KEY REFERENCES orders(orderId), shareToken TEXT NOT NULL UNIQUE
@@ -47,14 +47,13 @@ export function openAddresses(db, clock) {
         WHERE title<>excluded.title OR description<>excluded.description`);
     const clearMessage = db.prepare('DELETE FROM gift_messages WHERE orderId=?');
     const registered = db.prepare('SELECT 1 FROM addresses WHERE orderId=?');
-    const owner = db.prepare('SELECT orderId,status,senderName FROM orders WHERE ownerToken=?');
     const shared = db.prepare(`SELECT o.orderId,o.status,o.senderName FROM address_links l
         JOIN orders o ON o.orderId=l.orderId WHERE l.shareToken=?`);
     function isRegistered(orderId) {
         return !!registered.get(orderId);
     }
     function authorizedOrder(token) {
-        const order = owner.get(token) ?? shared.get(token);
+        const order = typeof token === 'string' ? shared.get(token) ?? byOwner(token, true) : byOwner(token);
         if (!order) throw new HttpError(404, '주소 입력 링크를 찾을 수 없어요.');
         if (order.status !== 'paid') throw new HttpError(409, '결제 완료 후 주소를 등록할 수 있어요.');
         return order;

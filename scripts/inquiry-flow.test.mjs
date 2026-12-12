@@ -207,7 +207,8 @@ test('주문 상세에서 선택한 엽서를 인증 후 연결하고 유효한 
   const sender = { senderName: '엽서문의', senderPhone: '01000000303' };
   const paid = await ownOrder(ctx, origin, sender, 'approve');
   const failed = await ownOrder(ctx, origin, sender, 'fail');
-  await page.goto('/complete/#' + paid.ownerToken);
+  await page.evaluate(token => sessionStorage.setItem('postcard.mock.order-access', token), paid.ownerToken);
+  await page.goto('/complete/');
   await page.getByRole('link', { name: '이 엽서 문의하기' }).click();
   const field = page.getByRole('textbox', { name: /문의 내용/ });
   const save = page.getByRole('button', { name: /등록/ });

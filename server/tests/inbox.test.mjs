@@ -23,21 +23,21 @@ test('paid and address confirmations persist exactly once; failed and cancelled 
     const before = await inbox(app);
     assert.deepEqual(before.map(message => message.type), ['address', 'paid']);
     for (const message of before) {
-        const keys = ['createdAt', 'id', 'linkLabel', 'orderId', 'ownerToken', 'phone', 'text', 'type'];
+        const keys = ['createdAt', 'id', 'linkLabel', 'orderId', 'link', 'phone', 'text', 'type'];
         if (message.type === 'paid') {
             keys.push('fromPhone');
             assert.equal(message.fromPhone, '01000001111');
-            assert.notEqual(message.ownerToken, shareToken);
-            assert.equal((await app.call('/api/order', { token: message.ownerToken })).body.orderId, order.orderId);
+            assert.match(message.link, /^\/my-postcards\/#r=[a-f0-9]{64}$/);
+            assert.ok(!message.link.includes(shareToken));
         }
         assert.deepEqual(Object.keys(message).sort(), keys.sort());
         assert.equal(message.phone, '01000002222');
         assert.ok(!message.text.includes(address.baseAddress));
-        assert.equal(message.linkLabel, '내 주문 보기');
+        assert.equal(message.linkLabel, '내 엽서 확인하기');
         assert.equal(message.text, message.type === 'paid'
-            ? '[오렌지포스트카드] 엽서 1장(3,900원) 결제가 완료되었습니다.\n내 주문에서 주소를 입력하거나, 받는 분께 보낼 주소 입력 링크를 복사해 주세요.'
+            ? '[오렌지포스트카드] 엽서 1장(3,900원) 결제가 완료되었습니다.\n받는 분의 주소를 입력하거나 주소 입력 링크를 공유해 주세요.'
             : '[오렌지포스트카드] 받는 분의 주소가 등록되었습니다.');
-        assert.equal(message.ownerToken, order.ownerToken);
+        assert.ok(!message.link.includes(order.ownerToken));
         assert.equal(message.orderId, order.orderId);
         assert.ok(Number.isFinite(Date.parse(message.createdAt)));
     }

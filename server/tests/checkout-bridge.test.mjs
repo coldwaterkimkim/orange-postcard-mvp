@@ -19,7 +19,7 @@ test('checkout routes pass the lookup cookie and payment bearer to the matching 
         const call = JSON.parse(body);
         calls.push(call);
         if (call.p_session !== session) return Response.json({ __error: 401, message: '인증 필요' });
-        return Response.json(call.p_route === '/api/orders' ? { checkoutUrl: '/pay/#' + owner } : { status: 'paid' });
+        return Response.json(call.p_route === '/api/orders' ? { checkoutUrl: '/pay/', ownerToken: owner } : { status: 'paid' });
     });
     async function request(route, body, headers) {
         const res = { setHeader() {}, status(code) { this.code = code; return this; }, json(payload) { this.body = payload; } };
@@ -29,7 +29,7 @@ test('checkout routes pass the lookup cookie and payment bearer to the matching 
     const postcard = draft();
     const cookie = 'postcard_lookup=' + session;
     assert.equal((await request('lookup/checkout', postcard)).code, 401);
-    assert.equal((await request('lookup/checkout', postcard, { cookie })).body.checkoutUrl, site + '/pay/#' + owner);
+    assert.equal((await request('lookup/checkout', postcard, { cookie })).body.checkoutUrl, site + '/pay/');
     assert.deepEqual(calls[1].p_payload, postcard);
     const paid = await request('lookup/checkout-payment', { outcome: 'approve' }, { cookie, authorization: 'Bearer ' + owner });
     assert.equal(paid.code, 200);

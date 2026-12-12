@@ -2,8 +2,8 @@ import { fields, giftMessageInput, guestInquiryInput, HttpError, inquiryInput, i
 
 const site = 'https://orangepostcard.vercel.app';
 const uuid = '[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}';
-const gets = new Set(['order','address','gift-address','lookup/orders','lookup/inquiry-orders','lookup/inquiries','admin/orders','admin/inquiries']);
-const posts = new Set(['orders','mock-payment','address','order/save-link','order/recipient-link-copied','order/gift-message','inquiries','lookup/start','lookup/verify','lookup/logout','lookup/inquiries','admin/login','admin/logout']);
+const gets = new Set(['lookup/order','lookup/address','order','address','gift-address','lookup/orders','lookup/inquiry-orders','lookup/inquiries','admin/orders','admin/inquiries']);
+const posts = new Set(['lookup/address','lookup/order/save-link','lookup/order/recipient-link-copied','lookup/order/gift-message','orders','mock-payment','address','order/save-link','order/recipient-link-copied','order/gift-message','inquiries','lookup/start','lookup/verify','lookup/logout','lookup/inquiries','admin/login','admin/logout']);
 const detail = new RegExp('^(?:lookup/inquiries|admin/(?:orders|inquiries))/' + uuid + '$');
 const action = new RegExp('^admin/(?:orders/' + uuid + '/(?:produce|ship)|inquiries/' + uuid + '/(?:answer|notify))$');
 const enroll = new RegExp('^lookup/inquiries/' + uuid + '/notifications$');
@@ -16,6 +16,7 @@ const sessions = {
 };
 
 function payloadFor(route, body) {
+    if (route === 'lookup/order/gift-message' || route === 'lookup/address') route = route.slice('lookup/'.length);
     if (route === 'orders') return orderInput(body);
     if (route === 'lookup/start') return lookupInput(body);
     if (route === 'lookup/inquiries') return inquiryInput(body);
@@ -54,7 +55,9 @@ export default async function bridge(req, res) {
     }
     const session = path.startsWith('lookup/') ? sessions.lookup : path.startsWith('admin/') ? sessions.admin : null;
     const cookie = session && (req.headers.cookie || '').split(';').map(s=>s.trim()).find(s=>s.startsWith(session.name+'='))?.slice(session.name.length+1);
-    const bearer = /^Bearer ([a-f0-9]{64})$/.exec(req.headers.authorization || '')?.[1] || null;
+    const reference = (req.headers.authorization || '').match(/^Bearer ([a-f0-9-]+)$/)?.[1];
+    const bearer = token.test(reference) || (route.startsWith('lookup/') && new RegExp('^' + uuid + '$').test(reference))
+        ? reference : null;
     const priv = process.env.POSTCARD_BRIDGE_TOKEN;
     const url = process.env.POSTCARD_SUPABASE_URL;
     const key = process.env.POSTCARD_SUPABASE_PUBLISHABLE_KEY;
@@ -76,7 +79,7 @@ export default async function bridge(req, res) {
             delete result.__session;
         }
         if (route === 'orders') {
-            if (!/^\/(?:pay|complete)\/#(?:[a-f0-9]{64})$/.test(result.checkoutUrl)) throw Error('Invalid checkout path');
+            if (!/^\/(?:pay|complete)\/$/.test(result.checkoutUrl) || !token.test(result.ownerToken)) throw Error('Invalid checkout path');
             result.checkoutUrl = site+result.checkoutUrl;
         }
         return res.status(200).json(result);

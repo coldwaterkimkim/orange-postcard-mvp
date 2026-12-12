@@ -1,12 +1,12 @@
 import { HttpError, fields } from './input.mjs';
-import { addressNotice, orderLinkLabel, paidNotice, replyLinkLabel, replyNotice } from './sms-copy.mjs';
+import { addressNotice, orderLinkLabel, orderLookupPath, paidNotice, reminder24Notice, replyLinkLabel, replyNotice, shippedNotice } from './sms-copy.mjs';
 
 const messages = {
     saved: '나중에 주소를 입력하려면 내 주문 링크를 열어 주세요.',
     address: addressNotice,
-    reminder: '엽서를 보낼 주소가 필요해요. 주문 링크에서 주소를 입력해 주세요.',
+    reminder: reminder24Notice,
     resend: '엽서 주문 링크를 다시 보내드려요. 링크를 열어 진행 상황을 확인해 주세요.',
-    shipped: '손글씨 엽서를 발송했어요.',
+    shipped: shippedNotice,
 };
 const previews = ['reminder', 'resend', 'shipped'];
 
@@ -76,7 +76,7 @@ export function openInbox(db, smsFrom) {
         INSERT INTO inbox_messages(orderId,type) SELECT orderId,'address' FROM addresses WHERE true
             ON CONFLICT(orderId,type) DO NOTHING;
     `);
-    const list = db.prepare(`SELECT m.id,m.orderId,m.type,o.senderPhone AS phone,o.amount,o.ownerToken,m.createdAt,m.fromPhone
+    const list = db.prepare(`SELECT m.id,m.orderId,m.type,o.senderPhone AS phone,o.amount,o.locator,m.createdAt,m.fromPhone
         FROM inbox_messages m JOIN orders o ON m.orderId=o.orderId ORDER BY m.id DESC`);
     const stampSender = db.prepare("UPDATE inbox_messages SET fromPhone=? WHERE orderId=? AND type='paid' AND fromPhone IS NULL");
     const insert = db.prepare('INSERT INTO inbox_messages(orderId,type) VALUES (?,?) ON CONFLICT(orderId,type) DO NOTHING');
@@ -88,10 +88,11 @@ export function openInbox(db, smsFrom) {
             if (smsFrom) stampSender.run(smsFrom, orderId);
         },
         list(otherMessages) {
-            const rows = list.all().map(({ amount, fromPhone, ...row }) => {
+            const rows = list.all().map(({ amount, fromPhone, locator, ...row }) => {
                 if (row.type === 'saved') row.fromPhone = fromPhone ?? smsFrom;
                 if (row.type === 'paid' && fromPhone) row.fromPhone = fromPhone;
-                if (row.type === 'paid' || row.type === 'address') row.linkLabel = orderLinkLabel;
+                row.link = orderLookupPath(locator);
+                row.linkLabel = orderLinkLabel;
                 return { ...row, text: row.type === 'paid' ? paidNotice(amount) : messages[row.type] };
             });
             if (!otherMessages.length) return { messages: rows };

@@ -155,15 +155,23 @@ async function api(req, res, path, store, auth, origin, tests) {
         const order = store.create(await readJson(req));
         return { ...order, checkoutUrl: mockPayment.checkoutUrl(order) };
     }
-    if (req.method === 'GET' && path === '/api/order') return store.order(bearer(req));
+    // Only these owner operations accept a lookup cookie. Never grant payment
+    // or recipient privileges just because a customer is signed in.
+    const viaLookup = /^\/api\/lookup\/(?:order(?:\/(?:recipient-link-copied|gift-message|save-link))?|address)$/.test(path);
+    if (viaLookup) path = path.replace('/lookup/', '/');
+    const access = () => viaLookup ? {
+        session: sessionToken(req),
+        reference: /^Bearer ([a-f0-9]{64}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/.exec(req.headers.authorization || '')?.[1] || '',
+    } : bearer(req);
+    if (req.method === 'GET' && path === '/api/order') return store.order(access());
     if (req.method === 'POST' && path === '/api/order/recipient-link-copied') {
-        return store.markRecipientLinkCopied(bearer(req), await readJson(req));
+        return store.markRecipientLinkCopied(access(), await readJson(req));
     }
-    if (req.method === 'POST' && path === '/api/order/gift-message') return store.saveGiftMessage(bearer(req), await readJson(req));
+    if (req.method === 'POST' && path === '/api/order/gift-message') return store.saveGiftMessage(access(), await readJson(req));
     if (req.method === 'GET' && path === '/api/gift-address') return store.giftAddress(bearer(req));
-    if (req.method === 'POST' && path === '/api/order/save-link') return store.saveLink(bearer(req), await readJson(req));
-    if (req.method === 'GET' && path === '/api/address') return store.address(bearer(req));
-    if (req.method === 'POST' && path === '/api/address') return store.registerAddress(bearer(req), await readJson(req));
+    if (req.method === 'POST' && path === '/api/order/save-link') return store.saveLink(access(), await readJson(req));
+    if (req.method === 'GET' && path === '/api/address') return store.address(access());
+    if (req.method === 'POST' && path === '/api/address') return store.registerAddress(access(), await readJson(req));
     if (req.method === 'POST' && path === '/api/mock-payment') return store.applyPaymentResult(bearer(req), mockPayment.result(await readJson(req)));
     throw new HttpError(404, '요청 경로를 확인해 주세요.');
 }

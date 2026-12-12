@@ -9,6 +9,8 @@ insert into postcard.orders(orderid,ownertoken,requestid,message,receivername,re
 -- Delivery tests model provider-confirmed orders, never a mock checkout.
 update postcard.orders set paymentprovider='fixture' where orderid in ('historical','new','other');
 insert into postcard.order_approvals(orderid,approvedat) values ('historical',postcard.now_ms());
+update postcard.orders set paymentprovider='fixture',locator=case orderid when 'new' then repeat('1',64) else repeat('2',64) end
+    where orderid in ('new','other');
 update postcard.settings set value='1' where key='sms_enabled';
 insert into postcard.order_approvals(orderid,approvedat) values ('new',postcard.now_ms()), ('other',postcard.now_ms());
 insert into postcard.address_links values ('new','share1',0), ('other','share2',0);
@@ -45,9 +47,9 @@ begin
     ) then raise exception 'Wrong SMS recipient'; end if;
     if exists (
         select 1 from (values
-            ('paid', 'new', E'엽서 1장(3,900원) 결제가 완료되었습니다.\n내 주문에서 주소를 입력하거나, 받는 분께 보낼 주소 입력 링크를 복사해 주세요.\n내 주문 보기 https://orangepostcard.vercel.app/complete/#token1'),
-            ('address', 'new', E'받는 분의 주소가 등록되었습니다.\n내 주문 보기 https://orangepostcard.vercel.app/complete/#token1'),
-            ('shipped', 'new', E'엽서를 우편으로 발송했습니다.\n내 주문 보기 https://orangepostcard.vercel.app/complete/#token1'),
+            ('paid', 'new', E'엽서 1장(3,900원) 결제가 완료되었습니다.\n받는 분의 주소를 입력하거나 주소 입력 링크를 공유해 주세요.\n내 엽서 확인하기\n' || postcard.order_sms_link('new')),
+            ('address', 'new', E'받는 분의 주소가 등록되었습니다.\n내 엽서 확인하기\n' || postcard.order_sms_link('new')),
+            ('shipped', 'new', E'엽서를 우편으로 발송했습니다.\n내 엽서 확인하기\n' || postcard.order_sms_link('new')),
             ('otp', 'fresh', '인증번호는 012345입니다. 3분 안에 입력해 주세요.'),
             ('reply', 'inquiry', E'남겨주신 문의에 답변이 등록되었습니다.\n답변 확인하기 https://orangepostcard.vercel.app/inquiries/#inquiry')
         ) as expected(kind, ref, message)
@@ -94,8 +96,8 @@ begin
         job := public.postcard_sms_pull(token);
         exit when job is null;
         jobs := jobs+1;
-        if jobs>8 or not (job->>'to'='01000000000' and job->>'text' ~ '/(complete/#token1|inquiries/#inquiry)$' or
-                          job->>'to'='01022222222' and job->>'text' ~ '/(complete/#token2|inquiries/#other-inquiry)$') then
+        if jobs>8 or not (job->>'to'='01000000000' and job->>'text' ~ '/(my-postcards/#r=1{64}|inquiries/#inquiry)$' or
+                          job->>'to'='01022222222' and job->>'text' ~ '/(my-postcards/#r=2{64}|inquiries/#other-inquiry)$') then
             raise exception 'Duplicate claim or another customer’s link';
         end if;
     end loop;

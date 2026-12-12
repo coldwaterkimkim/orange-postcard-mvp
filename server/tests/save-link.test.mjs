@@ -78,7 +78,8 @@ test('existing paid and saved history retains dates, numbers and owner links whe
         const sms = saved.find(row => row.orderId === order.orderId);
         assert.equal(sms.createdAt, '2026-12-03T01:02:03.000Z');
         assert.equal(sms.phone, '01000000000');
-        assert.equal(sms.ownerToken, order.ownerToken);
+        assert.match(sms.link, /^\/my-postcards\/#r=[a-f0-9]{64}$/);
+        assert.ok(!sms.link.includes(order.ownerToken));
         assert.deepEqual(await save(app, order.ownerToken), { status: 200, body: { created: false } });
         await app.pay(order.ownerToken, 'approve');
     }

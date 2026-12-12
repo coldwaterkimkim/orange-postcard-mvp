@@ -1,5 +1,6 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
+import { checkoutLifetime, paidLifetime, openOrderAccess } from './order-access.mjs';
 import { openLookup } from './lookup.mjs';
 import { openInquiries } from './inquiries.mjs';
 import { openFulfillment } from './fulfillment.mjs';
@@ -26,14 +27,15 @@ export function openStore(filename, clock = Date.now, smsFrom = null) {
         ) STRICT;
         CREATE INDEX IF NOT EXISTS orders_due ON orders(dueAt) WHERE dueAt IS NOT NULL;
     `);
-    const { numbers, addresses, inbox, fulfillment, lookup, inquiries } = transaction(() => {
+    const { numbers, addresses, inbox, fulfillment, lookup, inquiries, byOwner } = transaction(() => {
         const numbers = openPostcardNumbers(db, clock);
-        const addresses = openAddresses(db, clock);
+        const byOwner = openOrderAccess(db, clock, token => lookup.requireSender(token));
+        const addresses = openAddresses(db, clock, byOwner);
         const fulfillment = openFulfillment(db, clock, transaction);
         const inbox = openInbox(db, smsFrom);
         const lookup = openLookup(db, clock, transaction, settleDue, smsFrom);
         const inquiries = openInquiries(db, clock, lookup.withSender, settleDue, transaction, smsFrom);
-        return { numbers, addresses, inbox, fulfillment, lookup, inquiries };
+        return { numbers, addresses, inbox, fulfillment, lookup, inquiries, byOwner };
     });
     let timer;
 
@@ -49,14 +51,11 @@ export function openStore(filename, clock = Date.now, smsFrom = null) {
         }
     }
 
-    function byOwner(token) {
-        const row = db.prepare('SELECT * FROM orders WHERE ownerToken=?').get(token);
-        if (!row) throw new HttpError(404, '주문을 찾을 수 없어요.');
-        return row;
-    }
     function markPaid(orderId) {
         const approvedAt = clock();
-        db.prepare("UPDATE orders SET status='paid', dueAt=NULL, paymentUpdatedAt=? WHERE orderId=?").run(approvedAt, orderId);
+        db.prepare(`UPDATE orders SET status='paid', dueAt=NULL, paymentUpdatedAt=?,
+            ownerExpiresAt=CASE WHEN ownerExpiresAt IS NOT NULL THEN ? END WHERE orderId=?`)
+            .run(approvedAt, approvedAt + paidLifetime, orderId);
         inbox.capturePaidSender(orderId);
         db.prepare('INSERT INTO order_approvals(orderId,approvedAt) VALUES (?,?)').run(orderId, approvedAt);
         numbers.issue(orderId, approvedAt);
@@ -81,6 +80,8 @@ export function openStore(filename, clock = Date.now, smsFrom = null) {
     transaction(settleDue);
     schedule();
 
+    const cleanup = setInterval(lookup.purgeExpired, 60_000);
+    cleanup.unref();
     return {
         lookup,
         inquiries,
@@ -99,12 +100,13 @@ export function openStore(filename, clock = Date.now, smsFrom = null) {
                     const orderId = randomUUID();
                     const ownerToken = randomBytes(32).toString('hex');
                     db.prepare(`INSERT INTO orders
-                        (orderId,ownerToken,requestId,message,receiverName,receiverPhone,senderName,senderPhone,amount,status,createdAt)
-                        VALUES (?,?,?,?,?,?,?,?,?,'pending',?)`)
+                        (orderId,ownerToken,requestId,message,receiverName,receiverPhone,senderName,senderPhone,amount,status,createdAt,ownerExpiresAt,locator)
+                        VALUES (?,?,?,?,?,?,?,?,?,'pending',?,?,lower(hex(randomblob(32))))`)
                         .run(orderId, ownerToken, input.requestId, input.message, input.receiverName,
-                            input.receiverPhone, input.senderName, input.senderPhone, AMOUNT, clock());
+                            input.receiverPhone, input.senderName, input.senderPhone, AMOUNT, clock(), clock() + checkoutLifetime);
                     row = byOwner(ownerToken);
                 }
+                if (!(row.ownerExpiresAt > clock())) throw new HttpError(409, '주문 권한이 만료됐어요. 내 엽서에서 확인해 주세요.');
                 return { orderId: row.orderId, ownerToken: row.ownerToken, status: row.status, amount: row.amount };
             });
         },
@@ -187,6 +189,7 @@ export function openStore(filename, clock = Date.now, smsFrom = null) {
         },
         close() {
             clearTimeout(timer);
+            clearInterval(cleanup);
             db.close();
         },
     };

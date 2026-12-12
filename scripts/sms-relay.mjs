@@ -7,7 +7,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { sendOwnerTest, solapiRelayOrigin, solapiTransport } from './solapi-client.mjs';
-import { addressNotice, orderLinkLabel, paidNotice, replyLinkLabel, replyNotice, shippedNotice, verificationNotice } from '../server/sms-copy.mjs';
+import { addressNotice, orderLinkLabel, orderLookupPath, paidNotice, replyLinkLabel, replyNotice, shippedNotice, verificationNotice } from '../server/sms-copy.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const OTP_TTL = 180_000;
@@ -121,7 +121,7 @@ export function openRelay(config, options = {}) {
         source.exec('PRAGMA query_only=ON; PRAGMA busy_timeout=3000');
         const events = source.prepare(selectEvents);
         const version = source.prepare('PRAGMA data_version');
-        const payment = source.prepare('SELECT ownerToken,amount FROM orders WHERE orderId=? AND senderPhone=?');
+        const payment = source.prepare('SELECT locator,amount FROM orders WHERE orderId=? AND senderPhone=?');
         const reply = source.prepare('SELECT inquiryId FROM inquiry_answer_messages WHERE inquiryId=? AND phone=?');
         const otp = source.prepare('SELECT code FROM lookup_challenges WHERE id=? AND senderPhone=? AND remaining>0 AND issuedAt>?');
         const meta = statSync(config.source, { bigint: true });
@@ -173,7 +173,7 @@ export function openRelay(config, options = {}) {
             const row = payment.get(ref, config.domestic);
             if (!row) return null;
             const notice = kind === 'paid' ? paidNotice(row.amount) : kind === 'address' ? addressNotice : shippedNotice;
-            return notice + '\n' + orderLinkLabel + ' ' + config.origin + '/complete/#' + encodeURIComponent(row.ownerToken);
+            return notice + '\n' + orderLinkLabel + '\n' + config.origin + orderLookupPath(row.locator);
         }
         return {
             initial,

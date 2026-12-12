@@ -47,7 +47,7 @@ export function NameField({ role, id = role + 'Name', value, onChange, label }) 
     </div>;
 }
 
-export function PhoneField({ name, id = name, value, onChange, description }) {
+export function PhoneField({ name, id = name, value, onChange, description, autoComplete }) {
     const [editingText, setEditingText] = useState(null);
     const invalid = editingText === null && Boolean(value) && !isValidPhone(name, value);
     const error = invalid ? '휴대전화 번호를 확인해 주세요.' : '';
@@ -72,7 +72,7 @@ export function PhoneField({ name, id = name, value, onChange, description }) {
             <label htmlFor={id} className="text-xs font-bold text-gray-400 mb-2 uppercase tracking-wide">휴대전화 번호</label>
             <input
                 id={id} name={name} type="tel" inputMode="tel" required
-                autoComplete={`section-${name.toLowerCase()} tel`}
+                autoComplete={autoComplete ?? `section-${name.toLowerCase()} tel`}
                 value={editingText ?? displayPhone(value)}
                 onChange={handleChange}
                 onFocus={() => setEditingText(displayPhone(value))}

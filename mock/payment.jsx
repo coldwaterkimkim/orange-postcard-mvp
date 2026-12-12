@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { lookupPath, forgetOrder } from './order-access.js';
 import { api, orderPath, won } from './client.js';
 import { SenderAddress } from './address.jsx';
 import { fulfillmentState, fulfillmentStates } from './fulfillment.js';
@@ -49,7 +50,11 @@ export function useOrder(token, watchPaid = false) {
             return next;
         } catch (e) {
             if (!request.signal.aborted) {
-                if ([401, 403, 404].includes(e.status)) setOrder(null);
+                if ([401, 403, 404].includes(e.status)) {
+                    setOrder(null);
+                    forgetOrder(token);
+                    location.replace(lookupPath(token.reference));
+                }
                 setError(e.message);
             }
         } finally {

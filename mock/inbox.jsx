@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { api, inquiryPath } from './client.js';
-import { absoluteOrderLink } from './share.jsx';
 import { displayPhone } from '../write/phone-field.jsx';
 
 const eventNames = {
@@ -36,7 +35,7 @@ function Message({ message }) {
             ? message.inquiryId && <a className="text-link" href={answerLink(message)}>답변 확인하기</a>
             : message.orderId && <>
                 <p className="message-order">주문번호 {message.orderId}</p>
-                {message.ownerToken && <a className="text-link" href={absoluteOrderLink('complete', message.ownerToken)}>{message.linkLabel ?? '내 주문 열기'}</a>}
+                {message.link && <a className="text-link" href={new URL(message.link, window.__POSTCARD_SHARE_ORIGIN__ || location.origin).href}>{message.linkLabel}</a>}
             </>}
     </li>;
 }

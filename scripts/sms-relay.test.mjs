@@ -40,7 +40,7 @@ function demo(t) {
     return { config, store, sender, reader, received, relay, paid, advance: ms => { now += ms; } };
 }
 
-test('baseline excludes past events; real events use owner-only links, one domestic identity and a separate journal', t => {
+test('baseline excludes past events; real events use lookup-only links, one domestic identity and a separate journal', t => {
     const x = demo(t);
     const old = x.paid();
     const tables = () => x.reader.prepare('SELECT name FROM sqlite_schema ORDER BY name').all();
@@ -57,11 +57,13 @@ test('baseline excludes past events; real events use owner-only links, one domes
     x.store.preview({ orderId: order.orderId, type: 'shipped' });
     worker.tick();
     assert.equal(x.received.length, 2);
-    const orderLink = '내 주문 보기 https://postcard.example/complete/#' + order.ownerToken;
+    const path = x.store.inbox().messages.find(m => m.orderId === order.orderId).link;
+    assert.match(path, /^\/my-postcards\/#r=[0-9a-f]{64}$/);
+    const orderLink = '내 엽서 확인하기\nhttps://postcard.example' + path;
     assert.equal(x.received[0], '[오렌지포스트카드] 엽서 1장(3,900원) 결제가 완료되었습니다.\n' +
-        '내 주문에서 주소를 입력하거나, 받는 분께 보낼 주소 입력 링크를 복사해 주세요.\n' + orderLink);
+        '받는 분의 주소를 입력하거나 주소 입력 링크를 공유해 주세요.\n' + orderLink);
     assert.equal(x.received[1], '[오렌지포스트카드] 받는 분의 주소가 등록되었습니다.\n' + orderLink);
-    assert.ok(x.received.every(text => text.includes('https://postcard.example/complete/#' + order.ownerToken) &&
+    assert.ok(x.received.every(text => text.includes(orderLink) && !text.includes(order.ownerToken) &&
         !text.includes(old.ownerToken)));
     x.store.fulfillment.advance(order.orderId, 'produce', {});
     x.store.fulfillment.advance(order.orderId, 'ship', {});
@@ -95,7 +97,7 @@ test('both local payment notices show the amount stored on a legacy order', t =>
     worker.tick();
     assert.match(x.received[0], /엽서 1장\(2,500원\)/);
     const receipt = x.store.inbox().messages.find(message => message.type === 'paid');
-    assert.equal(x.received[0], receipt.text + '\n' + receipt.linkLabel + ' https://postcard.example/complete/#' + receipt.ownerToken);
+    assert.equal(x.received[0], receipt.text + '\n' + receipt.linkLabel + '\nhttps://postcard.example' + receipt.link);
 });
 
 test('a stale or already consumed code is never dispatched, even when it was already queued', t => {
@@ -192,7 +194,7 @@ test('SOLAPI sends the exact owner test and a new paid order through the loopbac
             if (id === 'redirect') { res.writeHead(307, { Location:'/other' }).end(); return; }
             const validSmoke = id === 'solapi-owner-smoke-v1' && text === '문자 수신 테스트';
             const validOrder = /^[a-f0-9]{64}$/.test(id) && text.startsWith('[오렌지포스트카드] 엽서 1장(3,900원)') &&
-                text.includes('\\n내 주문 보기 https://postcard.example/complete/#');
+                text.includes('\\n내 엽서 확인하기\\nhttps://postcard.example/my-postcards/#r=');
             if (to !== '01000004567' || (!validSmoke && !validOrder)) {
                 res.writeHead(422).end(JSON.stringify({state:'failed'})); return;
             }

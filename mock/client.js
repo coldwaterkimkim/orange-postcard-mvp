@@ -1,4 +1,8 @@
 export async function api(path, { token, body, signal, readResponse = true } = {}) {
+    if (token?.reference) {
+        path = 'lookup/' + path;
+        token = token.reference;
+    }
     let response;
     try {
         const prefix = window.__POSTCARD_SANDBOX__ && !path.startsWith('admin/') ? '/api/admin/sandbox/' : '/api/';
@@ -37,6 +41,7 @@ export function tokenFromLink() {
 }
 
 export function orderPath(page, token) {
+    if (page === 'pay' || page === 'complete') return '/' + page + '/';
     return '/' + page + '/#' + encodeURIComponent(token);
 }
 

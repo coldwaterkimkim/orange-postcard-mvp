@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { VerifySender } from './verify-sender.jsx';
-import { api, orderPath } from './client.js';
+import { api } from './client.js';
+import { detailPath, validReference } from './order-access.js';
 import { orderNumberLabel, recipientLabel } from './order-label.mjs';
 import { customerStageLabels, fulfillmentState } from './fulfillment.js';
 import { useVisibleRefresh } from './visible-refresh.js';
@@ -27,10 +28,8 @@ function OrderList({ orders, onEdit, loggingOut }) {
     </div>;
     return <ul className="lookup-orders" aria-label="보낸 엽서" role="list">
         {orders.map(order => {
-            const url = new URL(orderPath('complete', order.ownerToken), location.origin);
             const stage = fulfillmentState(order);
-            url.searchParams.set('from', 'my-postcards');
-            return <li key={order.orderId}><a href={url.pathname + url.search + url.hash} onClick={rememberPosition}>
+            return <li key={order.orderId}><a href={detailPath(order.orderId)} onClick={rememberPosition}>
                 <strong>{recipientLabel(order.receiverName)}</strong>
                 <span className={stage === 'awaiting_address' ? 'lookup-status needs-address' : 'lookup-status'}>
                     <span className="lookup-state">{customerStageLabels[stage]}</span>
@@ -42,7 +41,8 @@ function OrderList({ orders, onEdit, loggingOut }) {
     </ul>;
 }
 
-export function MyPostcards() {
+export function MyPostcards({ token }) {
+    const reference = token.startsWith('r=') ? token.slice(2) : null;
     const [screen, setScreen] = useState('checking');
     const [orders, setOrders] = useState([]);
     const [error, setError] = useState('');
@@ -62,6 +62,15 @@ export function MyPostcards() {
         read.current = current;
         if (background !== true) setRefreshing(true);
         try {
+            if (reference !== null) {
+                if (!validReference(reference)) {
+                    setScreen('unavailable');
+                    return;
+                }
+                const order = await api('lookup/order', { token: reference, signal: current.signal });
+                if (!current.signal.aborted) location.replace(detailPath(order.orderId));
+                return;
+            }
             const result = await api('lookup/orders', { signal: current.signal });
             if (current.signal.aborted) return;
             setOrders(result.orders);
@@ -74,6 +83,9 @@ export function MyPostcards() {
                 setOrders([]);
                 setError('');
                 setScreen('verify');
+            } else if (reference && [403, 404].includes(e.status)) {
+                setOrders([]);
+                setScreen('unavailable');
             } else {
                 setError(e.message);
                 setScreen(current => current === 'orders' ? current : 'error');
@@ -81,7 +93,7 @@ export function MyPostcards() {
         } finally {
             if (read.current === current) { read.current = null; setRefreshing(false); }
         }
-    }, []);
+    }, [reference]);
 
     useEffect(() => {
         returnPosition.current = takePosition();
@@ -98,7 +110,7 @@ export function MyPostcards() {
         };
     }, [refresh]);
 
-    useVisibleRefresh(refresh, cancelRead, screen === 'orders' ? 3000 : null, screen !== 'verify' && !loggingOut);
+    useVisibleRefresh(refresh, cancelRead, screen === 'orders' ? 3000 : null, !['verify', 'unavailable'].includes(screen) && !loggingOut);
 
     useLayoutEffect(() => {
         if (moveFocus.current) {
@@ -142,6 +154,12 @@ export function MyPostcards() {
         </div>
         <h1 ref={title} tabIndex={-1}>내 엽서 확인하기</h1>
         {screen === 'checking' && <p className="lookup-intro" role="status">주문을 확인하고 있어요…</p>}
+        {screen === 'unavailable' && <>
+            <p role="alert" className="error">인증한 정보로 이 엽서를 찾지 못했어요. 링크와 보내는 분 정보를 확인해 주세요.</p>
+            <a className="text-link" href="/my-postcards/">내 엽서 목록 보기</a>
+            <button type="button" className="text-button" onClick={logout} disabled={loggingOut}>다른 정보로 인증하기</button>
+            {error && <p role="alert" className="error">{error}</p>}
+        </>}
         {screen === 'verify' && <VerifySender onVerified={() => { moveFocus.current = true; return refresh(); }} />}
         {screen === 'error' && <><p role="alert" className="error">{error}</p><button type="button" className="secondary" onClick={refresh} disabled={refreshing}>다시 확인하기</button></>}
         {screen === 'orders' && <>

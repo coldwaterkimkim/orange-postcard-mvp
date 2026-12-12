@@ -173,10 +173,12 @@ test('messages recovered while opening an older database cannot supply an approv
     });
     app.open();
     assert.equal(app.store.inbox().messages.length, 2);
-    assert.deepEqual(old.map(order => app.number(order)), [undefined, undefined]);
+    withDatabase(app.filename, db => assert.equal(db.prepare('SELECT count(*) AS n FROM postcard_numbers').get().n, 0));
+    for (const order of old) assert.throws(() => app.number(order), error => error.status === 404);
     app.close();
     app.open();
-    assert.deepEqual(old.map(order => app.number(order)), [undefined, undefined]);
+    withDatabase(app.filename, db => assert.equal(db.prepare('SELECT count(*) AS n FROM postcard_numbers').get().n, 0));
+    for (const order of old) assert.throws(() => app.number(order), error => error.status === 404);
 });
 
 for (const hasInbox of [false, true]) {

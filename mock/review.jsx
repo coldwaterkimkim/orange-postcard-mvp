@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { api } from './client.js';
+import { rememberOrder } from './order-access.js';
 import { orderFields, prepareAttempt, readAttempt, saveAttempt } from './draft.js';
 import { NameField, PhoneField, contactReady, displayPhone } from '../write/phone-field.jsx';
 import { useMessageInput } from '../write/message-input.js';
@@ -139,6 +140,7 @@ export default function OrderReview({ formData, review, setReview, onClose, onSa
             const route = window.__POSTCARD_PREVIEW__ ? 'lookup/checkout' : 'orders';
             const order = await api(route, { body: { ...orderFields(formData), requestId: attempt.requestId } });
             saveAttempt({ ...attempt, ownerToken: order.ownerToken, orderId: order.orderId });
+            rememberOrder(order.ownerToken);
             location.assign(order.checkoutUrl);
         } catch (e) {
             const mustVerify = window.__POSTCARD_PREVIEW__ && e.status === 401;

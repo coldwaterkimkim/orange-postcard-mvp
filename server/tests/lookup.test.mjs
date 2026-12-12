@@ -72,7 +72,7 @@ test('localhost delivers the mock code; the lookup session lists only this sende
     for (const [i, order] of orders.entries()) {
         const expected = i === 0 ? recent : first;
         assert.deepEqual(order, {
-            orderId: expected.orderId, ownerToken: expected.ownerToken, receiverName: i === 0 ? '최근' : '먼저',
+            orderId: expected.orderId, receiverName: i === 0 ? '최근' : '먼저',
             addressRegistered: i !== 0, fulfillmentStatus: i === 0 ? 'awaiting_address' : 'ready_to_produce',
             postcardNumber: (await app.call('/api/order', { token: expected.ownerToken })).body.postcardNumber,
         });
