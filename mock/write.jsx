@@ -1,4 +1,5 @@
 import './cloud-runtime.js';
+import './analytics.mjs';
 import React from 'react';
 import { createRoot } from 'react-dom/client';
 import Wizard from '../write/app.jsx';

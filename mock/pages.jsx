@@ -1,4 +1,5 @@
 import './cloud-runtime.js';
+import { enabled, trackEntry, whenVisible } from './analytics.mjs';
 import React from 'react';
 import { createRoot } from 'react-dom/client';
 import { Pay, Complete } from './payment.jsx';
@@ -9,6 +10,8 @@ import { Admin } from './admin.jsx';
 import { Inquiries } from './inquiries.jsx';
 import { orderAccess } from './order-access.js';
 import { tokenFromLink } from './client.js';
+
+if (enabled) whenVisible(trackEntry);
 
 const routes = { pay: Pay, complete: Complete, address: SharedAddress, 'gift-address': SharedAddress, 'my-postcards': MyPostcards, inquiries: Inquiries, admin: Admin };
 if (typeof __POSTCARD_INCLUDE_INBOX__ === 'undefined' || __POSTCARD_INCLUDE_INBOX__) routes.inbox = Inbox;

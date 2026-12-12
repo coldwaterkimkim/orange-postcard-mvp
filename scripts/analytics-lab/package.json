@@ -1,0 +1,11 @@
+{
+  "name": "postcard-analytics-lab",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test lab.test.mjs"
+  },
+  "devDependencies": {
+    "posthog-js": "1.404.1"
+  }
+}

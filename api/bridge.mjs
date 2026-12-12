@@ -1,3 +1,5 @@
+import analytics from './analytics.mjs';
+import { checkoutAnalytics, addressAnalytics } from '../server/analytics.mjs';
 import { fields, giftMessageInput, guestInquiryInput, HttpError, inquiryInput, inquiryReplyInput, lookupInput, orderInput } from '../server/input.mjs';
 
 import { smsCommand } from '../server/sms-control.mjs';
@@ -19,13 +21,19 @@ const sessions = {
 function payloadFor(route, body) {
     if (route.startsWith('lookup/order/') || route === 'lookup/address') route = route.slice('lookup/'.length);
     if (route === 'admin/sms') return smsCommand(body);
-    if (route === 'orders') return orderInput(body);
+    if (route === 'orders') {
+        const { analytics, ...order } = body ?? {};
+        return { ...orderInput(order), analytics: checkoutAnalytics(analytics) };
+    }
     if (route === 'lookup/start') return lookupInput(body);
     if (route === 'lookup/inquiries') return inquiryInput(body);
     if (route === 'inquiries') return guestInquiryInput(body);
     if (route === 'order/gift-message') return giftMessageInput(body);
     if (route.endsWith('/answer')) return {body: inquiryReplyInput(body)};
-    if (route === 'address') fields(body, ['postcode','baseAddress','detailAddress','addressRevision','submissionId']);
+    if (route === 'address') {
+        fields(body, ['postcode','baseAddress','detailAddress','addressRevision','submissionId','analytics']);
+        addressAnalytics(body.analytics);
+    }
     else if (route === 'mock-payment') fields(body,['outcome']);
     else if (route.endsWith('/reissue')) fields(body,['addressRevision','mode']);
     else if (route === 'order/recipient-link-copied' || /\/(hold|resume|produce|ship)$/.test(route)) fields(body,['addressRevision']);
@@ -41,6 +49,7 @@ export default async function bridge(req, res) {
     const fail = (code,error) => res.status(code).json({error});
     const route = req.query.route;
     if (typeof route !== 'string' || req.headers.host === 'orangepostcard-postcode.vercel.app') return fail(404,'페이지를 찾을 수 없어요.');
+    if (route === 'analytics') return analytics(req, res);
     if (req.method !== 'GET' && req.method !== 'POST') return fail(405,'지원하지 않는 요청이에요.');
     const isPost = req.method === 'POST';
     if (!(isPost ? posts.has(route) || action.test(route) || enroll.test(route) : gets.has(route) || detail.test(route))) return fail(404,'페이지를 찾을 수 없어요.');

@@ -1,3 +1,4 @@
+import { screenEvent } from './analytics.mjs';
 import { createServer } from 'node:http';
 import { mkdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
@@ -121,6 +122,10 @@ async function api(req, res, path, store, auth, origin, tests) {
         return adminApi(req, res, path, store, auth, origin, tests);
     } else if (tests.access) throw new HttpError(404, '요청 경로를 확인해 주세요.');
     const lookup = tests.access ? sandboxLookup : lookupSession;
+    if (req.method === 'POST' && path === '/api/analytics') {
+        await screenEvent(await readJson(req)); // Local requests never leave this process.
+        return { ok: true };
+    }
     if (req.method === 'POST' && path === '/api/lookup/start') {
         return store.lookup.start(await readJson(req), req.socket.remoteAddress);
     }

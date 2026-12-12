@@ -1,5 +1,8 @@
 import './cloud-runtime.js';
 import { setupBrowserPrompt } from './browser-prompt.js';
+import { enabled, trackEntry, whenVisible } from './analytics.mjs';
+
+if (enabled) whenVisible(trackEntry);
 
 function setupMenu(menu) {
     const toggle = menu.querySelector('#home-menu-toggle');

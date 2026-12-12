@@ -1,0 +1,224 @@
+import { analysisId, campaignFields, handoffFields, pickFields, sanitizeEvent } from './analytics-schema.mjs';
+
+const key = 'postcard.metrics.';
+const local = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
+const page = location.pathname.replace(/index\.html$/, '');
+const recipient = ['/address/', '/gift-address/'].includes(page);
+const ua = navigator.userAgent;
+const environment = document.querySelector('meta[name="postcard-analytics"]')?.content;
+const allowed = ['/', '/write/', '/pay/', '/complete/', '/address/', '/gift-address/', '/my-postcards/', '/inquiries/'].includes(page) &&
+    !/bot\b|spider|crawler|kakaotalk-scrap|kakaostory-scrap|facebookexternalhit|preview\/|slurp/i.test(ua) &&
+    !navigator.globalPrivacyControl &&
+    (environment === 'test' || (environment === 'production' && !local && !window.__POSTCARD_PREVIEW__ && !navigator.webdriver));
+const traffic = navigator.webdriver ? 'automation' : environment === 'test' ? 'internal' : 'customer';
+
+function read(name, persistent = false) {
+    try { return (persistent ? localStorage : sessionStorage).getItem(key + name); } catch { return null; }
+}
+function save(name, value, persistent = false) {
+    try {
+        const store = persistent ? localStorage : sessionStorage;
+        if (value == null) store.removeItem(key + name);
+        else store.setItem(key + name, value);
+    } catch { /* Optional even for checkout. */ }
+}
+function randomId() {
+    if (crypto.randomUUID) return crypto.randomUUID();
+    const bytes = crypto.getRandomValues(new Uint8Array(16));
+    bytes[6] = (bytes[6] & 15) | 64;
+    bytes[8] = (bytes[8] & 63) | 128;
+    return Array.from(bytes, (byte, i) => ([4, 6, 8, 10].includes(i) ? '-' : '') + byte.toString(16).padStart(2, '0')).join('');
+}
+function device() {
+    const ipad = /iPad/i.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
+    const os = ipad || /iPhone|iPod/i.test(ua) ? 'ios' : /Android/i.test(ua) ? 'android' :
+        /Mac OS/i.test(ua) ? 'macos' : /Windows/.test(ua) ? 'windows' : 'other';
+    const browser_context = /Instagram/i.test(ua) ? 'instagram' : /FBAN|FBAV/i.test(ua) ? 'facebook' :
+        /KAKAOTALK/i.test(ua) ? 'kakao' : /Chrome|CriOS/i.test(ua) ? 'chrome' : /Safari/i.test(ua) ? 'safari' : 'other';
+    const device_type = ipad || (/Android/i.test(ua) && !/Mobile/.test(ua)) ? 'tablet' :
+        /Mobile|iPhone|Android/i.test(ua) ? 'mobile' : 'desktop';
+    return { os, browser_context, device_type };
+}
+function campaign() {
+    if (page !== '/' && page !== '/write/') return {};
+    const query = new URLSearchParams(location.search);
+    const values = {};
+    for (const field of Object.keys(campaignFields)) {
+        const alternate = { campaign_id: 'campaignid', ad_id: 'adid', adset_id: 'adsetid' }[field];
+        const value = query.get(field) ?? (alternate && query.get(alternate));
+        if (value) values[field] = value.toLowerCase();
+    }
+    return pickFields(campaignFields, values);
+}
+
+const currentCampaign = campaign();
+const deviceInfo = device();
+const initialFragment = Boolean(location.hash && location.hash !== '#new');
+const sms = page === '/my-postcards/' && /^#r=.+/.test(location.hash);
+const menu = read('menu') === page;
+const fromList = new URLSearchParams(location.search).get('from') === 'my-postcards';
+export const entrySource = recipient ? 'share' : sms ? 'sms' : menu ? 'menu' : fromList ? 'list' :
+    page === '/inquiries/' && new URLSearchParams(location.search).has('order') ? 'order' :
+    currentCampaign.ad_id || currentCampaign.campaign_id || /^(paid|cpc|cpm)/.test(currentCampaign.utm_medium) ? 'ad' :
+    currentCampaign.utm_source || deviceInfo.browser_context === 'instagram' ? 'social' : 'direct';
+const seen = new Set();
+let session;
+function identity() {
+    if (!allowed) return;
+    if (session) return session;
+    // A shared link is a separate role, even if the writer opens it in the same tab.
+    const role = recipient ? 'link.' : 'visitor.';
+    const prior = read(role + 'distinct', true);
+    const returning = analysisId(prior);
+    const distinct_id = returning ? prior : randomId();
+    const previous = read(role + 'visit');
+    const journey = read(role + 'journey');
+    const visit_id = analysisId(previous) ? previous : randomId();
+    const journey_id = analysisId(journey) ? journey : randomId();
+    save(role + 'distinct', distinct_id, true);
+    save(role + 'visit', visit_id);
+    save(role + 'journey', journey_id);
+    save('menu', null);
+    const handoff = Number(read('handoffUntil')) > Date.now() ? read('handoff') : null;
+    session = { ids: { visit_id, journey_id, distinct_id }, returning,
+        handoff: !recipient && analysisId(handoff) ? handoff : undefined };
+    return session;
+}
+
+export function checkoutAnalytics() {
+    try { return identity()?.ids; } catch { return undefined; }
+}
+
+export function track(event, data = {}) {
+    try {
+        const state = identity();
+        if (!state) return;
+        const { distinct_id, journey_id, visit_id } = state.ids;
+        const properties = sanitizeEvent(event, {
+            ...data, journey_id, visit_id, page, environment, ...deviceInfo, traffic_type: traffic,
+            entry_source: entrySource, occurred_at: new Date().toISOString(),
+            handoff_id: data.handoff_id ?? state.handoff,
+            cta_position: data.cta_position ?? (!recipient ? read('cta') : undefined),
+        });
+        if (!properties) return;
+        const body = JSON.stringify({ event, properties, distinct_id, uuid: randomId() });
+        // No cookies, URLs, SDK enrichment or third-party connection. Never await this on the UI path.
+        void fetch('/api/analytics', {
+            method: 'POST', credentials: 'omit', referrerPolicy: 'no-referrer', redirect: 'error',
+            headers: { 'Content-Type': 'application/json' }, body, keepalive: true, mode: 'same-origin',
+        }).catch(() => {});
+    } catch { /* Analytics failures must never interrupt a purchase. */ }
+}
+
+export function once(event, data = {}, scope = '') {
+    const id = checkoutAnalytics()?.visit_id;
+    if (!id) return;
+    const tag = id + '.' + event + '.' + scope;
+    if (seen.has(tag) || read(tag)) return;
+    seen.add(tag);
+    save(tag, '1');
+    track(event, data);
+}
+
+export function whenVisible(callback) {
+    function show() {
+        if (document.visibilityState !== 'visible' || document.prerendering) return;
+        document.removeEventListener('visibilitychange', show);
+        callback();
+    }
+    document.addEventListener('visibilitychange', show);
+    show();
+    return () => document.removeEventListener('visibilitychange', show);
+}
+
+export function trackEntry() {
+    if (page === '/') {
+        track('landing_viewed', { ...currentCampaign, returning: session?.returning });
+    } else if (page === '/my-postcards/') {
+        once('my_postcards_viewed', { source: entrySource });
+        if (sms) track('sms_link_opened', { message_kind: 'order' });
+    } else if (page === '/inquiries/') {
+        track('inquiry_page_viewed', { source: initialFragment && !menu ? 'unknown' : entrySource });
+    }
+}
+
+export function selectCta(position, section) {
+    if (!allowed) return;
+    save('cta', position);
+    track('write_cta_clicked', { position, section });
+}
+
+export function selectMenu(destination) {
+    if (!allowed) return;
+    save('menu', '/' + destination + '/');
+    track('menu_item_clicked', { destination });
+}
+
+export function writeEntry(restored, retry) {
+    const entry = retry ? 'retry' : session?.handoff ? 'handoff' : read('cta') ? 'cta' : 'direct';
+    track('write_page_viewed', { ...currentCampaign, restored, entry });
+}
+
+function journey({ detail }) {
+    const name = detail?.name;
+    if (typeof name !== 'string' || !Object.hasOwn(handoffFields, name)) return;
+    // The experience module owns handoff validation. Its event cannot supply other
+    // common metadata, arbitrary events, URLs or checkout IDs.
+    const data = pickFields(handoffFields[name], detail.properties || {});
+    if (name === 'inapp_prompt_viewed') return once(name, data);
+    if (name === 'external_browser_arrived') {
+        if (!data.handoff_id || deviceInfo.browser_context === 'instagram' || document.hidden) return;
+        data.current_context = deviceInfo.browser_context;
+        const key = 'arrival.' + data.handoff_id;
+        if (read(key, true)) return;
+        save(key, '1', true);
+        save('handoff', data.handoff_id);
+        save('handoffUntil', Date.now() + 15 * 60000);
+        session.handoff = data.handoff_id;
+    }
+    track(name, data);
+}
+
+export function startPayment() {
+    try {
+        if (!allowed) return;
+        const attempt_id = randomId();
+        save('attempt', attempt_id);
+        track('payment_clicked', { amount: 3900, attempt_id });
+        const previous_result = read('retry');
+        if (previous_result) track('payment_retried', { previous_result, attempt_id });
+        save('retry', null);
+    } catch { /* Checkout works without crypto or storage. */ }
+}
+export function paymentWindow(order) {
+    const attempt_id = read('attempt');
+    if (!analysisId(attempt_id)) return;
+    once('payment_window_viewed', { ...orderKeys(order), provider: order.paymentProvider ?? 'mock', attempt_id }, attempt_id);
+}
+export function retryPayment(status) {
+    if (allowed && ['failed', 'cancelled'].includes(status)) save('retry', status);
+}
+
+export function orderKeys(data) {
+    const id = data?.analyticsKey;
+    return analysisId(id) ? { order_key: id, share_key: data.shareKey } : {};
+}
+export function copySucceeded(data) {
+    const { order_key } = data;
+    if (!allowed || !analysisId(order_key)) return;
+    const key = 'copies.' + order_key;
+    const copy_index = (Number(read(key)) || 0) + 1;
+    save(key, copy_index);
+    track('share_copy_succeeded', { ...data, copy_index });
+    if (copy_index > 1) track('share_link_recopied', { ...data, copy_index });
+}
+export function failure(error) {
+    return ({ 400: 'invalid', 401: 'denied', 403: 'denied', 404: 'unavailable', 409: 'conflict', 413: 'invalid', 429: 'rate_limit' })[error?.status] ??
+        (error?.name === 'AbortError' ? 'timeout' : 'network');
+}
+export function elapsedSince(iso) {
+    const delta = Date.now() - Date.parse(iso);
+    return Number.isFinite(delta) && delta >= 0 ? Math.floor(delta / 1000) : undefined;
+}
+export const enabled = Boolean(checkoutAnalytics());
+if (enabled && (page === '/' || page === '/write/')) window.addEventListener('postcard:journey', journey);

@@ -22,6 +22,10 @@ await cp('mock/lookup.css', out + '/build/mock-lookup.css');
 await cp('mock/admin.css', out + '/build/mock-admin.css');
 await cp('mock/inquiries.css', out + '/build/mock-inquiries.css');
 
+// Opt-in only. Preview locks and local builds never default to production collection.
+const analytics = ['test', 'production'].includes(process.env.POSTCARD_ANALYTICS)
+    ? '<meta name="postcard-analytics" content="' + process.env.POSTCARD_ANALYTICS + '">' : '';
+
 // Reuse the landing markup. Only its local UI scripts run on the development home.
 const homeScripts = new Set(['marquee.js', 'carousel.js', 'main.js']);
 const home = (await readFile('index.html', 'utf8'))
@@ -33,7 +37,7 @@ const home = (await readFile('index.html', 'utf8'))
     .replace(/\s+onclick="[^"]*"/gi, '')
     .replace(/<button\b([^>]*)>([\s\S]*?)<\/button>/gi, (tag, attrs, label) =>
         /id="hero-cta-button"|class="postcard-cta"/.test(attrs) ? '<a href="/write/"' + attrs + '>' + label + '</a>' : tag)
-    .replace('</head>', '<meta name="referrer" content="no-referrer"><link rel="stylesheet" href="/build/mock-home.css"><script defer src="/build/mock-home.js"></script></head>')
+    .replace('</head>', analytics + '<meta name="referrer" content="no-referrer"><link rel="stylesheet" href="/build/mock-home.css"><script defer src="/build/mock-home.js"></script></head>')
     .replace(/<main\b[^>]*>/i, tag => tag + `
 <div id="home-menu" hidden>
     <button id="home-menu-toggle" class="home-menu-circle" type="button" aria-label="메뉴 열기" aria-expanded="false" aria-haspopup="dialog" aria-controls="home-menu-panel"><span aria-hidden="true"></span></button>
@@ -63,7 +67,7 @@ for (const [page, title] of Object.entries(routes)) {
 <html lang="ko"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer"><meta name="robots" content="noindex,nofollow">
-<title>${pageTitle}</title>${previewTags}
+${['admin', 'inbox'].includes(page) ? '' : analytics}<title>${pageTitle}</title>${previewTags}
 <link rel="stylesheet" crossorigin referrerpolicy="no-referrer" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css">
 ${isWrite ? '<link rel="stylesheet" referrerpolicy="no-referrer" href="https://fonts.googleapis.com/css2?family=Gowun+Dodum&amp;display=swap">' : ''}
 <link rel="stylesheet" href="/build/tailwind.css">
