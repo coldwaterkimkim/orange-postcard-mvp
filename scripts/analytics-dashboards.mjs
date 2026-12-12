@@ -45,10 +45,10 @@ const orders = `orders AS (
         ${at('recipient_interacted')} AS interaction_at,
         ${count('share_copy_succeeded')} AS copies,
         ${at('order_revisited')} AS return_at,
-        ${at('sms_delivered', "AND properties.message_kind IN ('reminder','reminder_24h','reminder_72h','reminder_7d')")} AS reminder_at,
+        ${at('sms_delivered', "AND properties.message_kind IN ('reminder24','reminder72')")} AS reminder_at,
         ${at('production_completed')} AS produced_at, ${at('shipment_registered')} AS shipped_at,
         ${at('shipment_returned')} AS returned_at, ${at('shipment_resent')} AS resent_at,
-        ${at('order_held')} AS held_at, ${at('address_correction_requested')} AS correction_at
+        ${at('address_correction_requested')} AS correction_at
     ${by('order_key')}
 )`;
 const transfers = `transfers AS (
@@ -268,29 +268,51 @@ ${where} AND event IN ('share_copy_attempted', 'share_copy_failed') GROUP BY sha
     ],
 };
 
+// Live work is a separate, internal DB snapshot. A hold or an obsolete address
+// revision in PostHog cannot tell us what is currently awaiting production.
+export const currentQueueSQL = `SELECT
+    count(*) FILTER (WHERE stage IN ('produce', 'late')) AS production_wait,
+    count(*) FILTER (WHERE stage IN ('produce', 'late') AND readyat <= ms - 86400000) AS production_wait_24h,
+    count(*) FILTER (WHERE stage = 'ship') AS shipment_wait,
+    count(*) FILTER (WHERE stage = 'ship' AND producedat <= ms - 86400000) AS shipment_wait_24h,
+    count(*) FILTER (WHERE stage = 'held') AS held
+FROM postcard.ops_orders`;
+
+// Start with distinct sends queued inside the reporting period. A late receipt
+// for an older send, a duplicate event or a retry must not add to the numerator.
+const smsCohort = `WITH messages AS (
+    SELECT properties.message_key AS message_key,
+        argMinIf(properties.message_kind, timestamp, event = 'sms_queued') AS kind,
+        ${at('sms_queued')} AS queued_at, ${at('sms_delivered')} AS delivered_at,
+        ${at('sms_failed')} AS failed_at,
+        argMinIf(toFloat(properties.delivery_duration), timestamp, event = 'sms_delivered') AS duration_s
+    ${where} AND event IN ('sms_queued','sms_delivered','sms_failed')
+        AND coalesce(properties.message_key, '') != ''
+    GROUP BY properties.message_key
+)
+SELECT kind, count() AS queued, countIf(delivered_at >= queued_at) AS delivered,
+    countIf(failed_at >= queued_at AND delivered_at < queued_at) AS failed,
+    ${rate('countIf(delivered_at >= queued_at)', 'count()')} AS delivered_to_queued_pct,
+    avgIf(duration_s, delivered_at >= queued_at) AS avg_s,
+    quantileIf(0.5)(duration_s, delivered_at >= queued_at) AS p50_s,
+    quantileIf(0.9)(duration_s, delivered_at >= queued_at) AS p90_s
+FROM messages WHERE queued_at > 0 GROUP BY kind`;
+
 const operations = {
     id: 'operations', name: '06 주문 운영과 문의',
-    description: '주문과 문의의 첫 처리 시각을 비교합니다. 처리 중 건수와 이미 끝난 건의 시간을 분리합니다.',
+    description: '주문과 문의의 첫 처리 시각을 비교합니다. 현재 대기와 보류 건수는 관리자 운영 현황에서 확인합니다.',
     insights: [
         sql('결제 → 주소 → 제작 → 발송 평균·중앙값·90백분위', `WITH ${orders} SELECT
     ${durations('pay_address', 'paid_at', 'registered_at')},
     ${durations('address_produce', 'registered_at', 'produced_at')},
     ${durations('produce_ship', 'produced_at', 'shipped_at')}
 FROM orders WHERE paid_at > 0`),
-        sql('제작·발송 대기와 보류·정정·반송·재발송·재방문', `WITH ${orders} SELECT
-    countIf(registered_at > 0 AND produced_at = 0 AND registered_at + 86400 <= toUnixTimestamp(now())) AS production_wait_24h,
-    countIf(produced_at > 0 AND shipped_at = 0 AND produced_at + 86400 <= toUnixTimestamp(now())) AS shipment_wait_24h,
-    countIf(held_at > 0) AS held, countIf(correction_at > 0) AS corrections,
+        sql('승인 주문의 주소 정정·반송·재발송 이력과 재방문', `WITH ${orders} SELECT
+    countIf(correction_at > 0) AS corrections,
     countIf(returned_at > 0) AS returned, countIf(resent_at > 0) AS resent,
     ${rate('countIf(return_at > 0)', 'count()')} AS revisit_pct
 FROM orders WHERE paid_at > 0`),
-        sql('문자 종류별 대기열·전달·실패와 전달 시간', `SELECT properties.message_kind AS kind,
-    ${count('sms_queued')} AS queued, ${count('sms_delivered')} AS delivered, ${count('sms_failed')} AS failed,
-    ${rate(count('sms_delivered'), count('sms_queued'))} AS delivered_to_queued_pct,
-    avgIf(toFloat(properties.delivery_duration), event = 'sms_delivered') AS avg_s,
-    quantileIf(0.5)(toFloat(properties.delivery_duration), event = 'sms_delivered') AS p50_s,
-    quantileIf(0.9)(toFloat(properties.delivery_duration), event = 'sms_delivered') AS p90_s
-${where} AND event IN ('sms_queued','sms_delivered','sms_failed') GROUP BY kind`),
+        sql('기간 내 대기열에 등록한 문자별 전달·실패와 전달 시간', smsCohort),
         sql('목적별 인증 실패율과 재요청', `SELECT properties.purpose AS purpose,
     ${count('verification_started')} AS starts, ${count('verification_resent')} AS resends, ${count('verification_failed')} AS failures,
     ${rate(count('verification_failed'), count('verification_failed') + ' + ' + count('verification_succeeded'))} AS failed_pct
@@ -328,8 +350,10 @@ export function createPlan() {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
     const args = process.argv.slice(2);
-    if (!args.includes('--dry-run') || args.some(arg => !['--dry-run', '--json'].includes(arg))) {
-        console.error('Usage: node scripts/analytics-dashboards.mjs --dry-run [--json]');
+    if (args.includes('--dry-run') && args.includes('--db-sql') && args.length === 2) {
+        console.log(currentQueueSQL);
+    } else if (!args.includes('--dry-run') || args.some(arg => !['--dry-run', '--json'].includes(arg))) {
+        console.error('Usage: node scripts/analytics-dashboards.mjs --dry-run [--json | --db-sql]');
         process.exitCode = 2;
     } else {
         const plan = createPlan();

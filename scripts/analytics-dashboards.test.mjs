@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { spawnSync } from 'node:child_process';
-import { dashboards, createPlan } from './analytics-dashboards.mjs';
+import { dashboards, createPlan, currentQueueSQL } from './analytics-dashboards.mjs';
 
 const now = 1800000000;
 const day = 86400;
@@ -160,4 +160,97 @@ test('all 26 generated SQL insights execute on the local semantic adapter and pr
     assert.equal(replies.reply_read_pct, 100);
     assert.equal(replies.reply_p50_s, 120);
     assert.equal(replies.read_p90_s, 120);
+});
+
+test('reminders use delivered reminder24 and reminder72, counted once per approved order', t => {
+    const { event, run } = sandbox(t);
+    const time = now - 7 * day;
+    for (const order_key of ['both', 'later', 'earlier', 'other']) {
+        event('payment_succeeded', time, { order_key });
+    }
+    const notice = (order_key, message_kind, hours) =>
+        event('sms_delivered', time + hours * 3600, { order_key, message_kind });
+    notice('both', 'reminder24', 24);
+    notice('both', 'reminder72', 72);
+    notice('later', 'reminder72', 72);
+    notice('earlier', 'reminder24', 24);
+    notice('other', 'paid', 1);
+    event('address_registered', time + 4 * day, { order_key: 'both' });
+    event('address_registered', time + 2 * day, { order_key: 'earlier' });
+    assert.equal(run('sharing', 1)[0].after_reminder_pct, 66.67);
+});
+
+test('delivery belongs to one queued message in the period even after duplicates, failures and late receipts', t => {
+    const { event, run } = sandbox(t);
+    const send = (type, key, offset, duration) => event('sms_' + type, now + offset, {
+        message_key: key, message_kind: 'reminder24', delivery_duration: duration,
+    });
+    send('queued', 'older', -29 * day);
+    send('delivered', 'older', -25, 9999);
+    send('delivered', 'orphan', -24, 777);
+    send('queued', null, -20);
+    send('delivered', null, -15, 5);
+    for (const key of ['sent', 'failed', 'pending']) send('queued', key, -100);
+    send('queued', 'sent', -99);
+    send('failed', 'sent', -95);
+    send('delivered', 'sent', -90, 10);
+    send('delivered', 'sent', -85, 15);
+    send('failed', 'failed', -80);
+    send('failed', 'failed', -70);
+    assert.deepEqual({ ...run('operations', 2)[0] }, {
+        kind: 'reminder24', queued: 3, delivered: 1, failed: 1, delivered_to_queued_pct: 33.33,
+        avg_s: 10, p50_s: 10, p90_s: 10,
+    });
+});
+
+test('current waits follow the latest DB projection and remain separate from PostHog history', t => {
+    const output = spawnSync(process.execPath, ['scripts/analytics-dashboards.mjs', '--dry-run', '--db-sql']);
+    assert.equal(output.status, 0);
+    assert.equal(output.stdout.toString().trim(), currentQueueSQL);
+    assert.doesNotMatch(JSON.stringify(createPlan()), /postcard\.ops_orders|production_wait_24h|shipment_wait_24h|held_at/);
+    const db = new DatabaseSync(':memory:');
+    t.after(() => db.close());
+    db.exec(`ATTACH DATABASE ':memory:' AS postcard;
+        CREATE TABLE postcard.ops_orders(stage TEXT, readyat INTEGER, producedat INTEGER, ms INTEGER);
+        INSERT INTO postcard.ops_orders VALUES
+            ('held',1,2,200000000), ('late',1,NULL,200000000), ('ship',1,2,200000000),
+            ('shipped',1,2,200000000), ('waiting',NULL,NULL,200000000);`);
+    const snapshot = () => ({ ...db.prepare(currentQueueSQL).get() });
+    assert.deepEqual(snapshot(), { production_wait: 1, production_wait_24h: 1, shipment_wait: 1, shipment_wait_24h: 1, held: 1 });
+    db.exec(`UPDATE postcard.ops_orders SET stage='ship', producedat=ms-1000 WHERE stage='held';
+        UPDATE postcard.ops_orders SET stage='produce', readyat=ms-1000, producedat=NULL WHERE stage='ship' AND producedat=2;`);
+    assert.deepEqual(snapshot(), { production_wait: 2, production_wait_24h: 1, shipment_wait: 1, shipment_wait_24h: 0, held: 0 });
+});
+
+test('ad journeys, CTA visits and reply reads use different keys and denominators', t => {
+    const { event, run } = sandbox(t);
+    const time = now - day;
+    const original = { visit_id: 'first-tab', journey_id: 'a', campaign_id: 'winter' };
+    event('landing_viewed', time, original);
+    event('landing_viewed', time + 1, original);
+    event('cta_viewed', time + 2, { ...original, position: 'top' });
+    event('write_cta_clicked', time + 3, { ...original, position: 'top' });
+    const second = { ...original, visit_id: 'second-tab', journey_id: 'b' };
+    event('landing_viewed', time + 4, second);
+    event('cta_viewed', time + 5, { ...second, position: 'top' });
+    event('writing_started', time + 6, second);
+    const [ad] = run('ads', 0);
+    assert.equal(ad.visitors, 1);
+    assert.equal(ad.journeys, 2);
+    assert.equal(ad.start_pct, 50);
+    const top = run('home', 0)[0];
+    assert.equal(top.exposed, 2);
+    assert.equal(top.ctr_pct, 50);
+    assert.equal(top.start_after_click_pct, 0);
+    for (const key of ['signed', 'guest', 'opted']) {
+        event('inquiry_submitted', time, { inquiry_key: key, guest: key !== 'signed' });
+        event('inquiry_answered', time + 40, { inquiry_key: key });
+    }
+    event('reply_notification_enabled', time + 45, { inquiry_key: 'opted' });
+    event('reply_sms_delivered', time + 50, { inquiry_key: 'opted' });
+    event('inquiry_answer_viewed', time + 60, { inquiry_key: 'guest' });
+    event('inquiry_answer_viewed', time + 65, { inquiry_key: 'guest' });
+    const replies = run('operations', 4)[0];
+    assert.equal(replies.reply_delivery_pct, 50);
+    assert.equal(replies.reply_read_pct, 33.33);
 });
