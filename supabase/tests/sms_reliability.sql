@@ -1,6 +1,20 @@
 -- Synthetic data only. This exercises the real triggers, grants, RPCs and reservations.
 begin;
 set local plpgsql.check_asserts=on;
+-- Plain local Postgres accepts unscoped writes. The hosted API rejects them
+-- even for sms_health, which has a CHECK making its primary key always true.
+do $$
+declare
+    fn regprocedure;
+begin
+    foreach fn in array array[
+        'public.postcard_sms_account(text,numeric,integer,integer,boolean)'::regprocedure,
+        'postcard.manage_sms(jsonb)'::regprocedure
+    ] loop
+        assert pg_get_functiondef(fn) ~* 'update\s+(postcard\.)?sms_health\s+set[^;]+\mwhere\s+singleton\M',
+            format('%s must scope its health update to the singleton', fn);
+    end loop;
+end $$;
 insert into postcard.settings values
     ('worker_sha256',postcard.customer_digest(repeat('a',64))),('sms_enabled','1'),
     ('admin_sha256',postcard.customer_digest('admin')),('bridge_sha256',postcard.customer_digest('bridge'));
