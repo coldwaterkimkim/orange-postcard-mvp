@@ -81,7 +81,20 @@ assert.match(detail.receiverPhone,/\*/);
 assert.equal((await request(adminRoute+'/contact',{cookie,body:{party:'receiver'}})).data.phone,body.receiverPhone);
 for (const op of ['produce','ship']) await request(adminRoute+'/'+op,{cookie,body:{}});
 assert.equal((await request('order',{token})).data.fulfillmentStatus,'shipped');
-assert.equal(sql('select count(*) from postcard.sms_outbox;'),'0');
+// The public site keeps the mock payment provider, but normal fulfillment and
+// messaging apply to new public checkouts. No worker connects to this cluster.
+const notices = JSON.parse(sql(`select json_agg(json_build_object(
+    'kind',kind,'state',state,'phone',phone,'ref',ref,'body',body) order by kind)
+    from postcard.sms_outbox;`));
+assert.deepEqual(notices.map(row => row.kind), ['address','paid','shipped']);
+for (const notice of notices) {
+    assert.equal(notice.phone,identity.senderPhone);
+    assert.equal(notice.ref,orderId);
+    assert.equal(notice.state,'queued');
+    assert.ok(notice.body.includes(link.href));
+    assert.ok(!notice.body.includes(token) && !notice.body.includes(shareToken));
+}
+assert.equal(sql("select count(*) from postcard.orders where public_checkout and paymentprovider='mock';"),'1');
 const outcomes = JSON.parse(sql(`select json_agg(json_build_object('id',distinct_id,'event',event,'data',properties))
     from postcard.analytics_outbox where event in ('payment_succeeded','address_registered','shipment_registered');`));
 assert.equal(outcomes.length,3);
