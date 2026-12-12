@@ -16,7 +16,11 @@ const categories = {
     all: '모든 문자', otp: '인증번호', reply: '문의 답변', paid: '결제 완료', address: '주소 등록',
     reminder24: '주소 미등록 1차', reminder72: '주소 미등록 2차', shipped: '우편 발송',
 };
+const backupStatus = { off: '보고 꺼짐', ok: '정상', stale: '지연', failed: '실패', unknown: '확인 필요' };
 const alerts = {
+    backup_failed: '마지막 백업에 실패했습니다. 아이맥 백업 작업을 확인해 주세요.',
+    backup_unknown: '최근 백업이 완료됐는지 확인해 주세요.',
+    backup_stale: '마지막 백업 후 26시간이 지났습니다.',
     worker: '아이맥 응답을 확인해 주세요.', otp: '인증번호가 30초 이상 대기 중입니다.',
     account: '솔라피 잔액 또는 발송 한도가 최신인지 확인할 수 없습니다.',
     balance: '잔액이 부족할 수 있습니다.', quota: '오늘 남은 발송 한도가 적습니다.',
@@ -40,7 +44,7 @@ function System({ data, dateFormat, command, working, stale }) {
         <h3>시스템</h3>
         {local ? <p>로컬 테스트입니다. 문자와 이메일은 실제로 발송하지 않습니다.</p> : <>
             {!data.enabled && <p className="error">문자 발송기가 비활성화되어 있습니다.</p>}
-            {warnings.length > 0 && <ul className="ops-alerts">{warnings.map(key => <li key={key}>{alerts[key]}</li>)}</ul>}
+            {warnings.length > 0 && <ul className="ops-alerts">{warnings.map(key => <li key={key}>{alerts[key] ?? '운영 상태를 확인해 주세요.'}</li>)}</ul>}
         </>}
         <dl className="admin-facts">
             <dt>주문 서버</dt><dd>{stale ? '연결 확인 필요' : '정상'}</dd>
@@ -50,6 +54,7 @@ function System({ data, dateFormat, command, working, stale }) {
                 <dt>오늘 남은 발송 한도</dt><dd>{remaining == null ? '미확인' : number(remaining) + '건'}</dd>
                 <dt>계정 조회 시각</dt><dd>{when(checkedAt, dateFormat)}</dd>
                 <dt>오늘 예약한 비용</dt><dd>{won(cost)} / {won(dailyCap)}</dd>
+                <dt>백업 상태</dt><dd>{backupStatus[data.backupStatus] ?? '미확인'}</dd>
                 <dt>마지막 백업</dt><dd>{when(backupAt, dateFormat)}</dd></>}
             <dt>가장 오래된 대기</dt><dd>{number(oldestSeconds)}초</dd>
         </dl>
