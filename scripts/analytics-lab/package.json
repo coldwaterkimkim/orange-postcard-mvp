@@ -3,6 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "preview": "node preview.mjs",
     "test": "node --test lab.test.mjs"
   },
   "devDependencies": {
