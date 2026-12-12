@@ -11,13 +11,17 @@ import { openStore } from '../server/orders.mjs';
 import { openRelay, relayConfig } from './sms-relay.mjs';
 import { readRelayToken, sendOwnerTest, solapiRelayOrigin, solapiTransport } from './solapi-client.mjs';
 
-function demo(t) {
+function demo(t, fixtureProvider = true) {
     const dir = mkdtempSync(join(tmpdir(), 'postcard-relay-test-'));
     const config = relayConfig({ POSTCARD_DB: join(dir, 'app.sqlite'), POSTCARD_RELAY_STATE: join(dir, 'private'),
         POSTCARD_SMS_TEST_TO: '010-0000-4567', POSTCARD_PUBLIC_ORIGIN: 'https://postcard.example' });
     let now = Date.now();
     const clock = () => now;
     const store = openStore(config.source, clock);
+    const fixture = new DatabaseSync(config.source);
+    if (fixtureProvider && !fixture.prepare("SELECT 1 FROM pragma_table_info('orders') WHERE lower(name)='paymentprovider'").get()) {
+        fixture.exec("ALTER TABLE orders ADD COLUMN paymentProvider TEXT NOT NULL DEFAULT 'mock'");
+    }
     const reader = new DatabaseSync(config.source, { readOnly: true });
     const received = [];
     const relays = [];
@@ -31,13 +35,14 @@ function demo(t) {
         const order = store.create({ requestId: randomUUID(), message: '합성 엽서', receiverName: '받는분',
             receiverPhone: '01000009999', ...sender, senderPhone: phone });
         store.applyPaymentResult(order.ownerToken, { status: 'paid' });
+        if (fixtureProvider) fixture.prepare("UPDATE orders SET paymentProvider='fixture' WHERE orderId=?").run(order.orderId);
         return order;
     }
     t.after(() => {
         for (const relay of relays) relay.close();
-        reader.close(); store.close(); rmSync(dir, { recursive: true, force: true });
+        fixture.close(); reader.close(); store.close(); rmSync(dir, { recursive: true, force: true });
     });
-    return { config, store, sender, reader, received, relay, paid, advance: ms => { now += ms; } };
+    return { config, store, sender, reader, received, relay, paid, fixture, advance: ms => { now += ms; } };
 }
 
 test('baseline excludes past events; real events use lookup-only links, one domestic identity and a separate journal', t => {
@@ -98,6 +103,33 @@ test('both local payment notices show the amount stored on a legacy order', t =>
     assert.match(x.received[0], /엽서 1장\(2,500원\)/);
     const receipt = x.store.inbox().messages.find(message => message.type === 'paid');
     assert.equal(x.received[0], receipt.text + '\n' + receipt.linkLabel + '\nhttps://postcard.example' + receipt.link);
+});
+
+test('unmarked, mock and newly ineligible SQLite orders cannot leave through the legacy relay', t => {
+    const legacy = demo(t, false);
+    const worker = legacy.relay();
+    const old = legacy.paid();
+    legacy.store.registerAddress(old.ownerToken, { postcode: '12345', baseAddress: '합성 주소', detailAddress: '' });
+    legacy.store.fulfillment.advance(old.orderId, 'produce', {});
+    legacy.store.fulfillment.advance(old.orderId, 'ship', {});
+    assert.equal(worker.tick().processed, 0);
+    assert.deepEqual(legacy.received, []);
+    const x = demo(t);
+    let ready = false;
+    const relay = x.relay({ check: () => ready });
+    const pending = x.paid();
+    relay.tick();
+    assert.deepEqual(relay.status(), {pending:1});
+    x.fixture.prepare("UPDATE orders SET paymentProvider=' Mock ' WHERE orderId=?").run(pending.orderId);
+    ready = true;
+    x.advance(15000);
+    relay.tick();
+    assert.deepEqual(relay.status(), {expired:1});
+    assert.deepEqual(x.received, []);
+    x.store.lookup.start(x.sender, 'self');
+    relay.tick();
+    assert.equal(x.received.length, 1);
+    assert.match(x.received[0], /인증번호/);
 });
 
 test('a stale or already consumed code is never dispatched, even when it was already queued', t => {

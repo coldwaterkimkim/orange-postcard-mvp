@@ -120,6 +120,14 @@ export function openRelay(config, options = {}) {
     try {
         source.exec('PRAGMA query_only=ON; PRAGMA busy_timeout=3000');
         const events = source.prepare(selectEvents);
+        // Legacy SQLite stores contain rehearsals. Require an explicit non-mock
+        // provider on both snapshot and dispatch, including previously queued work.
+        const hasProvider = source.prepare("SELECT 1 FROM pragma_table_info('orders') WHERE lower(name)='paymentprovider'").get();
+        const paidOrder = hasProvider && source.prepare(`SELECT 1 FROM orders WHERE orderId=? AND status='paid'
+            AND lower(trim(paymentProvider)) NOT IN ('','mock')`);
+        function eligible(kind, ref) {
+            return kind === 'otp' || kind === 'reply' || Boolean(paidOrder?.get(ref));
+        }
         const version = source.prepare('PRAGMA data_version');
         const payment = source.prepare('SELECT locator,amount FROM orders WHERE orderId=? AND senderPhone=?');
         const reply = source.prepare('SELECT inquiryId FROM inquiry_answer_messages WHERE inquiryId=? AND phone=?');
@@ -142,7 +150,9 @@ export function openRelay(config, options = {}) {
             const current = version.get().data_version;
             if (!baseline && lastVersion === current) return;
             const rows = events.all({ $phone: config.domestic, $cutoff: clock() - OTP_TTL });
-            for (const { kind, ref, stamp } of rows) mark.run(kind, ref, stamp, baseline ? 'historical' : 'pending');
+            for (const { kind, ref, stamp } of rows) {
+                if (eligible(kind, ref)) mark.run(kind, ref, stamp, baseline ? 'historical' : 'pending');
+            }
             return current;
         }
         const initial = transaction(journal, () => {
@@ -162,6 +172,7 @@ export function openRelay(config, options = {}) {
             nextTry=?+CASE attempts WHEN 0 THEN 15000 ELSE 60000 END
             WHERE kind=? AND ref=? AND state='pending' AND nextTry<=?`);
         function textFor(kind, ref) {
+            if (!eligible(kind, ref)) return null;
             if (kind === 'otp') {
                 const row = otp.get(ref, config.domestic, clock() - OTP_TTL);
                 return row && verificationNotice(row.code);
