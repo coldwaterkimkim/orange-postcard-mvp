@@ -54,20 +54,35 @@ export async function servePublic(req, res, path, context, roots) {
         if (file.endsWith('.html')) {
             const nonce = randomBytes(18).toString('base64');
             const scripts = ["'self'", "'nonce-" + nonce + "'"];
+            const sandbox = Boolean(context.sandboxAdmin);
             const addressPage = ['address/index.html', 'gift-address/index.html', 'complete/index.html'].includes(file);
             res.setHeader('Content-Security-Policy', [
                 "default-src 'self'", "base-uri 'none'", "object-src 'none'", "frame-ancestors 'none'",
                 "form-action 'self'", 'script-src ' + scripts.join(' '),
-                "style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://fonts.googleapis.com",
-                "font-src 'self' https://cdn.jsdelivr.net https://fonts.gstatic.com",
-                "img-src 'self' data:", "connect-src 'self'", addressPage ? 'frame-src ' + context.postcodeOrigin + postcodeFrame : "frame-src 'none'",
+                sandbox ? "style-src 'self' 'unsafe-inline'" : "style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://fonts.googleapis.com",
+                sandbox ? "font-src 'self'" : "font-src 'self' https://cdn.jsdelivr.net https://fonts.gstatic.com",
+                "img-src 'self' data:", "connect-src 'self'", addressPage && context.postcodeOrigin ? 'frame-src ' + context.postcodeOrigin + postcodeFrame : "frame-src 'none'",
             ].join('; '));
             const config = '<script nonce="' + nonce + '">window.__POSTCARD_MOCK__=true;window.__POSTCARD_SHARE_ORIGIN__=' +
                 JSON.stringify(context.shareOrigin) + ';window.__POSTCARD_POSTCODE_ORIGIN__=' +
-                JSON.stringify(context.postcodeOrigin) + ';</script>';
-            const html = (await handle.readFile('utf8'))
+                JSON.stringify(context.postcodeOrigin) + ';' +
+                (sandbox ? 'window.__POSTCARD_SANDBOX__=true;' :
+                    context.local && file === 'admin/index.html' ? 'window.__POSTCARD_LOCAL_ADMIN__=true;' : '') + '</script>';
+            let html = (await handle.readFile('utf8'))
                 .replace('__POSTCARD_PREVIEW_ORIGIN__', context.shareOrigin)
                 .replace(/<head\b[^>]*>/i, match => match + config);
+            if (sandbox) {
+                // Keep the test label on the writer, sender, recipient, admin and inbox pages.
+                const banner = `<aside aria-label="로컬 테스트" style="position:sticky;top:0;z-index:100;display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:0 16px;padding:0 8px;background:#713110;color:white;font:14px/40px sans-serif">
+                    <strong>로컬 테스트</strong>
+                    <a style="text-decoration:underline" href="${context.sandboxAdmin}/admin/#test-orders">테스트 설정</a>
+                    <a style="text-decoration:underline" href="/admin/">주문 관리</a>
+                    <a style="text-decoration:underline" href="/inbox/">문자함</a>
+                </aside>`;
+                html = html.replace(/<link\b[^>]*href="https?:[^>]*>/gi, '')
+                    .replace(/<title>/i, '<title>[로컬 테스트] ')
+                    .replace(/<body\b[^>]*>/i, match => match + banner);
+            }
             res.end(req.method === 'HEAD' ? undefined : html);
         } else if (req.method === 'HEAD') res.end();
         else await pipeline(handle.createReadStream(), res);

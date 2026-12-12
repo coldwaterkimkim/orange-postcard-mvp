@@ -8,6 +8,7 @@ import { adminAuth, ADMIN_SESSION_SECONDS, cliAdminPassword } from './admin-auth
 import { networkPolicy } from './network.mjs';
 import { mockPayment } from './mock-payment.mjs';
 import { openStore } from './orders.mjs';
+import { testSamples, testOrders } from './test-orders.mjs';
 import { atPort } from './postcode.mjs';
 import { servePostcode, servePublic } from './static.mjs';
 
@@ -58,6 +59,8 @@ function routePath(raw) {
 }
 
 const lookupSession = { cookie: 'postcard_lookup', path: '/api/lookup', seconds: SESSION_SECONDS };
+const sandboxPrefix = '/api/admin/sandbox/';
+const sandboxLookup = { ...lookupSession, path: sandboxPrefix + 'lookup' };
 const adminSession = { cookie: 'postcard_admin', path: '/api/admin', seconds: ADMIN_SESSION_SECONDS };
 
 function sessionToken(req, { cookie } = lookupSession) {
@@ -71,7 +74,7 @@ function setSession(res, token, { cookie, path, seconds } = lookupSession) {
         '; Path=' + path + '; HttpOnly; SameSite=Strict; Max-Age=' + (token ? seconds : 0));
 }
 
-async function adminApi(req, res, path, { fulfillment, inquiries }, auth) {
+async function adminApi(req, res, path, { fulfillment, inquiries }, auth, origin, tests) {
     const token = sessionToken(req, adminSession);
     if (req.method === 'POST' && path === '/api/admin/login') {
         setSession(res, auth.login(await readJson(req), token), adminSession);
@@ -85,6 +88,8 @@ async function adminApi(req, res, path, { fulfillment, inquiries }, auth) {
         setSession(res, null, adminSession);
         return { ok: true };
     }
+    const testRoute = /^\/api\/admin\/test-orders(?:\/(open|reset))?$/.exec(path);
+    if (tests.handle && testRoute && req.method === 'POST') return tests.handle(testRoute[1] || 'create', body, origin);
     if (req.method === 'GET' && path === '/api/admin/orders') return fulfillment.list();
     const match = /^\/api\/admin\/orders\/([^/]+)(?:\/(produce|ship))?$/.exec(path);
     if (match && !match[2] && req.method === 'GET') return fulfillment.detail(match[1]);
@@ -96,18 +101,28 @@ async function adminApi(req, res, path, { fulfillment, inquiries }, auth) {
     throw new HttpError(404, '요청 경로를 확인해 주세요.');
 }
 
-async function api(req, res, path, store, auth, origin) {
+async function api(req, res, path, store, auth, origin, tests) {
     if (req.url.includes('?')) throw new HttpError(400, '요청 경로를 확인해 주세요.');
     if (req.headers['sec-fetch-site'] && !['same-origin', 'none'].includes(req.headers['sec-fetch-site'])) {
         throw new HttpError(403, '같은 사이트에서 요청해 주세요.');
     }
-    if (path.startsWith('/api/admin/')) return adminApi(req, res, path, store, auth);
+    // Sandbox pages use the existing HttpOnly admin cookie without expanding its path.
+    // Raw customer routes on that port must never bypass the admin session check.
+    if (tests.access && path.startsWith(sandboxPrefix)) {
+        auth.requireSession(sessionToken(req, adminSession));
+        path = '/api/' + path.slice(sandboxPrefix.length);
+        const entry = /^\/api\/test-orders\/([a-f0-9-]{36})$/.exec(path);
+        if (entry && req.method === 'GET') return tests.access(entry[1]);
+    } else if (path.startsWith('/api/admin/')) {
+        return adminApi(req, res, path, store, auth, origin, tests);
+    } else if (tests.access) throw new HttpError(404, '요청 경로를 확인해 주세요.');
+    const lookup = tests.access ? sandboxLookup : lookupSession;
     if (req.method === 'POST' && path === '/api/lookup/start') {
         return store.lookup.start(await readJson(req), req.socket.remoteAddress);
     }
     if (req.method === 'POST' && path === '/api/lookup/verify') {
         const token = store.lookup.verify(await readJson(req), req.socket.remoteAddress, sessionToken(req));
-        setSession(res, token);
+        setSession(res, token, lookup);
         return { ok: true };
     }
     if (req.method === 'GET' && path === '/api/lookup/orders') return store.lookup.orders(sessionToken(req));
@@ -131,7 +146,7 @@ async function api(req, res, path, store, auth, origin) {
     if (req.method === 'GET' && inquiry) return store.inquiries.detail(sessionToken(req), inquiry[1]);
     if (req.method === 'POST' && path === '/api/lookup/logout') {
         store.lookup.logout(sessionToken(req));
-        setSession(res);
+        setSession(res, null, lookup);
         return { ok: true };
     }
     if (req.method === 'GET' && path === '/api/inbox') return store.inbox();
@@ -186,11 +201,19 @@ function stop(server) {
     });
 }
 
-export async function start({ host = '0.0.0.0', port = 8000, filename = resolve(project, '.postcard-local/orders.sqlite'),
-    roots = [resolve(project, 'dist-dev'), resolve(project, 'dist')], shareOrigin, smsFrom = null, adminPassword, clock = Date.now } = {}) {
+export function start(options) {
+    return startShop(options);
+}
+
+async function startShop({ host = '0.0.0.0', port = 8000, filename = resolve(project, '.postcard-local/orders.sqlite'),
+    roots = [resolve(project, 'dist-dev'), resolve(project, 'dist')], shareOrigin, smsFrom = null, adminPassword, clock = Date.now } = {}, parent) {
     if (filename !== ':memory:') mkdirSync(dirname(filename), { recursive: true, mode: 0o700 });
     const store = openStore(filename, clock, smsFrom);
-    const auth = adminAuth(adminPassword, clock);
+    const auth = parent?.auth ?? adminAuth(adminPassword, clock);
+    const tests = parent ? testSamples(store) : testOrders(() => startShop({
+        host: host === '::1' || host === '::' ? '::1' : '127.0.0.1',
+        port: 0, filename: ':memory:', roots, clock,
+    }, { auth, port: server.address().port }));
     let policy;
     let helperPolicy;
     const helper = createServer(requestLimits, async (req, res) => {
@@ -208,13 +231,17 @@ export async function start({ host = '0.0.0.0', port = 8000, filename = resolve(
         try {
             if (!policy) throw new HttpError(503, '서버를 시작하고 있어요.');
             const context = policy.check(req);
+            if (parent) {
+                if (!context.local) throw new HttpError(403, '로컬 테스트는 이 Mac에서만 열 수 있어요.');
+                context.sandboxAdmin = atPort(context.origin, parent.port);
+            }
             const path = routePath(req.url);
             const inboxPath = /^\/(?:api\/)?inbox(?:\/|$)/.test(path);
             if (inboxPath && !context.local) throw new HttpError(403, '테스트 수신함은 이 Mac에서만 열 수 있어요.');
             if (/^\/(?:api\/)?admin(?:\/|$)/.test(path) && !context.local) {
                 throw new HttpError(403, '관리자 화면은 이 Mac에서만 열 수 있어요.');
             }
-            if (path.startsWith('/api/')) json(res, 200, await api(req, res, path, store, auth, context.origin));
+            if (path.startsWith('/api/')) json(res, 200, await api(req, res, path, store, auth, context.origin, tests));
             else if (req.method === 'GET' || req.method === 'HEAD') await servePublic(req, res, path, context, roots);
             else throw new HttpError(405, '지원하지 않는 요청이에요.');
         } catch (error) {
@@ -223,8 +250,9 @@ export async function start({ host = '0.0.0.0', port = 8000, filename = resolve(
     });
     try {
         const mainPort = await listen(server, host, port);
-        const helperPort = await listen(helper, host, 0);
-        helperPolicy = networkPolicy(helperPort, host);
+        // Sandbox addresses use manual entry and never load the external postcode SDK.
+        const helperPort = parent ? undefined : await listen(helper, host, 0);
+        if (helperPort) helperPolicy = networkPolicy(helperPort, host);
         policy = networkPolicy(mainPort, host, shareOrigin, helperPort);
     } catch (error) {
         await Promise.all([stop(helper), stop(server)]);
@@ -234,8 +262,9 @@ export async function start({ host = '0.0.0.0', port = 8000, filename = resolve(
     let closing;
     return {
         port: server.address().port, share: policy.share,
+        ...(parent && { seed: tests.seed }),
         close() {
-            closing ??= Promise.all([stop(helper), stop(server)]).then(() => store.close());
+            closing ??= Promise.all([stop(helper), stop(server)]).then(() => tests.close?.()).finally(() => store.close());
             return closing;
         },
     };

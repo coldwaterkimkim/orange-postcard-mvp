@@ -1,7 +1,8 @@
 export async function api(path, { token, body, signal, readResponse = true } = {}) {
     let response;
     try {
-        response = await fetch('/api/' + path, {
+        const prefix = window.__POSTCARD_SANDBOX__ && !path.startsWith('admin/') ? '/api/admin/sandbox/' : '/api/';
+        response = await fetch(prefix + path, {
             method: body === undefined ? 'GET' : 'POST',
             headers: {
                 ...(token && { Authorization: 'Bearer ' + token }),
