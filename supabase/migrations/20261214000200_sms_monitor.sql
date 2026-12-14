@@ -8,6 +8,14 @@ insert into postcard.monitor_counts(kind) values ('paid'),('address'),('cancelle
 alter table postcard.monitor_counts enable row level security;
 revoke all on postcard.monitor_counts from public,anon,authenticated,service_role;
 
+-- Older installations already have the restricted backup reader.
+do $$
+begin
+    if to_regrole('postcard_backup_reader') is not null then
+        grant select on postcard.monitor_counts to postcard_backup_reader;
+    end if;
+end $$;
+
 create function postcard.count_monitor_event() returns trigger
 language plpgsql set search_path='' as $$
 begin
