@@ -9,8 +9,13 @@ const labels = {
     total: '아직 발송하지 못한 엽서', waiting: '주소 대기', produce: '제작할 엽서', ship: '발송할 엽서', review: '확인 필요',
     today: '신규 결제', amount: '결제 금액', pending: '미답변 문의', registration: '답변 문자 등록 실패',
     over24: '주소 미등록 24시간 이상', over72: '주소 미등록 72시간 이상', over7: '주소 미등록 7일 이상',
-    late: '제작 대기 48시간 이상', held: '처리 보류', undated: '결제 시각 미확인', shipped: '발송 완료',
+    payment_review: '결제 확인 필요', payment_issuing: '결제창 발급 중', payment_waiting: '결제 통보 대기',
+    ship_late: '발송 지연', late: '제작 대기 48시간 이상', held: '처리 보류', undated: '결제 시각 미확인', shipped: '발송 완료',
     ...Object.fromEntries(Object.entries(deliveryLabels).map(([key, label]) => ['sms_' + key, label])),
+};
+const attention = {
+    payment_review: { threshold: '15분 이상', hint: '결제 요청 후 15분 이상 지난 주문입니다. 재결제를 요청하기 전에 페이앱 거래 내역과 대조해 주세요.' },
+    ship_late: { threshold: '24시간 이상', hint: '제작 완료 후 24시간 이상 발송 등록이 없는 주문입니다. 우편 접수 여부를 확인해 주세요.' },
 };
 const categories = {
     all: '모든 문자', otp: '인증번호', reply: '문의 답변', paid: '결제 완료', address: '주소 등록',
@@ -78,7 +83,7 @@ function Dashboard({ snapshot, select, ...props }) {
     function row(key) {
         const value = counts[key] || 0;
         return <button className="ops-link" type="button" key={key} onClick={() => select(key === 'amount' ? 'today' : key)}>
-            <span>{labels[key]}</span><strong>{key === 'amount' ? won(value) : number(value) + '건'}</strong>
+            <span>{labels[key]}{attention[key] && ' · ' + attention[key].threshold}</span><strong>{key === 'amount' ? won(value) : number(value) + '건'}</strong>
         </button>;
     }
     return <>
@@ -90,7 +95,7 @@ function Dashboard({ snapshot, select, ...props }) {
             <div>
                 <section className="ops-section"><h3>오늘의 주문</h3>{['today', 'amount', 'pending'].map(row)}</section>
                 <section className="ops-section"><h3>확인 필요</h3>
-                    {['over24', 'over72', 'over7', 'late', 'held', 'undated', 'registration'].map(row)}
+                    {['payment_review', 'ship_late', 'over24', 'over72', 'over7', 'late', 'held', 'undated', 'registration'].map(row)}
                     <p>미등록 주문은 가장 오래된 구간에 한 번만 집계합니다. 7일이 지나면 확인 필요 항목으로 옮깁니다.</p>
                 </section>
             </div>
@@ -145,7 +150,8 @@ function List({ items, open, dateFormat, ...props }) {
             {item.type === 'order' ? <strong>{orderNumberLabel({ orderId: item.id,
                 postcardNumber: item.day ? { day: item.day, sequence: item.sequence } : null })} · {labels[item.stage]}</strong>
                 : <strong>문의번호 끝 {item.id.slice(-8)}</strong>}
-            <small>{when(item.createdAt, dateFormat)}{item.amount != null && ' · ' + won(item.amount)}</small>
+            <small>{item.stage === 'ship_late' ? '제작 완료 ' : item.stage?.startsWith('payment_') ? '결제 요청 ' : ''}
+                {when(item.createdAt, dateFormat)}{item.amount != null && ' · ' + won(item.amount)}</small>
         </button></li>)}</ul>;
 }
 
@@ -234,6 +240,7 @@ export function AdminOperations({ onDenied, dateFormat, OrderDetail }) {
         {!error && (!snapshot || (filter && !items)) && <p role="status">운영 현황을 확인하고 있습니다…</p>}
         {snapshot && !filter && <Dashboard stale={Boolean(error)} snapshot={snapshot} select={select} dateFormat={dateFormat} command={command} working={working} />}
         {snapshot && filter && items && <>
+            {attention[filter] && <p className="ops-time">{attention[filter].hint}</p>}
             <List items={items} open={open} dateFormat={dateFormat} command={command} working={working} local={snapshot.system.local} />
             {(offset > 0 || count > pageSize) && <div className="admin-panel-heading">
                 <button type="button" className="text-button" disabled={working || !offset} onClick={() => select(filter, offset - pageSize)}>이전</button>
