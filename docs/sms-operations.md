@@ -59,7 +59,7 @@ Supabase의 `orangepostcard-address-reminders` 예약은 UTC 01~08시 매 5분, 
 
 ### Google Apps Script 설정
 
-1. `20261214000100_admin_order_attention.sql` 다음에 [감시 마이그레이션](../supabase/migrations/20261214000200_sms_monitor.sql)을 적용한다. 기존 백업 전용 역할이 새 테이블 `postcard.monitor_counts`도 읽을 수 있는지 확인한다. 감시 토큰에는 관리자 권한이 없다.
+1. `20261214074047_admin_order_attention.sql` 다음에 [감시 마이그레이션](../supabase/migrations/20261214074053_sms_monitor.sql)을 적용한다. 기존 백업 전용 역할이 새 테이블 `postcard.monitor_counts`도 읽을 수 있는지 확인한다. 감시 토큰에는 관리자 권한이 없다.
 2. 소유자 전용 독립 프로젝트에 [ops-monitor.gs](../scripts/ops-monitor.gs)를 넣는다. Script Properties에 `POSTCARD_SUPABASE_URL`과 `POSTCARD_SUPABASE_PUBLISHABLE_KEY`를 설정한다. `POSTCARD_MONITOR_TO`를 생략하면 최초 실행 계정의 이메일을 저장한다. 공개 키는 `sb_publishable_` 형식이다.
 3. 소유자가 `setup()`을 실행해 Google 권한을 승인한다. 전용 토큰은 자동 생성되며 `POSTCARD_MONITOR_TOKEN`에만 저장된다. 실행 로그의 `sms_monitor_sha256` 해시만 `postcard.settings`의 같은 키에 등록한다. 원본 토큰을 옮기거나 관리자·문자 워커 키를 재사용하지 않는다. 최초 등록 전 인증 거절은 대기 상태로 둔다.
 4. `setup()`은 기존 토큰을 보존하고 `runMonitor` 예약을 하나만 유지한다. 예약 중지는 `stopMonitor()`, 재개는 `setup()`으로 한다. 한 번에 한 실행만 잠금을 얻는다. `POSTCARD_MONITOR_STATE_V2`에는 장애 코드와 마지막 누적 건수만 남긴다. 중지 중에도 DB에 등록된 해시가 있으면 신규 건수를 집계하므로 재개할 때 누적분을 알린다.
