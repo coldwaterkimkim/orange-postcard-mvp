@@ -11,7 +11,7 @@
 
 ## 예약 연결 예시
 
-운영 승인을 받은 후 기존 LaunchAgent 예시의 `ProgramArguments`에서 실행 파일 이름만 `postcard_backup_health.py`로 바꾼다. 같은 시간에 두 작업을 중복 예약하지 않는다. `EnvironmentVariables`에는 기존 PATH와 다음 공개 설정을 둔다.
+LaunchAgent 예시는 현지 시각 04:00에 상태 보고를 포함한 백업을 실행한다. 이전 백업 단독 작업과 중복 예약하지 않는다. 실행 경로와 PATH를 확인한다. URL과 공개 키는 환경에 없으면 공통 자격정보 파일의 해당 항목만 읽는다. 토큰과 DB 연결 문자열은 plist에 넣지 않는다.
 
 | 변수 | 값 |
 |---|---|

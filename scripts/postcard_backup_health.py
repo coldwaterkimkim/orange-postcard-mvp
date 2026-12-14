@@ -27,16 +27,16 @@ def private_file(path):
         yield from source
 
 
-def token():
+def field(name, pattern):
     # One literal dotenv field, never the database, worker or application credentials.
     found = None
     for line in private_file(Path.home() / '.config/codex-secrets/credentials.env'):
         key, sep, value = line.strip().partition('=')
-        if sep and key.strip() == TOKEN:
+        if sep and key.strip() == name:
             value = value.strip()
             if len(value) >= 2 and value[0] == value[-1] and value[0] in ('"', "'"):
                 value = value[1:-1]
-            if found is not None or not re.fullmatch(r'[0-9a-f]{64}', value):
+            if found is not None or not re.fullmatch(pattern, value):
                 raise ValueError('Invalid backup health configuration.')
             found = value
     if not found:
@@ -44,13 +44,18 @@ def token():
     return found
 
 
+def token():
+    return field(TOKEN, r'[0-9a-f]{64}')
+
+
 def post(times):
     if (set(times) not in ({'backup_attempted_ms'}, {'backup_attempted_ms', 'backup_completed_ms'},
                            {'backup_attempted_ms', 'backup_failed_ms'}) or
             any(type(value) is not int or not 10**12 <= value < 10**13 for value in times.values())):
         return False
-    url = os.environ['POSTCARD_SUPABASE_URL']
-    key = os.environ['POSTCARD_SUPABASE_PUBLISHABLE_KEY']
+    url = os.environ.get('POSTCARD_SUPABASE_URL') or field('POSTCARD_SUPABASE_URL', r'https://[a-z0-9]{20}\.supabase\.co/?')
+    key = os.environ.get('POSTCARD_SUPABASE_PUBLISHABLE_KEY') or field(
+        'POSTCARD_SUPABASE_PUBLISHABLE_KEY', r'sb_publishable_[A-Za-z0-9_-]+')
     match = re.fullmatch(r'https://([a-z0-9]{20}\.supabase\.co)/?', url)
     if not match or not re.fullmatch(r'sb_publishable_[A-Za-z0-9_-]+', key):
         raise ValueError('Hosted project and publishable key required.')

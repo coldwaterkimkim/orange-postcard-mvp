@@ -43,6 +43,14 @@ class HealthTests(unittest.TestCase):
         stack.enter_context(patch.object(health.ssl, 'create_default_context', return_value=object()))
         stack.enter_context(patch.object(health.time, 'time', side_effect=[START, START + 9]))
 
+    def test_scheduled_run_uses_only_literal_project_fields(self):
+        with self.key.open('a') as f:
+            for key in ('POSTCARD_SUPABASE_URL', 'POSTCARD_SUPABASE_PUBLISHABLE_KEY'):
+                f.write(f'{key}="{os.environ.pop(key)}"\n')
+        self.assertTrue(health.post({'backup_attempted_ms': START * 1000}))
+        self.client.assert_called_once()
+        self.assertNotIn('not-used', repr(self.client.return_value.request.call_args))
+
     def publish(self, record):
         path = self.root / 'status.tmp'
         path.write_text(json.dumps(record))

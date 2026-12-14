@@ -42,6 +42,17 @@ class Backup(unittest.TestCase):
     def daily(self):
         return daily(self.folder, self.pub, lambda: self.reader)
 
+    def test_latest_schema_round_trip(self):
+        # The historical cleanup fixture deliberately stops at its original release.
+        for migration in sorted((Path(__file__).resolve().parents[1] / 'migrations').glob('*.sql')):
+            if migration.name[:8] > '20261212':
+                run(self.env, migration.read_text())
+        run(self.env, 'grant select on all tables in schema postcard to backup_reader;'
+                      'grant select on all sequences in schema postcard to backup_reader')
+        status = self.daily()
+        result = drill(self.work, self.folder / status['archive'], self.key, self.folder / 'latest.json')
+        self.assertEqual(result['restored']['orders'], 20)
+
     def test_restore_and_apply(self):
         manifest = self.folder / 'manifest.json'
         confirm = save_json(manifest, cleanup.plan(self.env, self.evidence, self.sqlite))

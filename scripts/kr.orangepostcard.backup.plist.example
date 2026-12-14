@@ -8,7 +8,7 @@
     <array>
         <string>/opt/homebrew/bin/python3</string>
         <string>-B</string>
-        <string>/ABSOLUTE/APP/scripts/postcard_backup.py</string>
+        <string>/ABSOLUTE/APP/scripts/postcard_backup_health.py</string>
         <string>daily</string>
         <string>--folder</string>
         <string>/ABSOLUTE/PRIVATE/archives</string>
@@ -18,15 +18,17 @@
     </array>
     <key>EnvironmentVariables</key>
     <dict>
+        <key>POSTCARD_BACKUP_HEALTH_ENABLED</key>
+        <string>1</string>
         <key>PATH</key>
         <string>/opt/homebrew/opt/postgresql@17/bin:/opt/homebrew/bin:/usr/bin:/bin</string>
     </dict>
     <key>StartCalendarInterval</key>
     <dict>
         <key>Hour</key>
-        <integer>3</integer>
+        <integer>4</integer>
         <key>Minute</key>
-        <integer>10</integer>
+        <integer>0</integer>
     </dict>
     <key>ProcessType</key>
     <string>Background</string>

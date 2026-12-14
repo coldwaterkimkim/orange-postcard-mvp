@@ -32,9 +32,9 @@ python3 -B scripts/postcard_backup.py daily --folder "$B/archives" --recipient "
 
 읽기 전용 트랜잭션에서 내보낸 동일한 스냅샷으로 각 테이블의 행 수·해시와 pg_dump 사용자 지정 형식의 덤프를 만든다. age로 암호화한 파일만 저장한다. 복호화한 스트림은 첫 줄에 JSON 검증 정보가 있고 다음 바이트부터 PGDMP다. 게시가 끝나야 같은 DB 식별자의 전용 이름과 age 헤더를 가진 파일 중 이름의 UTC 시간과 수정 시각이 모두 14일을 넘은 파일만 지운다. 실패하면 새 파일을 성공으로 기록하지 않는다. 삭제 전 특별 백업을 별도 보존해야 할 때는 회전 대상 디렉터리 밖에 승인된 기간만 보관한다.
 
-[LaunchAgent 예시](../scripts/kr.orangepostcard.backup.plist.example)는 아이맥 현지 시각 03시 10분에 실행한다. 절대 경로와 실행 파일 위치를 확인하고 수동 백업·복원 성공 후 별도로 설치한다. 로그인 세션이 필요하다. `--notify`는 실패 시 이 Mac에 로컬 알림을 요청한다. 실제 예약과 macOS 알림 권한은 별도 확인한다.
+[LaunchAgent 예시](../scripts/kr.orangepostcard.backup.plist.example)는 아이맥 현지 시각 04시 00분에 실행한다. 절대 경로와 실행 파일 위치를 확인하고 수동 백업·복원 성공 후 별도로 설치한다. 로그인 세션이 필요하다. `--notify`는 실패 시 이 Mac에 로컬 알림을 요청한다. 실제 예약과 macOS 알림 권한은 별도 확인한다.
 
-`archives/backup-status.json`은 성공 여부 `ok`, 단계 `state`(running/complete/failed), 시도·마지막 성공 시각 `attemptedAt`·`lastSuccessAt`(UTC Unix 초)을 제공한다. 성공 시에만 운영 현황이 읽는 설정과 같은 이름의 `backup_completed_ms`(Unix 밀리초)도 기록한다. 이 값의 DB 반영은 별도의 제한된 운영 연동이 필요하다. 백업 역할에 쓰기 권한을 주지 않는다. 운영 현황에서는 파일 누락, 실패, 마지막 성공 후 26시간 초과도 경고로 취급한다. 아이맥 전원·로그인 장애는 로컬 알림으로 감지하기 어려우므로 독립 모니터가 필요하다. 이 스크립트는 관리자 서버나 외부 채널로 직접 전송하지 않는다.
+`archives/backup-status.json`은 성공 여부 `ok`, 단계 `state`(running/complete/failed), 시도·마지막 성공 시각 `attemptedAt`·`lastSuccessAt`(UTC Unix 초)을 제공한다. 성공 시에만 운영 현황이 읽는 설정과 같은 이름의 `backup_completed_ms`(Unix 밀리초)도 기록한다. 예약 작업은 [상태 보고 전용 RPC](backup-health.md)로 시각만 전달한다. 백업 역할에 쓰기 권한을 주지 않는다. 운영 현황에서는 파일 누락, 실패, 마지막 성공 후 26시간 초과도 경고로 취급한다. 아이맥 전원·로그인 장애는 로컬 알림으로 감지하기 어려우므로 독립 모니터가 필요하다. 이 스크립트는 관리자 서버나 외부 채널로 직접 전송하지 않는다.
 
 ## 격리 복원
 
