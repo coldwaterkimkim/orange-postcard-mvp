@@ -88,7 +88,8 @@ declare
 begin
     assert result#>>'{system,backupStatus}'='ok';
     assert result#>'{system,alerts}'=postcard.sms_system()->'alerts';
-    assert result->'counts'=postcard.ops_summary_before_backup()->'counts';
+    assert result->'counts'=((postcard.ops_summary_before_backup()->'counts')
+        || '{"payment_review":0,"ship_late":0}'::jsonb), 'Unexpected change in operations counts';
     assert postcard.backup_health(completed+93600000)->>'backupStatus'='ok';
     assert postcard.backup_health(completed+93600001)->>'backupStatus'='stale';
     assert (postcard.backup_health(completed+93600001)->'alerts') ? 'backup_stale';
