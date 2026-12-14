@@ -155,9 +155,9 @@ function List({ items, open, dateFormat, ...props }) {
         </button></li>)}</ul>;
 }
 
-export function AdminOperations({ onDenied, dateFormat, OrderDetail }) {
+export function AdminOperations({ onDenied, dateFormat, OrderDetail, initialFilter = null }) {
     const [snapshot, setSnapshot] = useState(null);
-    const [filter, setFilter] = useState(null);
+    const [filter, setFilter] = useState(initialFilter);
     const [offset, setOffset] = useState(0);
     const [items, setItems] = useState(null);
     const [detail, open] = useState(null);
@@ -230,7 +230,7 @@ export function AdminOperations({ onDenied, dateFormat, OrderDetail }) {
     const count = snapshot?.counts[filter] || 0;
     return <div className="admin-operations">
         <div className="admin-panel-heading">
-            <h2 ref={heading} tabIndex={-1}>{filter ? labels[filter] + ' ' + number(count) + '건' : '운영 현황'}</h2>
+            <h2 ref={heading} tabIndex={-1}>{filter ? labels[filter] : '운영 현황'}{filter && snapshot && ' ' + number(count) + '건'}</h2>
             {filter && <button type="button" className="text-button" disabled={working} onClick={() => select(null)}>현황으로</button>}
             <button type="button" className="text-button" disabled={working} onClick={load}>새로고침</button>
         </div>

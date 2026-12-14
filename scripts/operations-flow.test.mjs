@@ -117,3 +117,60 @@ test('운영 현황에서 결제 확인과 발송 지연 목록을 열고 주문
     await expect(page.getByText(order.orderId)).toBeVisible();
     await expect(page.getByRole('button', { name:'발송 등록', exact:true })).toBeVisible();
 });
+
+test('관리자 알림의 여섯 경로는 인증 후에만 열리고 그 외 경로는 주문 관리로 진입한다', async t => {
+    const password = 'synthetic-only-admin-alert';
+    const shop = await start({ host:'127.0.0.1', port:0, filename:':memory:', adminPassword:password });
+    t.after(() => shop.close());
+    const origin = 'http://127.0.0.1:' + shop.port;
+    const browser = await chromium.launch();
+    t.after(() => browser.close());
+    const page = await browser.newPage({ baseURL:origin, viewport:{ width:360, height:780 } });
+    await page.route('**/*', r => new URL(r.request().url()).origin === origin ? r.continue() : r.abort());
+    const reads = [];
+    page.on('request', req => {
+        const path = new URL(req.url()).pathname;
+        if (path === '/api/admin/operations' || path === '/api/admin/inquiries') {
+            reads.push(req.method() === 'POST' ? req.postDataJSON() : path);
+        }
+    });
+    const filters = [
+        ['payment_review', '결제 확인 필요'], ['ship_late', '발송 지연'],
+        ['produce', '제작할 엽서'], ['today', '신규 결제'],
+    ];
+    const login = async () => {
+        await page.locator('input[type=password]').fill(password, { timeout:4000 });
+        await page.getByRole('button', { name:'로그인' }).click({ timeout:4000 });
+    };
+    const dashboard = page.getByText('아직 발송하지 못한 엽서');
+    for (const [filter, label] of filters) {
+        await page.goto('/admin/#operations/' + filter);
+        if (filter === 'payment_review') {
+            await expect(page.locator('input[type=password]')).toBeVisible();
+            assert.deepEqual(reads, []);
+            await login();
+        }
+        await expect(page.getByRole('heading', { name:label + ' 0건' })).toBeVisible();
+        await expect(page.getByText('이 조건에 해당하는 기록이 없습니다.')).toBeVisible();
+    }
+    await page.getByRole('tab', { name:'주문 관리' }).click();
+    await page.getByRole('tab', { name:'운영 현황' }).click();
+    await expect(dashboard).toBeVisible();
+    await page.context().clearCookies();
+    assert.deepEqual(reads.filter(read => typeof read === 'object'), filters.map(([filter]) => ({ filter, offset:0 })));
+    reads.length = 0;
+    await page.goto('/admin/#inquiries');
+    await expect(page.locator('input[type=password]')).toBeVisible();
+    assert.deepEqual(reads, []);
+    await login();
+    await expect(page.getByRole('region', { name:'문의 목록' })).toBeVisible();
+    await page.goto('/admin/#operations');
+    await expect(dashboard).toBeVisible();
+    reads.length = 0;
+    for (const fragment of ['#operations/held', '#operations/today?offset=25', '#__proto__', '']) {
+        await page.goto('about:blank');
+        await page.goto('/admin/' + fragment);
+        await expect(page.getByRole('tab', { name:'주문 관리' })).toHaveAttribute('aria-selected', 'true');
+    }
+    assert.deepEqual(reads, []);
+});

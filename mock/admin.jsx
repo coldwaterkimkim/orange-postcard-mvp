@@ -270,14 +270,23 @@ function OrderDesk({ queue, query, refreshing, reload, onUpdate, onDenied }) {
     </div>;
 }
 
+const defaultEntry = { tab: 'orders' };
+const alertEntries = new Map([
+    ['operations', { tab: 'operations' }],
+    ['inquiries', { tab: 'inquiries' }],
+    ...['payment_review', 'ship_late', 'produce', 'today'].map(filter =>
+        ['operations/' + filter, { tab: 'operations', filter }]),
+]);
+
 export function Admin({ token }) {
     const sample = localTools && window.__POSTCARD_SANDBOX__ && /^test-order=([a-f0-9-]{36})$/.exec(token);
-    return sample ? <localTools.TestOrderEntry id={sample[1]} /> : <AdminDesk />;
+    return sample ? <localTools.TestOrderEntry id={sample[1]} /> : <AdminDesk entry={alertEntries.get(token) ?? defaultEntry} />;
 }
 
-function AdminDesk() {
+function AdminDesk({ entry }) {
     const [screen, setScreen] = useState('checking');
-    const [tab, setTab] = useState('orders');
+    const [view, setView] = useState(entry);
+    const { tab } = view;
     const [queue, setQueue] = useState(null);
     const query = useRef({ ...initialQuery });
     const [delay, observe] = useRefreshPace();
@@ -292,8 +301,8 @@ function AdminDesk() {
         read.current = null;
         query.current = { ...initialQuery };
         observe(null);
-        setScreen(next); setQueue(null); setTab('orders'); setError(''); setRefreshing(false);
-    }, [observe]);
+        setScreen(next); setQueue(null); setView(entry); setError(''); setRefreshing(false);
+    }, [observe, entry]);
 
     const onDenied = useCallback(e => {
         if (e.status !== 401 && e.status !== 403) return false;
@@ -379,7 +388,7 @@ function AdminDesk() {
             ArrowRight: (index + 1) % tabs.length, Home: 0, End: tabs.length - 1 }[event.key];
         if (next === undefined) return;
         event.preventDefault();
-        setTab(tabs[next][0]);
+        setView({ tab: tabs[next][0] });
         document.getElementById('admin-tab-' + tabs[next][0])?.focus();
     }
     return <article className="admin-page">
@@ -388,7 +397,7 @@ function AdminDesk() {
         </header>
         <div className="admin-tabs" role="tablist" aria-label="관리 메뉴">{tabs.map(([key, name], index) =>
             <button key={key} id={'admin-tab-' + key} role="tab" type="button" aria-selected={tab === key} tabIndex={tab === key ? 0 : -1}
-                aria-controls={'admin-panel-' + key} onClick={() => setTab(key)} onKeyDown={e => changeTab(e, index)}>{name}</button>)}</div>
+                aria-controls={'admin-panel-' + key} onClick={() => setView({ tab: key })} onKeyDown={e => changeTab(e, index)}>{name}</button>)}</div>
         {error && <p role="alert" className="error">{error}</p>}
         <section id="admin-panel-orders" role="tabpanel" aria-labelledby="admin-tab-orders" hidden={tab !== 'orders'}>
             {tab === 'orders' && !window.__POSTCARD_SANDBOX__ && (localTools && window.__POSTCARD_LOCAL_ADMIN__
@@ -397,7 +406,7 @@ function AdminDesk() {
             {tab === 'orders' && <OrderDesk queue={queue} query={query} refreshing={refreshing} reload={reload} onUpdate={updateOrder} onDenied={onDenied} />}
         </section>
         <section id="admin-panel-operations" role="tabpanel" aria-labelledby="admin-tab-operations" hidden={tab !== 'operations'}>
-            {tab === 'operations' && <AdminOperations onDenied={onDenied} dateFormat={dateFormat} OrderDetail={OrderDetail} />}
+            {tab === 'operations' && <AdminOperations initialFilter={view.filter} onDenied={onDenied} dateFormat={dateFormat} OrderDetail={OrderDetail} />}
         </section>
         <section id="admin-panel-inquiries" role="tabpanel" aria-labelledby="admin-tab-inquiries" hidden={tab !== 'inquiries'}>
             {tab === 'inquiries' && <AdminInquiries onDenied={onDenied} dateFormat={dateFormat} />}
