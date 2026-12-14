@@ -1,4 +1,4 @@
-// The build supplies only approved public seller details. Missing fields stay visible as drafts.
+// The build selects paid mode only after checking approval and any registration deferral.
 export function customerPolicy(seller = {}, { mode = 'draft', region = 'us' } = {}) {
     const draftOnly = text => mode === 'paid' ? [] : [text];
     const destination = region === 'eu' ? '유럽연합(EU) ' : region === 'us' ? '미국 ' : '';
@@ -9,6 +9,8 @@ export function customerPolicy(seller = {}, { mode = 'draft', region = 'us' } = 
         return typeof value === 'string' && value.trim() ? value.trim() : pending;
     }
 
+    const registration = publicValue('registration', mode === 'paid' ? '' : undefined);
+    const report = publicValue('report', '');
     return [
         {
             id: 'privacy',
@@ -69,8 +71,8 @@ export function customerPolicy(seller = {}, { mode = 'draft', region = 'us' } = 
                 '서비스명 · 오렌지포스트카드',
                 '운영자 · 김찬수',
                 '상호 · ' + publicValue('company'),
-                '사업자등록번호 · ' + publicValue('registration'),
-                '통신판매업 신고 · ' + publicValue('report', '신고 대상 여부 확인 중'),
+                ...(registration ? ['사업자등록번호 · ' + registration] : []),
+                ...(report ? ['통신판매업 신고 · ' + report] : []),
                 '사업장 주소 · ' + publicValue('address'),
                 '고객 문의 전화 · ' + publicValue('phone'),
                 '고객 문의 이메일 · ' + publicValue('email'),

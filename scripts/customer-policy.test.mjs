@@ -5,6 +5,7 @@ import { chromium, webkit } from 'playwright';
 import { expect } from 'playwright/test';
 import { customerPolicy } from '../mock/customer-policy.mjs';
 import { start } from '../server/dev.mjs';
+import { salesIssues } from '../server/sales-policy.mjs';
 import { withCustomerFooter } from './customer-footer.mjs';
 
 const topics = ['개인정보 처리방침', '배송·취소·환불', '이용약관', '사업자 정보'];
@@ -38,12 +39,13 @@ test('홈 푸터 네 항목은 판매 전 초안이며, 최초 주문과 재조�
     assert.doesNotMatch(footer, /\/inquiries\//);
 });
 
-test('판매자 정보는 공개용 여섯 항목만 사용하며 누락된 값과 운영자를 구분한다', () => {
+test('판매자 정보는 공개용 항목만 사용하고 신고값이 없으면 해당 문단을 생략한다', () => {
     const sellerText = seller => customerPolicy(seller).find(item => item.id === 'seller').paragraphs.join('\n');
     const initial = sellerText();
     assert.match(initial, /서비스명 · 오렌지포스트카드/);
     assert.match(initial, /운영자 · 김찬수/);
-    assert.match(initial, /통신판매업 신고 · 신고 대상 여부 확인 중/);
+    assert.doesNotMatch(initial, /통신판매업|신고|면제/);
+    assert.equal(sellerText({ report: '   ' }), initial);
     assert.match(initial, /1:1 문의/);
     assert.doesNotMatch(initial, /대표자 · 김찬수|@|\d{2,3}-\d{2,4}-\d{4}/);
     assert.equal(sellerText(null), initial);
@@ -58,7 +60,7 @@ test('판매자 정보는 공개용 여섯 항목만 사용하며 누락된 값�
         assert.ok(supplied.split('\n').includes(line));
     }
     assert.match(supplied, /초안/);
-    assert.doesNotMatch(supplied, /공개 정보 준비 중|신고 대상 여부 확인 중|비공개/);
+    assert.doesNotMatch(supplied, /공개 정보 준비 중|비공개/);
     assert.equal(sellerText(), initial);
 });
 
@@ -67,27 +69,41 @@ const paidEnv = {
     PAYAPP_USERID: 'private-test-user', PAYAPP_LINKKEY: 'private-test-key',
     PAYAPP_LINKVAL: 'private-test-link', PAYAPP_REQUESTKEY: 'private-test-request',
     POSTCARD_SELLER_COMPANY: '예시상호 <공개> $&', POSTCARD_SELLER_REGISTRATION: '예시등록',
-    POSTCARD_SELLER_REPORT: '예시신고', POSTCARD_SELLER_ADDRESS: '예시사업장',
+    POSTCARD_SELLER_ADDRESS: '예시사업장',
     POSTCARD_SELLER_PHONE: '예시대표번호', POSTCARD_SELLER_EMAIL: 'support@example.invalid',
 };
 
-test('홈 푸터는 승인과 페이앱 설정, 여섯 공개값이 모두 있을 때만 판매용 안내를 보여 준다', () => {
+function renderFooter(env) {
     const home = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
     const footer = home.match(/<footer class="policy-footer">[\s\S]*?<\/footer>/)[0];
-    const render = env => withCustomerFooter(footer, { inquiries: true, env });
-    const paid = render(paidEnv);
+    return withCustomerFooter(footer, { inquiries: true, env });
+}
+
+test('홈 푸터는 기본 판매 조건을 지키고 통신판매업 신고값이 없으면 신고 문단만 생략한다', () => {
+    const paid = renderFooter(paidEnv);
     assert.doesNotMatch(paid, /판매 준비|판매 전|초안|확정 전|확정되지|미확정|제안 단계|검토 중|준비 중|확인 중|모의|private-test|customer-notices/);
     assert.match(paid, /예시상호 &lt;공개&gt; \$&amp;/);
-    for (const value of ['예시등록', '예시신고', '예시사업장', '예시대표번호', 'support@example.invalid']) {
+    for (const value of ['예시등록', '예시사업장', '예시대표번호', 'support@example.invalid']) {
         assert.ok(paid.includes(value));
     }
+    assert.doesNotMatch(paid, /통신판매업|신고|면제/);
+    assert.deepEqual(salesIssues(paidEnv), []);
+    for (const report of ['', '   ']) {
+        const env = { ...paidEnv, POSTCARD_SELLER_REPORT: report };
+        assert.deepEqual(salesIssues(env), []);
+        assert.equal(renderFooter(env), paid);
+    }
+    const withReport = renderFooter({ ...paidEnv, POSTCARD_SELLER_REPORT: ' 예시신고 ' });
+    const paragraph = '<p>통신판매업 신고 · 예시신고</p>';
+    assert.ok(withReport.includes(paragraph));
+    assert.equal(withReport.replace(paragraph, ''), paid);
     assert.match(paid, /페이앱 결제창/);
     assert.match(paid, /국내 우편료 포함 3,900원/);
     assert.match(paid, /1~2영업일/);
     assert.match(paid, /PostHog 미국 수집 서버/);
     assert.match(paid, /href="\/inquiries\/"/);
     assert.equal((paid.match(/<details>/g) || []).length, 4);
-    const eu = render({ ...paidEnv, POSTCARD_POSTHOG_REGION: 'eu' });
+    const eu = renderFooter({ ...paidEnv, POSTCARD_POSTHOG_REGION: 'eu' });
     assert.match(eu, /PostHog 유럽연합\(EU\) 수집 서버/);
     assert.doesNotMatch(eu, /PostHog 미국/);
 
@@ -96,11 +112,41 @@ test('홈 푸터는 승인과 페이앱 설정, 여섯 공개값이 모두 있�
         ...Object.keys(paidEnv).map(key => ({ ...paidEnv, [key]: undefined })),
     ];
     for (const env of drafts) {
-        const draft = render(env);
+        assert.ok(salesIssues(env).length > 0);
+        const draft = renderFooter(env);
         assert.match(draft, /판매 준비 중/);
         assert.match(draft, /검토 중인 초안/);
         assert.match(draft, /모의 결제는 실제 금액이 청구되지 않아요/);
         assert.doesNotMatch(draft, /private-test/);
+    }
+});
+
+test('홈 푸터는 정책 승인과 명시적인 등록번호 보류가 함께 있을 때만 번호 없이 판매용 안내를 보여 준다', () => {
+    const pending = { ...paidEnv, POSTCARD_SELLER_REGISTRATION: '', POSTCARD_SELLER_REGISTRATION_PENDING: '1' };
+    const paid = renderFooter(paidEnv);
+    const noNumber = paid.replace('<p>사업자등록번호 · 예시등록</p>', '');
+    assert.doesNotMatch(noNumber, /사업자등록번호|신고|면제|준비 중/);
+    for (const value of [undefined, '', '   ']) {
+        const env = { ...pending, POSTCARD_SELLER_REGISTRATION: value };
+        assert.deepEqual(salesIssues(env), []);
+        assert.equal(renderFooter(env), noNumber);
+    }
+    assert.equal(renderFooter({ ...paidEnv, POSTCARD_SELLER_REGISTRATION_PENDING: '1' }), paid);
+    const reported = renderFooter({ ...pending, POSTCARD_SELLER_REPORT: '예시신고' });
+    assert.match(reported, /통신판매업 신고 · 예시신고/);
+    assert.doesNotMatch(reported, /사업자등록번호|판매 준비/);
+
+    for (const key of ['POSTCARD_SELLER_REGISTRATION_PENDING', 'POSTCARD_POLICY_APPROVED']) {
+        for (const value of [undefined, '', '0', 'true', ' 1', '1 ']) {
+            const env = { ...pending, [key]: value };
+            assert.ok(salesIssues(env).some(issue => issue.includes('registration')));
+            assert.match(renderFooter(env), /사업자등록번호 · 공개 정보 준비 중/);
+        }
+    }
+    for (const field of ['company', 'address', 'phone', 'email']) {
+        const env = { ...pending, ['POSTCARD_SELLER_' + field.toUpperCase()]: '  ' };
+        assert.ok(salesIssues(env).some(issue => issue.includes(field)));
+        assert.match(renderFooter(env), /판매 준비 중/);
     }
 });
 

@@ -21,10 +21,14 @@
 | --- | --- |
 | 판매 서버 및 빌드 | `POSTCARD_PAYMENT_PROVIDER=payapp`, `POSTCARD_POLICY_APPROVED=1`. 신규 결제 요청에는 `VERCEL_ENV=production`이 필요하다. |
 | 페이앱 판매자 계정 | `PAYAPP_USERID`, `PAYAPP_LINKKEY`, `PAYAPP_LINKVAL`, `PAYAPP_REQUESTKEY`. 서버에서만 쓰며 브라우저 번들에는 포함하지 않는다. |
-| 홈에 표시할 공개값 | `POSTCARD_SELLER_COMPANY`, `POSTCARD_SELLER_REGISTRATION`, `POSTCARD_SELLER_REPORT`, `POSTCARD_SELLER_ADDRESS`, `POSTCARD_SELLER_PHONE`, `POSTCARD_SELLER_EMAIL` |
+| 홈에 표시할 필수 공개값 | `POSTCARD_SELLER_COMPANY`, `POSTCARD_SELLER_ADDRESS`, `POSTCARD_SELLER_PHONE`, `POSTCARD_SELLER_EMAIL` |
+| 사업자등록번호 | `POSTCARD_SELLER_REGISTRATION`은 추후 입력한다. 빈 번호는 `POSTCARD_SELLER_REGISTRATION_PENDING=1`과 `POSTCARD_POLICY_APPROVED=1`이 모두 있을 때만 허용한다. 둘 중 하나라도 빠지면 유료 판매를 차단한다. |
+| 통신판매업 신고 | `POSTCARD_SELLER_REPORT`는 선택 항목으로 비워 둔다. 값이 없거나 공백이면 홈에서 신고 문단만 생략하며 신고 상태를 추정하지 않는다. |
 | 기존 주문 연결 | `POSTCARD_SUPABASE_URL`, `POSTCARD_SUPABASE_PUBLISHABLE_KEY`, `POSTCARD_BRIDGE_TOKEN` |
 | 선택적 분석 전송 | `POSTCARD_ANALYTICS_ENABLED=1`, `POSTCARD_ANALYTICS_ENV=production`, `POSTCARD_POSTHOG_REGION=us`, `POSTCARD_POSTHOG_KEY` |
 | 분석 작업자만 | 위 분석 설정, Supabase URL과 공개 키, 별도 `POSTCARD_ANALYTICS_WORKER_TOKEN`. [전송 설정](analytics-server.md) 참고 |
+
+2026-12-14 유료 운영 승인에 따라 두 번호의 [표시 규칙](customer-policy.md)을 구분했다. 등록번호를 받으면 공개값을 입력하고 보류 설정을 제거한 뒤 다시 빌드한다. 보류 설정이 남아 있어도 입력한 번호가 우선한다. 판매자 연동 정보와 정책 승인, 필수 공개값 네 개는 계속 확인한다.
 
 ## 결제 화면과 서버 통보
 

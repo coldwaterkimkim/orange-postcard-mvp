@@ -37,7 +37,8 @@ do $$
 declare
     token text:=repeat('a',64); response jsonb; target text; owner text; share text;
     job jsonb; claim uuid; item postcard.sms_outbox; summary jsonb;
-    stamp timestamptz:='2026-12-12 10:00:00+09';
+    -- Keep the simulated reminder clock after the restored approval timestamp.
+    stamp timestamptz:=((now() at time zone 'Asia/Seoul')::date + time '10:00') at time zone 'Asia/Seoul';
     paid_ms bigint:=floor(extract(epoch from now())*1000);
 begin
     response:=pg_temp.checkout('public-request-0001');
