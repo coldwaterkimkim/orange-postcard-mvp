@@ -8,6 +8,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 import postcard_backup_health as health
+import postcard_pg
 
 START = 1800000000
 ATTEMPT = {'backup_attempted_ms': START * 1000}
@@ -50,6 +51,20 @@ class HealthTests(unittest.TestCase):
         self.assertTrue(health.post({'backup_attempted_ms': START * 1000}))
         self.client.assert_called_once()
         self.assertNotIn('not-used', repr(self.client.return_value.request.call_args))
+
+    def test_pooler_backup_uses_private_ca_and_verifies_hostname(self):
+        host = 'aws-1-ap-northeast-2.pooler.supabase.com'
+        url = f'postgresql://reader.project:fixture@{host}:5432/postgres'
+        self.key.write_text('POSTCARD_BACKUP_DATABASE_URL=' + url + '\nPOSTCARD_CLEANUP_DATABASE_URL=' + url)
+        cert = self.root / 'supabase-prod-ca-2021.crt'
+        with patch.object(postcard_pg, '__file__', str(self.root / 'scripts' / 'postcard_pg.py')):
+            with self.assertRaises(FileNotFoundError):
+                postcard_pg.connection('BACKUP')
+            cert.touch(mode=0o600)
+            env = postcard_pg.connection('BACKUP')
+            self.assertEqual(env['PGSSLROOTCERT'], str(cert.resolve()))
+            self.assertEqual(env['PGSSLMODE'], 'verify-full')
+            self.assertEqual(postcard_pg.connection('CLEANUP')['PGSSLROOTCERT'], 'system')
 
     def publish(self, record):
         path = self.root / 'status.tmp'

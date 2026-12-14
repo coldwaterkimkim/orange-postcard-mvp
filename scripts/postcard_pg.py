@@ -74,9 +74,12 @@ def connection(purpose):
             re.fullmatch(r'[a-zA-Z0-9_.-]+', url.hostname or '') and
             re.fullmatch(r'/[a-zA-Z0-9_-]+', url.path) and not url.query and not url.fragment,
             "Use a plain PostgreSQL URL without parameters.")
+    root_cert = 'system'
+    if purpose == 'BACKUP' and url.hostname == 'aws-1-ap-northeast-2.pooler.supabase.com':
+        root_cert = str(private(Path(__file__).resolve().parents[1] / 'supabase-prod-ca-2021.crt'))
     return dict(child_env(), PGHOST=url.hostname, PGPORT=str(url.port or 5432),
                 PGUSER=unquote(url.username), PGPASSWORD=unquote(url.password), PGDATABASE=url.path[1:],
-                PGSSLMODE='verify-full', PGSSLROOTCERT='system', PGGSSENCMODE='disable')
+                PGSSLMODE='verify-full', PGSSLROOTCERT=root_cert, PGGSSENCMODE='disable')
 
 
 def target(env):
