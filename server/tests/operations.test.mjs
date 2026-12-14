@@ -62,3 +62,31 @@ test('paused lookup codes expire before resumption', async t => {
     assert.equal((await app.call('/api/admin/operations',{headers})).body.counts.sms_expired,1);
     assert.deepEqual((await app.call('/api/inbox')).body.messages,[]);
 });
+
+test('발송 지연은 제작 후 24시간부터 집계하고 미결제 모의 주문은 결제 확인에서 제외한다', async t => {
+    let now = Date.parse('2026-12-14T12:00:00+09:00');
+    const app = await fixture(t, { clock: () => now, adminPassword: password });
+    const order = await app.create();
+    await app.create();
+    await app.pay(order.ownerToken, 'approve');
+    await app.call('/api/address', { token: order.ownerToken, body: { postcode: '01234', baseAddress: '가상로', detailAddress: '' } });
+    const action = async name => app.call('/api/admin/orders/' + order.orderId + '/' + name,
+        { headers: await adminLogin(app,password), body: {} });
+    const path = '/api/admin/operations';
+    const load = async filter => (await app.call(path, { headers: await adminLogin(app,password),
+        body: filter ? { filter, offset: 0 } : undefined })).body;
+    assert.equal((await action('produce')).status, 200);
+    const produced = new Date(now).toISOString();
+    now += 24 * HOUR - 1;
+    assert.equal((await load()).counts.ship_late, 0);
+    now++;
+    const { counts } = await load();
+    assert.deepEqual([counts.ship_late, counts.ship, counts.total, counts.payment_review], [1,1,1,0]);
+    assert.deepEqual((await load('payment_review')).items, []);
+    const [row] = (await load('ship_late')).items;
+    assert.deepEqual([row.id, row.stage, row.createdAt], [order.orderId, 'ship_late', produced]);
+    assert.equal((await load('ship')).items[0].stage, 'ship');
+    assert.equal((await app.call(path, { body: { filter: 'payment_review', offset: 0 } })).status, 401);
+    assert.equal((await action('ship')).status, 200);
+    assert.deepEqual((await load('ship_late')).items, []);
+});

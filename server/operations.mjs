@@ -12,7 +12,7 @@ const smsStates = ['queued', 'held', 'failed', 'unknown', 'expired', 'accepted',
 
 export function opsFilter(input) {
     fields(input, ['filter', 'offset']);
-    if (!['total', 'review', 'today', 'pending', 'registration', ...Object.keys(stages),
+    if (!['total', 'review', 'today', 'pending', 'registration', 'payment_review', 'ship_late', ...Object.keys(stages),
         ...smsStates.map(state => 'sms_' + state)].includes(input.filter) ||
         !Number.isSafeInteger(input.offset) || input.offset < 0 || input.offset > 9999999) {
         throw new HttpError(400, '목록 조건을 확인해 주세요.');
@@ -82,8 +82,10 @@ export function openOperations(db, clock, transaction, settleDue, sms) {
             const rows = orders.all();
             const paused = sms.paused();
             advance(now, rows, paused);
-            const counts = { amount: 0 };
+            // Local checkout has no PayApp ledger. Unpaid mock orders are never payment incidents.
+            const counts = { amount: 0, payment_review: 0, ship_late: 0 };
             const items = [];
+            const showDelay = input?.filter === 'ship_late';
             let oldestSeconds = 0;
             function record(keys, item) {
                 for (const key of keys) counts[key] = (counts[key] || 0) + 1;
@@ -97,8 +99,10 @@ export function openOperations(db, clock, transaction, settleDue, sms) {
                     keys.push('today');
                     counts.amount += row.amount;
                 }
-                record(keys, { id: row.id, type: 'order', stage: current, amount: row.amount, day: row.day,
-                    sequence: row.sequence, createdAt: iso(row.approvedAt) });
+                if (current === 'ship' && row.producedAt <= now - DAY) keys.push('ship_late');
+                record(keys, { id: row.id, type: 'order', stage: showDelay ? 'ship_late' : current,
+                    amount: row.amount, day: row.day, sequence: row.sequence,
+                    createdAt: iso(showDelay ? row.producedAt : row.approvedAt) });
             }
             for (const row of inquiries.all()) {
                 record([row.stage], { id: row.id, type: 'inquiry', createdAt: iso(row.createdAt) });
@@ -106,6 +110,9 @@ export function openOperations(db, clock, transaction, settleDue, sms) {
             for (const row of events.all()) {
                 if (['queued', 'held'].includes(row.state)) oldestSeconds = Math.max(oldestSeconds, Math.floor((now - row.createdAt) / 1000));
                 record(['sms_' + row.state], { ...row, type: 'sms', createdAt: iso(row.createdAt) });
+            }
+            if (showDelay) {
+                items.sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
             }
             if (input) return { items: items.slice(input.offset, input.offset + 25) };
             return { asOf: iso(now), counts, system: {
