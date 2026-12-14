@@ -1,3 +1,4 @@
+import { externalHandoff } from './handoff.mjs';
 import { analysisId, campaignFields, handoffFields, pickFields, sanitizeEvent } from './analytics-schema.mjs';
 
 const key = 'postcard.metrics.';
@@ -6,7 +7,10 @@ const page = location.pathname.replace(/index\.html$/, '');
 const recipient = ['/address/', '/gift-address/'].includes(page);
 const ua = navigator.userAgent;
 const environment = document.querySelector('meta[name="postcard-analytics"]')?.content;
-const allowed = ['/', '/write/', '/pay/', '/complete/', '/address/', '/gift-address/', '/my-postcards/', '/inquiries/'].includes(page) &&
+// The external browser briefly loads the forwarded home URL before replacing
+// it with /write/. That redirect isn't another ad landing or a CTA impression.
+const transfer = (page === '/' || page === '/write/') ? externalHandoff(new URL(location.href)) : null;
+const allowed = !(page === '/' && transfer) && ['/', '/write/', '/pay/', '/complete/', '/address/', '/gift-address/', '/my-postcards/', '/inquiries/'].includes(page) &&
     !/bot\b|spider|crawler|kakao(?:talk|story)[ -]?scrap|facebookexternalhit|preview\/|slurp/i.test(ua) &&
     !navigator.globalPrivacyControl &&
     (environment === 'test' || (environment === 'production' && location.protocol === 'https:' && !local &&
@@ -108,9 +112,11 @@ export function track(event, data = {}) {
         if (!properties) return;
         const body = JSON.stringify({ event, properties, distinct_id, uuid: randomId() });
         // No cookies, URLs, SDK enrichment or third-party connection. Never await this on the UI path.
-        void fetch('/api/analytics', {
+        // WebKit sends Origin: null with same-origin mode + no-referrer.
+        // Pin the URL to this origin and use CORS mode to retain the Origin header.
+        void fetch(new URL('/api/analytics', location.origin), {
             method: 'POST', credentials: 'omit', referrerPolicy: 'no-referrer', redirect: 'error',
-            headers: { 'Content-Type': 'application/json' }, body, keepalive: true, mode: 'same-origin',
+            headers: { 'Content-Type': 'application/json' }, body, keepalive: true, mode: 'cors',
         }).catch(() => {});
     } catch { /* Analytics failures must never interrupt a purchase. */ }
 }
@@ -162,8 +168,9 @@ export function selectMenu(destination) {
 }
 
 export function writeEntry(restored, retry) {
-    const entry = retry ? 'retry' : session?.handoff ? 'handoff' : read('cta') ? 'cta' : 'direct';
-    track('write_page_viewed', { ...currentCampaign, restored, entry });
+    // React can mount before the first visible frame confirms the external arrival.
+    const entry = retry ? 'retry' : (transfer || session?.handoff) ? 'handoff' : read('cta') ? 'cta' : 'direct';
+    track('write_page_viewed', { ...currentCampaign, ...transfer, restored, entry });
 }
 
 function journey({ detail }) {

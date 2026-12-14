@@ -70,9 +70,14 @@ export function readHandoff(url) {
     return { handoff_id: id, cta_position: position };
 }
 
+// Use the exact redirect predicate for attribution, including the 15-minute expiry.
+export function externalHandoff(source) {
+    return externalBrowser(navigator.userAgent) ? readHandoff(source) : null;
+}
+
 export function resumeFromMenu() {
     const source = new URL(location.href);
-    if (!readHandoff(source) || !externalBrowser(navigator.userAgent)) return;
+    if (!externalHandoff(source)) return;
     // Instagram's menu may forward the current home address. Never accept an arbitrary destination.
     const url = campaignURL(source);
     for (const key of ['cta_position', 'handoff_id', 'handoff_at']) url.searchParams.set(key, source.searchParams.get(key));

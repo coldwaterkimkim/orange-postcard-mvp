@@ -11,6 +11,7 @@ function exposure() {
     const sections = Array.from(document.querySelectorAll('main > section'), (element, index) =>
         ({ element, section: names[index], position: index + 1, since: null, timer: null }));
     const buttons = ctas.map(([position, selector]) => ({ position, element: document.querySelector(selector) }));
+    const heroButton = document.getElementById('hero-btn-wrap');
     let frame;
     let scrolled = false;
     const depths = [25, 50, 75, 90, 100];
@@ -50,10 +51,11 @@ function exposure() {
             }
         }
         for (const button of buttons) {
-            if (button.element && visible(button.element, 0.5)) {
-                once('cta_viewed', { position: button.position }, button.position);
-                button.element = null;
-            }
+            if (!button.element || !visible(button.element, 0.5)) continue;
+            // The hero button has a layout box during its 2.2 s invisible delay.
+            if (button.position === 'top' && heroButton && Number(getComputedStyle(heroButton).opacity) === 0) continue;
+            once('cta_viewed', { position: button.position }, button.position);
+            button.element = null;
         }
         if (scrolled && depths.length) {
             const progress = (scrollY + innerHeight + 1) * 100 / document.documentElement.scrollHeight;
@@ -75,8 +77,16 @@ function exposure() {
     for (const event of ['scroll', 'resize', 'focus', 'pageshow']) window.addEventListener(event, schedule, { passive: true });
     for (const event of ['blur', 'pagehide']) window.addEventListener(event, suspend);
     document.addEventListener('visibilitychange', () => document.hidden ? suspend() : schedule());
+    heroButton?.addEventListener('animationend', schedule);
+    document.getElementById('sticky-cta')?.addEventListener('transitionend', schedule);
     new MutationObserver(schedule).observe(document.body, { subtree: true, attributes: true, attributeFilter: ['inert', 'open'] });
     schedule();
+    return () => {
+        // A visitor may click during the fade, before animationend.
+        cancelAnimationFrame(frame);
+        measure();
+        suspend();
+    };
 }
 
 function carouselMetrics(rail, carousel) {
@@ -127,13 +137,17 @@ function carouselMetrics(rail, carousel) {
 
 if (enabled) {
     whenVisible(trackEntry);
-    exposure();
+    const beforeNavigation = exposure();
     carouselMetrics(document.querySelector('.collage-marquee'), 'photos');
     carouselMetrics(document.querySelector('.peeking-carousel'), 'examples');
     document.addEventListener('click', e => {
         if (!e.isTrusted) return;
         for (const [position, selector, section] of ctas) {
-            if (e.target.closest(selector)) return selectCta(position, section);
+            if (!e.target.closest(selector)) continue;
+            // Flush the active interval before navigation. A pagehide request
+            // can be lost during teardown even with fetch keepalive enabled.
+            if (!e.defaultPrevented && !e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey) beforeNavigation();
+            return selectCta(position, section);
         }
         const link = e.target.closest('#home-menu-links a');
         if (link) selectMenu(link.pathname.split('/')[1]);

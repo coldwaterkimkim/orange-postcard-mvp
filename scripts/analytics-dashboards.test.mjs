@@ -302,3 +302,20 @@ test('ad journeys, CTA visits and reply reads use different keys and denominator
     assert.equal(replies.reply_delivery_pct, 50);
     assert.equal(replies.reply_read_pct, 33.33);
 });
+
+test('checkout inactivity uses the last real writer action and excludes recent edits or payment clicks', t => {
+    const { event, run } = sandbox(t);
+    for (const action of ['order_review_edited', 'order_review_closed', 'write_step_back', 'payment_clicked',
+        'payment_retried', 'validation_failed', 'order_created']) {
+        const props = { journey_id: action, page: '/write/' };
+        event('order_review_viewed', now - 3600, props);
+        event(action, now - 30, props);
+    }
+    event('write_page_viewed', now - 3600, { journey_id: 'stopped' });
+    event('validation_failed', now - 10, { journey_id: 'stopped', page: '/inquiries/' });
+    event('payment_clicked', now - 1900, { journey_id: 'unpaid' });
+    event('payment_clicked', now - 3800, { journey_id: 'paid' });
+    event('payment_succeeded', now - 3700, { journey_id: 'paid' });
+    assert.deepEqual(Object.fromEntries(run('checkout', 4).map(row => [row.step, row.journeys])),
+        { write_page_viewed: 1, payment_clicked: 1 });
+});

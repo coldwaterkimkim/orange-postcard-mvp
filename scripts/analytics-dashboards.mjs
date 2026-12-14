@@ -220,9 +220,11 @@ ${where}`),
         sql('30분 이상 다음 행동이 없는 여정의 마지막 작성 단계', `SELECT step, count() AS journeys
 FROM (SELECT properties.journey_id AS journey, argMax(event, timestamp) AS step, max(timestamp) AS last_at
     ${where} AND properties.journey_id IS NOT NULL
-    AND event IN ('write_page_viewed','writing_started','draft_resumed','writing_completed','recipient_step_viewed',
-        'recipient_step_completed','sender_step_viewed','sender_step_completed','order_review_viewed','payment_window_viewed',
-        'payment_succeeded','payment_failed','payment_cancelled')
+    AND (event IN ('write_page_viewed','writing_started','draft_resumed','writing_completed','recipient_step_viewed',
+        'recipient_step_completed','sender_step_viewed','sender_step_completed','write_step_back',
+        'order_review_viewed','order_review_edited','order_review_closed','order_created','payment_clicked',
+        'payment_window_viewed','payment_retried','payment_succeeded','payment_failed','payment_cancelled')
+        OR (event = 'validation_failed' AND properties.page = '/write/'))
     GROUP BY journey HAVING ${count('payment_succeeded')} = 0)
 WHERE last_at < now() - INTERVAL 30 MINUTE GROUP BY step`),
     ],
