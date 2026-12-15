@@ -2,6 +2,7 @@
 from datetime import datetime, timezone
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess as sp
@@ -48,7 +49,8 @@ class Backup(unittest.TestCase):
         self.reader['PGUSER'] = 'postcard_backup_reader'
         for migration in sorted((Path(__file__).resolve().parents[1] / 'migrations').glob('*.sql')):
             if migration.name[:8] > '20261212':
-                run(self.env, migration.read_text())
+                # The backup fixture has no pg_cron. Its schedule is exercised by test-postgres.
+                run(self.env, re.sub(r"^select cron\.schedule\(.*?\);$", "", migration.read_text(), flags=re.M))
         status = self.daily()
         result = drill(self.work, self.folder / status['archive'], self.key, self.folder / 'latest.json')
         self.assertEqual(result['restored']['orders'], 20)

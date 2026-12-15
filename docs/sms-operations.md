@@ -79,3 +79,5 @@ SQLite에서는 개발 메시지함과 운영 현황을 열 때 가상 시간을
 - `npm run build && npm run build:dev && npm run test:server`
 - `node --test scripts/operations-flow.test.mjs scripts/inquiry-flow.test.mjs`
 - `npm run test:postgres`로 격리된 임시 DB에서 인수·승인·유실 복구, 한도와 문의·주소 알림을 검증한다. 실제 발송기와 연결하지 않는다.
+
+준등기 발송 및 우편함 도착 확인은 [배송 운영 절차](postal-delivery.md)를 따른다.

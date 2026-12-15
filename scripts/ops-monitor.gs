@@ -18,6 +18,10 @@ const OPS_FAULTS = {
   production: '주소 등록 후 제작 지연 (48시간)',
   ship_late: '제작 후 우편 발송 지연 (24시간)',
   payment_review: '결제 결과 미확인 (15분)',
+  'postal_missing': '준등기 접수 정보 미확인 (24시간)',
+  'postal_late': '우편함 도착 미확인 (5영업일)',
+  'postal_problem': '반송 등 배송 문제 확인 필요',
+  'postal_outage': '우체국 배송 조회 지연',
   unreachable: '운영 현황 조회 실패'
 };
 const OPS_EVENTS = {paid: '결제 승인', address: '주소 등록', cancelled: '결제 취소', inquiry: '새 문의'};

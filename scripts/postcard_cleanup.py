@@ -19,7 +19,7 @@ ORDER_TABLES = ('addresses', 'gift_messages', 'address_links', 'postcard_numbers
                 'inbox_messages', 'order_approvals', 'orders')
 PRESERVE = ('inquiries', 'inquiry_replies', 'inquiry_answer_messages')
 TABLES = ORDER_TABLES + PRESERVE + ('sms_outbox',)
-HISTORY = ('admin_phone_audit', 'address_events', 'fulfillment_incidents', 'sms_attempts')
+HISTORY = ('admin_phone_audit', 'address_events', 'fulfillment_incidents', 'postal_shipments', 'sms_attempts')
 PAYAPP = ('payapp_attempts', 'payapp_notifications')
 ANALYTICS = ('analytics_orders', 'analytics_inquiries', 'analytics_outbox')
 SMS = "kind in ('paid','address','shipped','reminder24','reminder72')"

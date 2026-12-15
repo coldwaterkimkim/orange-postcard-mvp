@@ -140,3 +140,14 @@ test('one type opens its admin list and mixed mail opens operations', () => {
     f.run(['payment_review'], {paid:1});
     assert.ok(f.sent[0].body.includes('/admin/#operations\n'));
 });
+
+test('배송 장애 알림은 중복 없이 발생·복구만 발송한다', () => {
+    const f = fixture();
+    const faults = ['postal_missing','postal_late','postal_problem','postal_outage'];
+    f.run(faults);
+    f.run(faults);
+    f.run([]);
+    assert.equal(f.sent.length, 2);
+    assert.match(f.sent[0].body, /발생.*준등기/);
+    assert.match(f.sent[1].body, /복구.*우체국/);
+});

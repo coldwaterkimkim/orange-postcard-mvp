@@ -14,7 +14,7 @@ import postcard_cleanup as cleanup
 from postcard_pg import Session, Stop, digest_file, isolated_cluster, save_json, table_signature
 
 MIGRATIONS = ROOT / 'supabase/migrations'
-RELEASE = sorted(MIGRATIONS.glob('20261212*.sql'))
+RELEASE = sorted(p for p in MIGRATIONS.glob('*.sql') if p.name >= '20261212')
 
 
 # No existing PG cluster, credentials, checkpoint or queue is ever used.
@@ -188,6 +188,7 @@ class Cleanup(unittest.TestCase):
         self.assertEqual(manifest['review']['linked']['analytics_orders']['rows'], 19)
         self.assertEqual(manifest['review']['linked']['analytics_inquiries']['rows'], 2)
         for table, insert in [
+            ('postal_shipments', "(orderid,shipment_no,trackingnumber,shippedat) values ('o1',1,'1000000000001',1)"),
             ('admin_phone_audit', "(orderid,party,viewedat,actor) values ('o1','sender',1,'test')"),
             ('address_events', "(orderid,revision,kind,at) values ('o1',1,'resume',1)"),
             ('fulfillment_incidents', "(orderid,requestid,kind,reason,followup,at) "
