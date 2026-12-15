@@ -23,6 +23,12 @@
 - 광고 URL은 `utm_source`, `utm_medium`, `utm_campaign`, `utm_content`, `utm_term`, `utm_id`, `campaign_id`, `adset_id`, `ad_id`, `placement`만 읽는다. Meta의 숫자 ID는 14~20자리이고 UTM의 문자 조합은 스키마에 등록한 공개 이름만 통과한다. 신규 캠페인 문구는 집행 전 허용 목록을 확인한다. 화면은 숫자 ID에 한해 `campaignid`, `adsetid`, `adid`도 읽지만 외부 전환까지 유지하려면 표준 이름인 `campaign_id`, `adset_id`, `ad_id`를 쓴다. 전환 URL에서 허용된 항목이 모두 분석 속성에 포함되지는 않는다. 예시는 `?utm_source=instagram&utm_medium=paid_social&utm_campaign=winter-2026&ad_id=120000000000000001&placement=instagram_feed`이다.
 - 본문과 문의 내용, 이름, 주소, 전화번호, OTP, 링크의 전체 URL 및 토큰, 원본 오류, API 응답은 수집하지 않는다. 글자 수는 작성 화면과 같은 단위로 구간화하고 줄 수는 직접 입력한 줄바꿈만 센다. 작성 분량의 구간은 1~30, 31~60, 61~100, 101~150, 151자 이상이다. 줄 수는 1줄, 2~3줄, 4~5줄, 6줄 이상이다.
 
+## 준등기 배송조회와 도착 문자 유입
+
+- 도착 안내 문자에는 기존 조회 링크의 경로와 조각 사이에 `?via=arrival`을 넣어 `/my-postcards/?via=arrival#r=<기존 조회값>` 형식으로 보낸다. 조회값은 인증에만 사용한다. 유효한 형식의 조회 링크를 열면 `sms_link_opened`에 `message_kind=arrival`을 기록한다. 기존 주문 문자는 `order`, 문의 답변 문자는 `reply`로 유지한다. 이 지표는 링크 진입을 뜻하며 인증 성공이나 우편물 수령 여부는 알 수 없다.
+- 주문 상세 화면에서 `paid_order_viewed`와 `order_revisited`의 `stage`는 발송 후 `shipped`, 도착 확인 후 `delivered`다. 번호가 없는 기존 발송 건은 `shipped`로 유지한다.
+- 우체국 배송조회 링크의 클릭 처리에서만 `track('delivery_tracking_clicked', { order_key: orderKeys(order).order_key })`를 호출한다. `analyticsKey`가 없으면 생략한다. 클릭 수로 우체국 화면 열람이나 도착을 추정하지 않는다. 준등기 번호, 조회 URL, 접근 토큰과 주문 번호는 분석 요청에 넣지 않는다.
+
 ## 가상 데이터로 홈 자동 수집과 녹화 확인하기
 
 [로컬 실험](../scripts/analytics-lab/preview.mjs)은 빌드된 홈과 PostHog JS 1.404.1을 별도 Chromium 창에 띄운다. 일반 사이트에서는 자동 수집과 세션 녹화가 계속 꺼져 있다. 실험용 패널과 SDK는 배포물에 넣지 않는다.

@@ -39,7 +39,7 @@ const reason = oneOf('invalid', 'denied', 'unavailable', 'conflict', 'offline', 
 const order = { order_key: analysisId };
 const share = { ...order, mode, share_key: value => analysisId(value) ||
     (typeof value === 'string' && /\.(gift|postcard)$/.test(value) && analysisId(value.split('.')[0]) && value.split('.').length === 2) };
-const paid = { ...order, source, stage: oneOf('awaiting_address', 'ready_to_produce', 'ready_to_ship', 'shipped', 'held', 'returned') };
+const paid = { ...order, source, stage: oneOf('awaiting_address', 'ready_to_produce', 'ready_to_ship', 'shipped', 'delivered', 'held', 'returned') };
 const transfer = oneOf('intent', 'menu', 'android_intent', 'safari', 'ios_safari', 'open', 'copy', 'clipboard', 'manual', 'link', 'window_open', 'other');
 const common = {
     visit_id: analysisId, journey_id: analysisId, handoff_id: analysisId,
@@ -88,6 +88,7 @@ const actions = {
     payment_retried: { previous_result: oneOf('failed', 'cancelled'), attempt_id: analysisId },
     paid_order_viewed: paid,
     order_revisited: { ...paid, elapsed },
+    delivery_tracking_clicked: order,
     address_modal_opened: { ...order, actor },
     address_modal_closed: { ...order, actor, last_step: oneOf('start', 'search', 'manual', 'selected') },
     address_search_started: { ...order, actor, entry_method: oneOf('button', 'postcode', 'base_address') },
@@ -114,7 +115,7 @@ const actions = {
     verification_resent: { purpose },
     verified_session_reused: { purpose },
     order_list_viewed: { count_bucket: oneOf('0', '1', '2-5', '6-10', '11+') },
-    sms_link_opened: { message_kind: oneOf('order', 'reply', 'unknown') },
+    sms_link_opened: { message_kind: oneOf('order', 'arrival', 'reply', 'unknown') },
     inquiry_page_viewed: { source },
     inquiry_started: { linked_order: bool },
     inquiry_answer_viewed: { source, inquiry_key: analysisId, elapsed },
@@ -133,5 +134,6 @@ export function sanitizeEvent(name, properties) {
         !properties || typeof properties !== 'object' || Array.isArray(properties)) return null;
     const clean = { ...pickFields(common, properties), ...pickFields(actions[name], properties) };
     if (['external_browser_arrived', 'external_open_attempted'].includes(name) && !clean.handoff_id) return null;
+    if (name === 'delivery_tracking_clicked' && clean.order_key?.length !== 36) return null;
     return clean;
 }

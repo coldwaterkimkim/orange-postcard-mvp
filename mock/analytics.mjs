@@ -1,3 +1,4 @@
+import { validReference } from './order-access.js';
 import { externalHandoff } from './handoff.mjs';
 import { analysisId, campaignFields, handoffFields, pickFields, sanitizeEvent } from './analytics-schema.mjs';
 
@@ -59,9 +60,10 @@ function campaign() {
 const currentCampaign = campaign();
 const deviceInfo = device();
 const initialFragment = Boolean(location.hash && location.hash !== '#new');
-const viaSms = new URLSearchParams(location.search).get('via') === 'sms' && initialFragment;
-const sms = (page === '/my-postcards/' && /^#r=.+/.test(location.hash)) ||
-    (viaSms && (page === '/complete/' || page === '/inquiries/'));
+const via = new URLSearchParams(location.search).get('via');
+// Only the fixed channel label is public. Never pass a locator, URL or its hash to analytics.
+const sms = (page === '/my-postcards/' && location.hash.startsWith('#r=') && validReference(location.hash.slice(3))) ||
+    (via === 'sms' && initialFragment && (page === '/complete/' || page === '/inquiries/'));
 const menu = allowed && read('menu') === page;
 const fromList = new URLSearchParams(location.search).get('from') === 'my-postcards';
 export const entrySource = recipient ? 'share' : sms ? 'sms' : menu ? 'menu' : fromList ? 'list' :
@@ -148,7 +150,7 @@ export function trackEntry() {
         track('landing_viewed', { ...currentCampaign, returning: session?.returning });
     } else if (page === '/my-postcards/') {
         once('my_postcards_viewed', { source: entrySource });
-        if (sms) track('sms_link_opened', { message_kind: 'order' });
+        if (sms) track('sms_link_opened', { message_kind: via === 'arrival' ? 'arrival' : 'order' });
     } else if (page === '/inquiries/') {
         if (sms) once('sms_link_opened', { message_kind: 'reply' }, 'reply');
         track('inquiry_page_viewed', { source: initialFragment && !menu && !sms ? 'unknown' : entrySource });

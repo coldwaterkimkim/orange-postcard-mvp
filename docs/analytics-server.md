@@ -13,6 +13,13 @@
 - 문자마다 분석 전용 UUID인 `message_key`를 발급한다. 대기·실패·전달과 답변 문자 전달 이벤트가 같은 키를 사용하므로 재시도와 날짜가 바뀐 뒤의 전달도 최초 대기 건과 연결할 수 있다. 문자 원본 ID는 전송하지 않는다. 주소 등록 알림의 `message_kind`는 `reminder24`, `reminder72`로 구분한다.
 - DB의 실제 식별자는 내부 매핑에만 사용한다. 관리자 클릭, 원문, 주소, 번호, 토큰, 세션과 링크는 분석 전송 대상에서 제외한다. DB에 기록된 타임스탬프는 UTC 기준이며 기간은 한국 날짜로 지정한다.
 
+## 준등기 배송과 도착 안내
+
+- 최초 발송은 기존 `shipment_registered`, 반송은 `shipment_returned`, 재발송은 `shipment_resent`를 사용한다. 준등기 번호만 정정하면 새 발송으로 집계하지 않는다.
+- 우체국 조회에서 배송 이상이 확인돼 `postal_shipments.problem`이 처음 켜질 때 `shipment_exception`을 기록한다. 조회 실패나 일시적인 응답 누락은 배송 이상으로 계산하지 않는다. 같은 이상 상태의 반복 조회도 제외한다.
+- 우체국 결과 또는 관리자 확인으로 현재 배송의 `addresses.deliveredat`이 처음 채워질 때 `shipment_delivered`를 기록한다. 재발송하면 새 배송의 도착을 따로 센다. 두 배송 이벤트의 업무 속성은 익명 `order_key`뿐이다. 우편함 도착은 수신인이 직접 읽었다는 뜻이 아니다.
+- 도착 안내 문자에는 `message_kind=arrival`을 사용한다. `sms_queued`와 `sms_delivered` 또는 `sms_failed`를 같은 `message_key`로 연결한다. [문자 링크 진입과 배송조회 클릭](analytics-browser.md#준등기-배송조회와-도착-문자-유입)은 화면 행동으로 별도 집계한다. 이 이벤트로 배송 상태를 바꾸지 않는다.
+
 ## PostHog 전송 규격
 
 - 릴레이와 작업자는 같은 [PostHog 단일 이벤트 API](https://posthog.com/docs/api/capture)를 쓴다. 선택한 지역의 `https://us.i.posthog.com/i/v0/e/` 또는 `https://eu.i.posthog.com/i/v0/e/`로 JSON을 POST한다. 요청 최상위에는 `api_key`, `event`, `distinct_id`, `uuid`, `timestamp`, `properties`가 있다. 승인된 속성에 `event_source`(browser 또는 server), `event_id`(이벤트 UUID), `environment`(production), `traffic_type`(customer)을 서버가 붙인다. 방문자 프로필 생성을 끄고(`$process_person_profile=false`) 위치 추정도 끈다(`$geoip_disable=true`). 고객 IP·브라우저 헤더와 DB 인증 정보는 전달하지 않는다.
@@ -49,4 +56,4 @@
 - `reconciliation`은 이벤트 발생일 기준으로 원장 건수(database), 저장한 결과(recorded), 전송 응답을 받은 건수(sent), 건수 또는 금액이 다른 분석 키 수(mismatched_keys)를 비교한다. 승인 후 다른 날에 등록한 주소는 승인일과 등록일의 집계가 다르다. `queue`는 날짜에 관계없이 남은 발송 대기와 검증 보류를 보여 준다.
 - `sms`는 기간 내 생성된 문자별 현재 처리 결과다. 로컬 상태 테이블을 아직 만들지 않은 경우 SQLite에서는 null이다. `inquiries`는 접수한 문의와 답변 수만 보여 주며 고객의 해결 여부를 추정하지 않는다.
 
-격리된 빈 PostgreSQL에 선행 마이그레이션까지 적용한 뒤 `supabase/tests/analytics_outbox.sql`, `supabase/tests/analytics_report.sql`을 실행한다. 각 검사는 트랜잭션을 되돌린다. 릴레이와 작업자는 `node --test server/tests/analytics*.test.mjs`로 검증한다. 합성 요청과 가짜 PostHog·Supabase 응답을 사용한다. 실제 프로젝트 키와 운영 DB는 필요 없다.
+격리된 빈 PostgreSQL에 선행 마이그레이션까지 적용한 뒤 `supabase/tests/analytics_outbox.sql`, `supabase/tests/analytics_report.sql`, `supabase/tests/postal_metrics.sql`을 실행한다. 각 검사는 트랜잭션을 되돌린다. 릴레이와 작업자는 `node --test server/tests/analytics*.test.mjs`로 검증한다. 합성 요청과 가짜 PostHog·Supabase 응답을 사용한다. 실제 프로젝트 키와 운영 DB는 필요 없다.
