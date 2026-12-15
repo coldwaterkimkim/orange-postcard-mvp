@@ -80,7 +80,11 @@ const detail = (await request(adminRoute,{cookie})).data.order;
 assert.match(detail.senderPhone,/\*/);
 assert.match(detail.receiverPhone,/\*/);
 assert.equal((await request(adminRoute+'/contact',{cookie,body:{party:'receiver'}})).data.phone,body.receiverPhone);
-for (const op of ['produce','ship']) await request(adminRoute+'/'+op,{cookie,body:{}});
+await request(adminRoute+'/produce',{cookie,body:{}});
+const trackingNumber = '1000000000001';
+await request(adminRoute+'/ship',{cookie,body:{}},400);
+await request(adminRoute+'/ship',{cookie,body:{trackingNumber}});
+assert.equal((await request('order',{token})).data.trackingNumber,trackingNumber);
 assert.equal((await request('order',{token})).data.fulfillmentStatus,'shipped');
 // The public site keeps the mock payment provider, but normal fulfillment and
 // messaging apply to new public checkouts. No worker connects to this cluster.
@@ -116,6 +120,12 @@ assert.equal(list.length,1);
 assert.ok(!JSON.stringify(list).includes(token));
 assert.equal(list[0].fulfillmentStatus,'shipped');
 assert.equal((await request('lookup/order',{cookie:customer,token:reference})).data.orderId,orderId);
+const corrected = '1000000000002';
+await request(adminRoute+'/correct-tracking',{cookie,body:{trackingNumber:corrected,expectedTrackingNumber:trackingNumber}});
+await request(adminRoute+'/deliver',{cookie,body:{expectedTrackingNumber:trackingNumber}},409);
+for (let i=0;i<2;i++) await request(adminRoute+'/deliver',{cookie,body:{expectedTrackingNumber:corrected}});
+assert.equal((await request('lookup/order',{cookie:customer,token:reference})).data.fulfillmentStatus,'delivered');
+assert.equal(sql("select count(*) from postcard.sms_outbox where kind='arrival';"),'1');
 await request('lookup/logout',{cookie:customer,body:{}});
 await request('lookup/order',{cookie:customer,token:reference},401);
 console.log('Guest checkout → registered address → shipment → authenticated return passed.');

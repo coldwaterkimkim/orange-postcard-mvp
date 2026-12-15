@@ -39,7 +39,7 @@ const screens = new Set(`
     order_revisited share_modal_opened share_mode_selected share_preview_viewed share_mode_reselected
     gift_edit_started gift_edit_completed gift_edit_cancelled share_copy_attempted share_copy_succeeded
     share_copy_failed share_link_recopied recipient_link_viewed recipient_interacted my_postcards_viewed
-    verification_started verification_resent verified_session_reused order_list_viewed sms_link_opened
+    verification_started verification_resent verified_session_reused order_list_viewed sms_link_opened delivery_tracking_clicked
     inquiry_page_viewed inquiry_started inquiry_answer_viewed
 `.trim().split(/\s+/));
 

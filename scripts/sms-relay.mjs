@@ -7,7 +7,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { sendOwnerTest, solapiRelayOrigin, solapiTransport } from './solapi-client.mjs';
-import { addressNotice, orderLinkLabel, orderLookupPath, paidNotice, replyLinkLabel, replyNotice, shippedNotice, verificationNotice } from '../server/sms-copy.mjs';
+import { addressNotice, orderLinkLabel, orderLookupPath, paidNotice, replyLinkLabel, replyNotice, shippedLinkLabel, shippedNotice, verificationNotice } from '../server/sms-copy.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const OTP_TTL = 180_000;
@@ -184,7 +184,7 @@ export function openRelay(config, options = {}) {
             const row = payment.get(ref, config.domestic);
             if (!row) return null;
             const notice = kind === 'paid' ? paidNotice(row.amount) : kind === 'address' ? addressNotice : shippedNotice;
-            return notice + '\n' + orderLinkLabel + '\n' + config.origin + orderLookupPath(row.locator);
+            return notice + '\n' + (kind === 'shipped' ? shippedLinkLabel : orderLinkLabel) + '\n' + config.origin + orderLookupPath(row.locator);
         }
         return {
             initial,

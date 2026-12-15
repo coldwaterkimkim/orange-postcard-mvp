@@ -12,6 +12,7 @@ const required = {
     order_created: purchase, payment_succeeded: purchase, payment_failed: failure, payment_cancelled: failure,
     address_registered: ['order_key', 'actor', 'version', 'method', 'share_mode'],
     production_ready: ['order_key', 'version'], production_completed: order, shipment_registered: order,
+    shipment_delivered: order, shipment_exception: order,
     order_held: order, address_correction_requested: order, shipment_returned: order, shipment_resent: order,
     verification_succeeded: ['purpose', 'duration'], verification_failed: ['purpose', 'reason_code'],
     inquiry_submitted: ['inquiry_key', 'guest', 'linked_order'], reply_notification_enabled: ['inquiry_key'],
@@ -33,7 +34,7 @@ const enums = {
     share_mode: ['postcard', 'gift', 'none', 'unknown'],
     purpose: ['lookup', 'inquiry', 'reply_notification', 'link_order', 'unknown'],
     reason_code: ['failed', 'cancelled', 'invalid_or_expired'],
-    message_kind: ['otp', 'paid', 'address', 'shipped', 'reply', 'reminder', 'reminder24', 'reminder72', 'other'],
+    message_kind: ['otp', 'paid', 'address', 'shipped', 'arrival', 'reply', 'reminder', 'reminder24', 'reminder72', 'other'],
 };
 function safeProperty([name, value]) {
     if (Object.hasOwn(enums, name)) return enums[name].includes(value);

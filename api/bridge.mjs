@@ -1,5 +1,6 @@
 import analytics from './analytics.mjs';
 import { checkoutAnalytics, addressAnalytics } from '../server/analytics.mjs';
+import { shipmentInput } from '../server/shipments.mjs';
 import { queueInput, incidentInput } from '../server/fulfillment-ops.mjs';
 import { fields, giftMessageInput, guestInquiryInput, HttpError, inquiryInput, inquiryReplyInput, lookupInput, orderInput } from '../server/input.mjs';
 import { isMockProvider, salesIssues } from '../server/sales-policy.mjs';
@@ -18,7 +19,7 @@ posts.add('admin/sms');
 posts.add('admin/orders/search');
 posts.add('payapp/start');
 const detail = new RegExp('^(?:lookup/inquiries|admin/(?:orders|inquiries))/' + uuid + '$');
-const action = new RegExp('^admin/(?:orders/' + uuid + '/(?:produce|ship|contact|hold|resume|reissue|incident)|inquiries/' + uuid + '/(?:answer|notify))$');
+const action = new RegExp('^admin/(?:orders/' + uuid + '/(?:produce|ship|correct-tracking|deliver|contact|hold|resume|reissue|incident)|inquiries/' + uuid + '/(?:answer|notify))$');
 const enroll = new RegExp('^lookup/inquiries/' + uuid + '/notifications$');
 const token = /^[a-f0-9]{64}$/;
 const sessions = {
@@ -35,6 +36,8 @@ function payloadFor(route, body) {
         return { ...orderInput(order), analytics: checkoutAnalytics(analytics) };
     }
     if (route === 'admin/orders/search') return queueInput(body);
+    const shipment = route.match(/\/(ship|correct-tracking|deliver)$/);
+    if (shipment) return shipmentInput(shipment[1], body);
     if (route.endsWith('/incident')) return incidentInput(body);
     if (route === 'lookup/start') return lookupInput(body);
     if (route === 'lookup/inquiries') return inquiryInput(body);
@@ -47,7 +50,7 @@ function payloadFor(route, body) {
     }
     else if (route === 'mock-payment') fields(body,['outcome']);
     else if (route.endsWith('/reissue')) fields(body,['addressRevision','mode']);
-    else if (route === 'order/recipient-link-copied' || /\/(hold|resume|produce|ship)$/.test(route)) fields(body,['addressRevision']);
+    else if (route === 'order/recipient-link-copied' || /\/(hold|resume|produce)$/.test(route)) fields(body,['addressRevision']);
     else if (route.endsWith('/contact')) fields(body,['party']);
     else if (route === 'admin/login') fields(body,['password']);
     else if (route === 'lookup/verify') fields(body,['challengeId','code']);

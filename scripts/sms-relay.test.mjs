@@ -71,10 +71,10 @@ test('baseline excludes past events; real events use lookup-only links, one dome
     assert.ok(x.received.every(text => text.includes(orderLink) && !text.includes(order.ownerToken) &&
         !text.includes(old.ownerToken)));
     x.store.fulfillment.advance(order.orderId, 'produce', {});
-    x.store.fulfillment.advance(order.orderId, 'ship', {});
+    x.store.fulfillment.advance(order.orderId, 'ship', { trackingNumber: '1000000000001' });
     worker.tick();
     assert.equal(x.received.length, 3);
-    assert.equal(x.received.at(-1), '[오렌지포스트카드] 엽서를 우편으로 발송했습니다.\n' + orderLink);
+    assert.equal(x.received.at(-1), '[오렌지포스트카드] 엽서를 발송했습니다.\n우편함에 도착하면 다시 안내해 드리겠습니다.\n배송 확인하기\nhttps://postcard.example' + path);
     const { challengeId } = x.store.lookup.start(x.sender, 'self');
     worker.tick();
     const code = x.received.at(-1).match(/인증번호는 (\d{6})/)[1];
@@ -111,7 +111,7 @@ test('unmarked, mock and newly ineligible SQLite orders cannot leave through the
     const old = legacy.paid();
     legacy.store.registerAddress(old.ownerToken, { postcode: '12345', baseAddress: '합성 주소', detailAddress: '' });
     legacy.store.fulfillment.advance(old.orderId, 'produce', {});
-    legacy.store.fulfillment.advance(old.orderId, 'ship', {});
+    legacy.store.fulfillment.advance(old.orderId, 'ship', { trackingNumber: '1000000000001' });
     assert.equal(worker.tick().processed, 0);
     assert.deepEqual(legacy.received, []);
     const x = demo(t);
