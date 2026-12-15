@@ -202,7 +202,7 @@ export function openStore(filename, clock = Date.now, smsFrom = null) {
         inbox() {
             return transaction(() => {
                 settleDue();
-                const result = inbox.list([...lookup.messages(), ...inquiries.messages(), ...operations.reminders()]);
+                const result = inbox.list([...lookup.messages(), ...inquiries.messages(), ...operations.reminders(), ...sms.shipmentMessages()]);
                 return sms.projectInbox(result);
             });
         },

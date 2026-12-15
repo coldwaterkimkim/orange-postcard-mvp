@@ -93,7 +93,10 @@ export function openAnalytics(db, clock) {
     function messageProps(kind, ref, message_key) {
         const props = { message_kind: kind, message_key };
         if (kind === 'reply') props.inquiry_key = inquiryKey(ref);
-        else if (kind !== 'otp') props.order_key = order(ref).orderKey;
+        else if (kind === 'shipped' || kind === 'arrival') {
+            const shipment = db.prepare('SELECT orderId FROM shipments WHERE id=?').get(ref);
+            props.order_key = order(shipment.orderId).orderKey;
+        } else if (kind !== 'otp') props.order_key = order(ref).orderKey;
         return props;
     }
     db.exec(`
@@ -149,6 +152,16 @@ export function openAnalytics(db, clock) {
             WHEN new.kind IN ('returned','reshipped') BEGIN
                 SELECT analytics_fulfillment(new.orderId,
                     CASE new.kind WHEN 'returned' THEN 'shipment_returned' ELSE 'shipment_resent' END,new.at);
+            END;`);
+    }
+    if (table('shipments')) {
+        db.exec(`CREATE TEMP TRIGGER analytics_postal_delivery AFTER UPDATE OF deliveredAt ON main.shipments
+            WHEN old.deliveredAt IS NULL AND new.deliveredAt IS NOT NULL BEGIN
+                SELECT analytics_fulfillment(new.orderId,'shipment_delivered',new.deliveredAt);
+            END;
+            CREATE TEMP TRIGGER analytics_postal_exception AFTER UPDATE OF problem ON main.shipments
+            WHEN old.problem=0 AND new.problem=1 BEGIN
+                SELECT analytics_fulfillment(new.orderId,'shipment_exception',new.lastTrackedAt);
             END;`);
     }
     if (table('local_sms_events')) {

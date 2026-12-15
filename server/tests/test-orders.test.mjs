@@ -43,7 +43,7 @@ test('only a local administrator can open, seed, exercise or reset the isolated 
     assert.equal((await app.call(prefix + 'orders', { origin, headers: renewed, body: draft() })).status, 401);
 });
 
-test('six reproducible stages, links, numbers, inbox and lookup stay inside a disposable SQLite shop', async t => {
+test('seven reproducible stages, links, numbers, inbox and lookup stay inside a disposable SQLite shop', async t => {
     const app = await fixture(t, { adminPassword: password });
     const headers = await adminLogin(app, password);
     const regular = await app.create(sender);
@@ -58,7 +58,7 @@ test('six reproducible stages, links, numbers, inbox and lookup stay inside a di
     const { origin } = first.body;
     const call = (path, options) => app.call(prefix + path, { origin, headers, ...options });
     const create = stage => app.call(controls, { headers, body: { stage } });
-    const stages = ['awaiting_address', 'ready_to_produce', 'ready_to_ship', 'shipped', 'failed', 'cancelled'];
+    const stages = ['awaiting_address', 'ready_to_produce', 'ready_to_ship', 'shipped', 'delivered', 'failed', 'cancelled'];
     let initial;
     for (const stage of stages) {
         const { status, body: seeded } = await create(stage);
@@ -73,6 +73,10 @@ test('six reproducible stages, links, numbers, inbox and lookup stay inside a di
         const { body: order } = await call('order', { token: ownerToken });
         assert.equal(order.orderId, seeded.orderId);
         assert.equal(order.fulfillmentStatus ?? order.status, stage);
+        if (stage === 'shipped' || stage === 'delivered') {
+            assert.match(order.trackingNumber, /^[0-9]{13}$/);
+            assert.equal(!!order.deliveredAt, stage === 'delivered');
+        }
         assert.equal((await app.call('/api/order', { token: ownerToken })).status, 404);
         assert.equal((await app.call('/api/admin/orders/' + seeded.orderId, { headers })).status, 404);
         if (order.status === 'paid') {
@@ -89,10 +93,12 @@ test('six reproducible stages, links, numbers, inbox and lookup stay inside a di
         initial ??= { ...seeded, ownerToken };
     }
     assert.equal((await call('order', { token: regular.ownerToken })).status, 404);
-    assert.equal((await app.call('/api/admin/orders', { origin, headers })).body.orders.length, 6);
+    assert.equal((await app.call('/api/admin/orders', { origin, headers })).body.orders.length, 7);
     const messages = (await call('inbox')).body.messages;
-    assert.equal(messages.filter(m => m.type === 'paid').length, 4);
-    assert.equal(messages.filter(m => m.type === 'address').length, 3);
+    assert.equal(messages.filter(m => m.type === 'paid').length, 5);
+    assert.equal(messages.filter(m => m.type === 'address').length, 4);
+    assert.equal(messages.filter(m => m.type === 'shipped').length, 2);
+    assert.equal(messages.filter(m => m.type === 'arrival').length, 1);
     assert.ok(messages.every(m => m.orderId !== regular.orderId));
     const { challengeId } = (await call('lookup/start', { body: sender })).body;
     const code = (await call('inbox')).body.messages.find(m => m.type === 'lookup-code').text.match(/\b\d{6}\b/)[0];
@@ -104,7 +110,7 @@ test('six reproducible stages, links, numbers, inbox and lookup stay inside a di
     const cookie = verified.headers.get('set-cookie');
     assert.match(cookie, /Path=\/api\/admin\/sandbox\/lookup;/);
     const sandboxSession = { Cookie: headers.Cookie + '; ' + cookie.split(';')[0] };
-    assert.equal((await call('lookup/orders', { headers: sandboxSession })).body.orders.length, 4);
+    assert.equal((await call('lookup/orders', { headers: sandboxSession })).body.orders.length, 5);
     assert.equal((await app.call('/api/lookup/orders', { headers: sandboxSession })).status, 401);
     assert.equal((await app.call(controls + '/reset', { headers, body: {} })).status, 200);
     const fresh = (await open()).body.origin;

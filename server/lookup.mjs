@@ -1,5 +1,6 @@
 import { createHash, randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
 import { fields, HttpError, lookupInput } from './input.mjs';
+import { shipmentInfo } from './shipments.mjs';
 import { fulfillmentStatus } from './fulfillment.mjs';
 import { verificationNotice } from './sms-copy.mjs';
 
@@ -39,10 +40,10 @@ export function openLookup(db, clock, transaction, settleDue, smsFrom, recordRes
     const identity = db.prepare('SELECT senderName,senderPhone,expiresAt FROM lookup_sessions WHERE digest=? AND expiresAt>?');
     const paidOrders = db.prepare(`
         SELECT o.receiverName,o.orderId,p.day,p.sequence,a.orderId IS NOT NULL AS addressRegistered,
-            a.producedAt,a.shippedAt,l.heldAt
+            a.producedAt,a.shippedAt,l.heldAt,s.trackingNumber,s.deliveredAt,s.lastTrackedAt
         FROM orders o LEFT JOIN order_approvals approval ON approval.orderId=o.orderId
         LEFT JOIN postcard_numbers p ON p.orderId=o.orderId LEFT JOIN addresses a ON a.orderId=o.orderId
-        LEFT JOIN address_links l ON l.orderId=o.orderId
+        LEFT JOIN address_links l ON l.orderId=o.orderId LEFT JOIN shipments s ON s.id=a.shipmentId
         WHERE o.status='paid' AND o.senderPhone=? AND o.senderName=?
         -- Trusted history has a KST day and payment sequence. Unknown legacy rows come last.
         ORDER BY coalesce(p.day,date(approval.approvedAt/1000.0,'unixepoch','+9 hours')) DESC,
@@ -129,9 +130,10 @@ export function openLookup(db, clock, transaction, settleDue, smsFrom, recordRes
             return withSender(token, sender => {
                 settleDue();
                 const orders = paidOrders.all(sender.senderPhone, sender.senderName)
-                    .map(({ day, sequence, addressRegistered, producedAt, shippedAt, heldAt, ...order }) => ({
+                    .map(({ day, sequence, addressRegistered, producedAt, shippedAt, heldAt, trackingNumber, deliveredAt, lastTrackedAt, ...order }) => ({
                         ...order, ...(heldAt !== null && { onHold: true }), ...(day && { postcardNumber: { day, sequence } }), addressRegistered: !!addressRegistered,
-                        fulfillmentStatus: fulfillmentStatus('paid', addressRegistered, producedAt, shippedAt),
+                        fulfillmentStatus: fulfillmentStatus('paid', addressRegistered, producedAt, shippedAt, deliveredAt),
+                        ...shipmentInfo({ trackingNumber, deliveredAt, lastTrackedAt }),
                     }));
                 reportLifetime?.(sender.expiresAt - clock());
                 return { orders };

@@ -174,7 +174,7 @@ test('hold, resume and correction serialize stale link, stale producer and compe
     assert.equal((await op('reissue', { mode: 'envelope' })).status, 409);
     assert.equal((await op('hold')).body.order.onHold, true);
     assert.equal((await owner()).shareToken, undefined);
-    assert.equal((await op('ship', { addressRevision: 1 })).status, 409);
+    assert.equal((await op('ship', { addressRevision: 1, trackingNumber: '0123456789012' })).status, 409);
     assert.equal((await submit(shareToken, sample)).status, 409);
     assert.equal((await op('resume', { addressRevision: 1 })).body.order.fulfillmentStatus, 'ready_to_ship');
     assert.equal((await op('hold')).status, 409);
@@ -208,6 +208,6 @@ test('hold, resume and correction serialize stale link, stale producer and compe
     assert.equal((await owner()).fulfillmentStatus, 'ready_to_produce');
     assert.equal((await op('produce')).status, 409);
     assert.equal((await op('produce', { addressRevision: 4 })).body.order.rework, 'envelope');
-    assert.equal((await op('ship', { addressRevision: 4 })).body.order.fulfillmentStatus, 'shipped');
+    assert.equal((await op('ship', { addressRevision: 4, trackingNumber: '0123456789012' })).body.order.fulfillmentStatus, 'shipped');
     assert.equal((await op('hold', { addressRevision: 4 })).status, 409);
 });

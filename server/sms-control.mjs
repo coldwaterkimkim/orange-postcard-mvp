@@ -1,6 +1,7 @@
 import { fields, HttpError } from './input.mjs';
+import { arrivalLookupPath, arrivalNotice, orderLinkLabel, orderLookupPath, shippedLinkLabel, shippedNotice } from './sms-copy.mjs';
 
-const kinds = ['all', 'paid', 'address', 'shipped', 'otp', 'reply', 'reminder24', 'reminder72'];
+const kinds = ['all', 'paid', 'address', 'shipped', 'arrival', 'otp', 'reply', 'reminder24', 'reminder72'];
 
 export function smsCommand(body) {
     const invalid = () => { throw new HttpError(400, '문자 처리 요청을 확인해 주세요.'); };
@@ -34,12 +35,15 @@ export function openSmsControl(db, transaction, clock) {
             ON CONFLICT(kind,ref) DO NOTHING;
         END;
     `);
-    for (const [kind, table, ref, stamp] of [
+    for (const [kind, table, ref, stamp, event = 'INSERT', condition = ''] of [
         ['otp', 'lookup_challenges', 'NEW.id', 'NEW.issuedAt'],
         ['paid', 'order_approvals', 'NEW.orderId', 'NEW.approvedAt'],
+        ['shipped', 'shipments', 'NEW.id', 'NEW.shippedAt'],
+        ['arrival', 'shipments', 'NEW.id', 'NEW.deliveredAt', 'UPDATE OF deliveredAt',
+            'WHEN OLD.deliveredAt IS NULL AND NEW.deliveredAt IS NOT NULL'],
         ['address', 'addresses', 'NEW.orderId', "CAST(unixepoch('subsec')*1000 AS INTEGER)"],
     ]) {
-        db.exec(`CREATE TRIGGER IF NOT EXISTS local_${kind}_event AFTER INSERT ON ${table}
+        db.exec(`CREATE TRIGGER IF NOT EXISTS local_${kind}_event AFTER ${event} ON ${table} ${condition}
             BEGIN
               INSERT OR IGNORE INTO local_sms_events(id,kind,ref,createdAt,state,reason)
                 SELECT lower(hex(randomblob(32))),'${kind}',${ref},coalesce(${stamp},0),
@@ -48,6 +52,20 @@ export function openSmsControl(db, transaction, clock) {
                 FROM (SELECT EXISTS(SELECT 1 FROM local_sms_pauses WHERE kind IN ('all','${kind}')) AS stopped);
             END;`);
     }
+    const shipmentRows = db.prepare(`SELECT e.id,e.kind AS type,e.createdAt,s.orderId,o.senderPhone AS phone,o.locator
+        FROM local_sms_events e JOIN shipments s ON s.id=e.ref JOIN orders o ON o.orderId=s.orderId
+        WHERE e.kind IN ('shipped','arrival') AND e.state='simulated' ORDER BY e.rowid DESC`);
+    // A paused notice can lose its meaning before it is resumed. Match this shipment,
+    // not just the order, and never release an obsolete dispatch after arrival.
+    const currentShipment = `EXISTS (
+        SELECT 1 FROM shipments s JOIN addresses a ON a.shipmentId=s.id
+        JOIN orders o ON o.orderId=a.orderId
+        WHERE s.id=local_sms_events.ref AND o.status='paid' AND s.problem=0
+            AND (local_sms_events.kind='arrival')=(s.deliveredAt IS NOT NULL)
+            AND coalesce((SELECT kind FROM fulfillment_incidents WHERE orderId=s.orderId ORDER BY id DESC LIMIT 1),'')
+                NOT IN ('returned','lost'))`;
+    const expireShipment = db.prepare(`UPDATE local_sms_events SET state='expired',reason='superseded'
+        WHERE kind IN ('shipped','arrival') AND state='held' AND NOT ${currentShipment}`);
     const expire = db.prepare(`UPDATE local_sms_events SET state='expired',reason='expired'
         WHERE kind='otp' AND state='held' AND NOT EXISTS (
             SELECT 1 FROM lookup_challenges c WHERE c.id=ref AND c.remaining>0 AND c.issuedAt>?)`);
@@ -66,6 +84,7 @@ export function openSmsControl(db, transaction, clock) {
         const { action, kind, id, attempts } = smsCommand(input);
         return transaction(() => {
             expire.run(clock()-180000);
+            expireShipment.run();
             if (action === 'pause') db.prepare('INSERT OR IGNORE INTO local_sms_pauses VALUES(?)').run(kind);
             else if (action === 'resume') {
                 db.prepare('DELETE FROM local_sms_pauses WHERE kind=?').run(kind);
@@ -75,8 +94,9 @@ export function openSmsControl(db, transaction, clock) {
                     UPDATE local_sms_events SET state=CASE WHEN EXISTS
                         (SELECT 1 FROM local_sms_pauses p WHERE p.kind IN ('all',local_sms_events.kind))
                         THEN 'held' ELSE 'simulated' END, attempts=attempts+1,reason=NULL
-                    WHERE id=? AND state='failed' AND attempts=? AND kind='reply'
-                    AND EXISTS(SELECT 1 FROM inquiries WHERE inquiries.id=local_sms_events.ref AND replySmsEnabled=1)
+                    WHERE id=? AND state='failed' AND attempts=? AND (
+                        (kind='reply' AND EXISTS(SELECT 1 FROM inquiries WHERE inquiries.id=local_sms_events.ref AND replySmsEnabled=1))
+                        OR (kind IN ('shipped','arrival') AND ${currentShipment}))
                 `).run(id, attempts).changes) {
                 throw new HttpError(409, '문자 상태를 다시 확인해 주세요.');
             }
@@ -86,7 +106,17 @@ export function openSmsControl(db, transaction, clock) {
     return {
         command, decorate, paused() {
             expire.run(clock()-180000);
+            expireShipment.run();
             return pauses.all().map(row => row.kind);
+        },
+        shipmentMessages() {
+            return shipmentRows.all().map(({ createdAt, locator, ...row }) => {
+                const arrived = row.type === 'arrival';
+                return { ...row, createdAt: new Date(createdAt).toISOString(),
+                    text: arrived ? arrivalNotice : shippedNotice,
+                    linkLabel: arrived ? orderLinkLabel : shippedLinkLabel,
+                    link: arrived ? arrivalLookupPath(locator) : orderLookupPath(locator) };
+            });
         },
         projectInbox({ messages }) {
             const hidden = new Set(withheld.all().map(row => row.kind + ':' + row.ref));

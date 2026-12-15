@@ -35,11 +35,18 @@ test('fulfillment bridge isolates admin sessions and forwards only allowed revis
     assert.equal(await post(url + '/contact', { party: 'sender' }, 'postcard_lookup=' + session), 401);
     assert.equal(await post(url + '/contact', { party: 'receiver', orderId }), 400);
     assert.equal(await post('admin/orders/search', { pageSize: 101 }), 400);
+    assert.equal(await post(url + '/ship', { addressRevision: 4 }), 400);
+    assert.equal(await post(url + '/deliver', { expectedTrackingNumber: '1111111111111', deliveredAt: 1 }), 400);
+    assert.equal(await post(url + '/correct-tracking', { trackingNumber: '1111111111111' }), 400);
     assert.equal(calls.length, 1);
     for (const [path, body] of [
         ['contact', { party: 'receiver' }], ['hold', { addressRevision: 0 }], ['resume', { addressRevision: 1 }],
         ['reissue', { addressRevision: 3, mode: 'remake' }], ['produce', { addressRevision: 4 }],
-        ['ship', { addressRevision: 4 }],
+        ['ship', { addressRevision: 4, trackingNumber: '1111111111111' }],
+        ['correct-tracking', { expectedTrackingNumber: '1111111111111', trackingNumber: '2222222222222' }],
+        ['deliver', { expectedTrackingNumber: '2222222222222' }],
+        ['incident', { requestId: randomUUID(), kind: 'reshipped', expectedCount: 1, reason: '모의 사유', followUp: '재확인',
+            trackingNumber: '3333333333333' }],
         ['incident', { requestId: randomUUID(), kind: 'lost', expectedCount: 0, reason: '모의 사유', followUp: '재확인' }],
     ]) {
         assert.equal(await post(url + '/' + path, body), 200);

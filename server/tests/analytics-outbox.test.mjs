@@ -43,7 +43,8 @@ test('idempotent checkout, approval, recipient, production and shipping share on
     assert.equal((await register()).status, 200);
     for (const action of ['produce', 'produce', 'ship', 'ship']) {
         now += 1000;
-        const response = await app.call('/api/admin/orders/' + buyer.orderId + '/' + action, { headers, body: {} });
+        const response = await app.call('/api/admin/orders/' + buyer.orderId + '/' + action, {
+            headers, body: action === 'ship' ? { trackingNumber: '0123456789012' } : {} });
         assert.equal(response.status, 200);
     }
     await app.stop();

@@ -51,8 +51,8 @@ export function openInquiries(db, clock, withSender, settleDue, transaction, sms
         LEFT JOIN postcard_numbers p ON p.orderId=o.orderId WHERE o.senderPhone=? AND o.senderName=?
         ORDER BY o.rowid DESC`);
     const ownedOrder = db.prepare(`SELECT o.orderId,o.receiverName,o.status,p.day,p.sequence,
-        a.orderId IS NOT NULL AS registered,a.producedAt,a.shippedAt FROM orders o
-        LEFT JOIN postcard_numbers p ON p.orderId=o.orderId LEFT JOIN addresses a ON a.orderId=o.orderId
+        a.orderId IS NOT NULL AS registered,a.producedAt,a.shippedAt,s.deliveredAt FROM orders o
+        LEFT JOIN postcard_numbers p ON p.orderId=o.orderId LEFT JOIN addresses a ON a.orderId=o.orderId LEFT JOIN shipments s ON s.id=a.shipmentId
         WHERE o.orderId=? AND o.senderPhone=? AND o.senderName=?`);
     const list = db.prepare(`SELECT id,status,inquiry_preview(body) AS preview,createdAt
         FROM inquiries WHERE senderPhone=? AND senderName=? ORDER BY createdAt DESC,rowid DESC`);
@@ -91,8 +91,8 @@ export function openInquiries(db, clock, withSender, settleDue, transaction, sms
             settleDue();
             const linked = ownedOrder.get(orderId, senderPhone, senderName);
             if (linked) {
-                const { registered, producedAt, shippedAt, ...order } = linked;
-                relatedOrder = { ...projectOrder(order), fulfillmentStatus: fulfillmentStatus(order.status, registered, producedAt, shippedAt) };
+                const { registered, producedAt, shippedAt, deliveredAt, ...order } = linked;
+                relatedOrder = { ...projectOrder(order), fulfillmentStatus: fulfillmentStatus(order.status, registered, producedAt, shippedAt, deliveredAt) };
             }
         }
         const reply = repliedAt === null ? null : { body: replyBody, createdAt: new Date(repliedAt).toISOString() };

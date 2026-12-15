@@ -1,12 +1,13 @@
+import { dispatch, recordTracking, shipmentInfo, shipmentInput, updateShipment } from './shipments.mjs';
 import { openIncidents, openOrderQueue } from './fulfillment-ops.mjs';
 import { addressFlags, changeAddressControl, checkRevision } from './address-control.mjs';
 import { createHash } from 'node:crypto';
 import { fields, HttpError } from './input.mjs';
 
-export function fulfillmentStatus(payment, registered, producedAt, shippedAt) {
+export function fulfillmentStatus(payment, registered, producedAt, shippedAt, deliveredAt) {
     if (payment !== 'paid') return null;
     if (!registered) return 'awaiting_address';
-    if (shippedAt !== null) return 'shipped';
+    if (shippedAt !== null) return deliveredAt == null ? 'shipped' : 'delivered';
     if (producedAt !== null) return 'ready_to_ship';
     return 'ready_to_produce';
 }
@@ -72,22 +73,23 @@ export function openFulfillment(db, clock, transaction) {
     ) STRICT`);
     const summary = `o.orderId,o.senderName,o.receiverName,o.status,o.createdAt,o.paymentUpdatedAt,
         p.day,p.sequence,coalesce(approval.approvedAt,o.recordedPaidAt) AS paidAt,a.orderId IS NOT NULL AS registered,
-        a.readyAt,a.producedAt,a.shippedAt,l.addressRevision,l.heldAt,l.rework`;
+        a.readyAt,a.producedAt,a.shippedAt,s.trackingNumber,s.deliveredAt,s.lastTrackedAt,l.addressRevision,l.heldAt,l.rework`;
     const tables = `FROM orders o LEFT JOIN address_links l ON l.orderId=o.orderId LEFT JOIN addresses a ON a.orderId=o.orderId
+        LEFT JOIN shipments s ON s.id=a.shipmentId
         LEFT JOIN postcard_numbers p ON p.orderId=o.orderId LEFT JOIN order_approvals approval ON approval.orderId=o.orderId`;
     const incidents = openIncidents(db);
     const list = openOrderQueue(db, summary, tables, project);
     const one = db.prepare(`SELECT ${summary},l.shareToken,o.message,o.senderPhone,o.receiverPhone,a.postcode,a.baseAddress,a.detailAddress
         ${tables} WHERE o.orderId=?`);
     const produce = db.prepare('UPDATE addresses SET producedAt=max(?,coalesce(readyAt,?)) WHERE orderId=? AND producedAt IS NULL');
-    const ship = db.prepare('UPDATE addresses SET shippedAt=max(?,producedAt) WHERE orderId=? AND producedAt IS NOT NULL AND shippedAt IS NULL');
 
     function project(row) {
-        const { day, sequence, registered, addressRevision, heldAt, rework, shareToken, createdAt, paymentUpdatedAt, paidAt, readyAt, producedAt, shippedAt, ...order } = row;
-        return { ...order, ...addressFlags(row, true),
+        const { day, sequence, registered, addressRevision, heldAt, rework, shareToken, createdAt, paymentUpdatedAt, paidAt, readyAt, producedAt, shippedAt,
+            trackingNumber, deliveredAt, lastTrackedAt, ...order } = row;
+        return { ...order, ...addressFlags(row, true), ...shipmentInfo({ trackingNumber, deliveredAt, lastTrackedAt }),
             ...(shareToken && rework && !registered && heldAt === null && { replacementToken: shareToken }),
             ...(day && { postcardNumber: { day, sequence } }),
-            fulfillmentStatus: fulfillmentStatus(row.status, registered, producedAt, shippedAt),
+            fulfillmentStatus: fulfillmentStatus(row.status, registered, producedAt, shippedAt, deliveredAt),
             createdAt: iso(createdAt), paymentUpdatedAt: iso(paymentUpdatedAt ?? paidAt), paidAt: iso(paidAt),
             readyAt: iso(readyAt), producedAt: iso(producedAt), shippedAt: iso(shippedAt) };
     }
@@ -110,6 +112,9 @@ export function openFulfillment(db, clock, transaction) {
     return {
         list(body = {}) { return list(body); },
         detail,
+        postalResult(orderId, expectedTrackingNumber, outcome, at = null) {
+            return transaction(() => recordTracking(db, orderId, expectedTrackingNumber, outcome, at, clock()));
+        },
         contact(orderId, body, session) {
             fields(body, ['party']);
             const { party } = body;
@@ -135,7 +140,12 @@ export function openFulfillment(db, clock, transaction) {
                     changeAddressControl(db, result.order, action, body, clock());
                     return detail(orderId);
                 }
-                fields(body, ['addressRevision']);
+                if (action === 'correct-tracking' || action === 'deliver') {
+                    updateShipment(db, result.order, action, body, clock());
+                    return detail(orderId);
+                }
+                if (action === 'ship') shipmentInput(action, body);
+                else fields(body, ['addressRevision']);
                 checkRevision(body, result.order.addressRevision ?? 0);
                 if (result.order.onHold) throw new HttpError(409, '처리 보류 중인 주문이에요.');
                 const { fulfillmentStatus: status } = result.order;
@@ -147,14 +157,10 @@ export function openFulfillment(db, clock, transaction) {
                     const now = clock();
                     produce.run(now, now, orderId);
                 } else if (action === 'ship') {
-                    if (status === 'shipped') return result;
+                    if (result.order.trackingNumber === body.trackingNumber) return result;
+                    if (result.order.shippedAt) throw new HttpError(409, '이미 발송한 주문이에요. 준등기 번호를 확인해 주세요.');
                     if (status !== 'ready_to_ship') throw new HttpError(409, '제작 완료 후 발송할 수 있어요.');
-                    ship.run(clock(), orderId);
-                    // A preview must not mark a real dispatch as already notified.
-                    db.prepare(`INSERT INTO inbox_messages(orderId,type,createdAt)
-                        SELECT orderId,'shipped',strftime('%Y-%m-%dT%H:%M:%fZ',shippedAt/1000.0,'unixepoch')
-                        FROM addresses WHERE orderId=? ON CONFLICT(orderId,type) DO UPDATE SET createdAt=excluded.createdAt`)
-                        .run(orderId);
+                    dispatch(db, result.order, body.trackingNumber, clock());
                 } else throw new HttpError(404, '지원하지 않는 작업이에요.');
                 return detail(orderId);
             });

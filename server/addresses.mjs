@@ -1,5 +1,6 @@
 import { addressFlags, checkRevision, openAddressControl } from './address-control.mjs';
 import { recipientMessage } from '../mock/recipient-links.mjs';
+import { openShipments, shipmentInfo } from './shipments.mjs';
 import { fulfillmentStatus } from './fulfillment.mjs';
 import { HttpError, fields, giftMessageInput, singleLine } from './input.mjs';
 
@@ -35,9 +36,10 @@ export function openAddresses(db, clock, byOwner) {
             ALTER TABLE addresses ADD COLUMN shippedAt INTEGER CHECK(shippedAt IS NULL OR producedAt IS NOT NULL)`);
     }
     openAddressControl(db);
+    openShipments(db);
     const link = db.prepare(`SELECT l.addressRevision,l.heldAt,l.shareToken,l.recipientLinkCopied,g.title,g.description,
-        a.orderId IS NOT NULL AS registered,a.producedAt,a.shippedAt FROM address_links l
-        LEFT JOIN addresses a ON a.orderId=l.orderId
+        a.orderId IS NOT NULL AS registered,a.producedAt,a.shippedAt,s.trackingNumber,s.deliveredAt,s.lastTrackedAt
+        FROM address_links l LEFT JOIN addresses a ON a.orderId=l.orderId LEFT JOIN shipments s ON s.id=a.shipmentId
         LEFT JOIN gift_messages g ON g.orderId=l.orderId WHERE l.orderId=?`);
     const markCopied = db.prepare('UPDATE address_links SET recipientLinkCopied=1 WHERE orderId=? AND recipientLinkCopied=0');
     const giftState = db.prepare(`SELECT a.orderId IS NOT NULL AS registered,o.senderName,g.title,g.description
@@ -71,7 +73,8 @@ export function openAddresses(db, clock, byOwner) {
         info(orderId) {
             const row = link.get(orderId);
             const info = { ...addressFlags(row), ...(row.heldAt === null && { shareToken: row.shareToken }), addressRegistered: !!row.registered,
-                fulfillmentStatus: fulfillmentStatus('paid', row.registered, row.producedAt, row.shippedAt), ...customMessage(row) };
+                fulfillmentStatus: fulfillmentStatus('paid', row.registered, row.producedAt, row.shippedAt, row.deliveredAt),
+                ...shipmentInfo(row), ...customMessage(row) };
             if (row.recipientLinkCopied) info.recipientLinkCopied = true;
             return info;
         },

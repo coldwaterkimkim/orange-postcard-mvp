@@ -6,7 +6,7 @@ const iso = stamp => stamp === null ? null : new Date(stamp).toISOString();
 const localDay = stamp => Math.floor((stamp + 9 * HOUR) / DAY);
 const stages = {
     waiting: [], over24: ['waiting'], over72: ['waiting'], over7: ['review'],
-    undated: ['review'], held: ['review'], late: ['produce'], produce: [], ship: [], shipped: [],
+    undated: ['review'], held: ['review'], late: ['produce'], produce: [], ship: [], shipped: [], delivered: [],
 };
 const smsStates = ['queued', 'held', 'failed', 'unknown', 'expired', 'accepted', 'delivered', 'simulated'];
 
@@ -21,6 +21,7 @@ export function opsFilter(input) {
 }
 
 function stage(row, now) {
+    if (row.deliveredAt !== null) return 'delivered';
     if (row.shippedAt !== null) return 'shipped';
     if (row.blocked) return 'held';
     if (!row.approvedAt || row.approvedAt > now) return 'undated';
@@ -46,16 +47,18 @@ export function openOperations(db, clock, transaction, settleDue, sms) {
     const held = has('address_links', 'heldat') ? 'l.heldAt IS NOT NULL' : '0';
     const locator = has('orders', 'locator') ? 'o.locator' : 'NULL';
     const orders = db.prepare(`SELECT o.orderId AS id,o.amount,n.day,n.sequence,p.approvedAt,
-            a.orderId IS NOT NULL AS registered,a.readyAt,a.producedAt,a.shippedAt,
+            a.orderId IS NOT NULL AS registered,a.readyAt,a.producedAt,a.shippedAt,s.deliveredAt,
             (l.orderId IS NULL OR ${held}) AS blocked
         FROM orders o LEFT JOIN order_approvals p USING(orderId) LEFT JOIN address_links l USING(orderId)
         LEFT JOIN addresses a USING(orderId) LEFT JOIN postcard_numbers n USING(orderId)
+        LEFT JOIN shipments s ON s.id=a.shipmentId
         WHERE o.status='paid' ORDER BY p.approvedAt,o.orderId`);
     const inquiries = db.prepare(`SELECT i.id,i.createdAt,CASE WHEN i.status='pending' THEN 'pending' ELSE 'registration' END AS stage
         FROM inquiries i LEFT JOIN inquiry_replies r ON r.inquiryId=i.id
         WHERE i.status='pending' OR r.notificationStatus='failed' ORDER BY i.createdAt,i.id`);
-    const events = db.prepare(`SELECT id,kind,CASE WHEN kind<>'otp' THEN ref END AS ref,createdAt,state,attempts,reason
-        FROM local_sms_events ORDER BY createdAt DESC,id`);
+    const events = db.prepare(`SELECT id,kind,CASE WHEN kind IN ('arrival','shipped')
+            THEN (SELECT orderId FROM shipments WHERE id=e.ref) WHEN kind<>'otp' THEN ref END AS ref,createdAt,state,attempts,reason
+        FROM local_sms_events e ORDER BY createdAt DESC,id`);
     const reminder = db.prepare(`INSERT OR IGNORE INTO local_sms_events(id,kind,ref,createdAt,state)
         SELECT lower(hex(randomblob(32))),?,?,?,'simulated' WHERE NOT EXISTS (
             SELECT 1 FROM local_sms_events WHERE ref=? AND kind IN ('reminder24','reminder72') AND createdAt>?)`);
@@ -94,7 +97,7 @@ export function openOperations(db, clock, transaction, settleDue, sms) {
             for (const row of rows) {
                 const current = stage(row, now);
                 const keys = [current, ...stages[current]];
-                if (current !== 'shipped') keys.push('total');
+                if (current !== 'shipped' && current !== 'delivered') keys.push('total');
                 if (row.approvedAt && row.approvedAt <= now && localDay(row.approvedAt) === localDay(now)) {
                     keys.push('today');
                     counts.amount += row.amount;

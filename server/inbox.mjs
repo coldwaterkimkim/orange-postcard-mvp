@@ -1,12 +1,13 @@
 import { HttpError, fields } from './input.mjs';
-import { addressNotice, orderLinkLabel, orderLookupPath, paidNotice, reminder24Notice, replyLinkLabel, replyNotice, shippedNotice } from './sms-copy.mjs';
+import { addressNotice, legacyShippedNotice, orderLinkLabel, orderLookupPath, paidNotice,
+    reminder24Notice, replyLinkLabel, replyNotice, shippedLinkLabel, shippedNotice } from './sms-copy.mjs';
 
 const messages = {
     saved: '나중에 주소를 입력하려면 내 주문 링크를 열어 주세요.',
     address: addressNotice,
     reminder: reminder24Notice,
     resend: '엽서 주문 링크를 다시 보내드려요. 링크를 열어 진행 상황을 확인해 주세요.',
-    shipped: shippedNotice,
+    shipped: legacyShippedNotice,
 };
 const previews = ['reminder', 'resend', 'shipped'];
 
@@ -76,11 +77,16 @@ export function openInbox(db, smsFrom) {
         INSERT INTO inbox_messages(orderId,type) SELECT orderId,'address' FROM addresses WHERE true
             ON CONFLICT(orderId,type) DO NOTHING;
     `);
-    const list = db.prepare(`SELECT m.id,m.orderId,m.type,o.senderPhone AS phone,o.amount,o.locator,m.createdAt,m.fromPhone
-        FROM inbox_messages m JOIN orders o ON m.orderId=o.orderId ORDER BY m.id DESC`);
+    // Actual tracked notifications live in local_sms_events. Hide their earlier previews.
+    const list = db.prepare(`SELECT m.id,m.orderId,m.type,o.senderPhone AS phone,o.amount,o.locator,m.createdAt,m.fromPhone,
+            m.type='shipped' AND a.shippedAt IS NULL AS shippingPreview
+        FROM inbox_messages m JOIN orders o ON m.orderId=o.orderId
+        LEFT JOIN addresses a ON m.type='shipped' AND a.orderId=m.orderId
+        WHERE a.shipmentId IS NULL
+        ORDER BY m.id DESC`);
     const stampSender = db.prepare("UPDATE inbox_messages SET fromPhone=? WHERE orderId=? AND type='paid' AND fromPhone IS NULL");
     const insert = db.prepare('INSERT INTO inbox_messages(orderId,type) VALUES (?,?) ON CONFLICT(orderId,type) DO NOTHING');
-    const orderStatus = db.prepare(`SELECT o.status, a.orderId IS NOT NULL AS registered
+    const orderStatus = db.prepare(`SELECT o.status, a.orderId IS NOT NULL AS registered, a.shipmentId
         FROM orders o LEFT JOIN addresses a ON a.orderId=o.orderId WHERE o.orderId=?`);
     return {
         capturePaidSender(orderId) {
@@ -88,10 +94,11 @@ export function openInbox(db, smsFrom) {
             if (smsFrom) stampSender.run(smsFrom, orderId);
         },
         list(otherMessages) {
-            const rows = list.all().map(({ amount, fromPhone, locator, ...row }) => {
+            const rows = list.all().map(({ amount, fromPhone, locator, shippingPreview, ...row }) => {
                 if (row.type === 'saved') row.fromPhone = fromPhone ?? smsFrom;
                 if (row.type === 'paid' && fromPhone) row.fromPhone = fromPhone;
                 row.link = orderLookupPath(locator);
+                if (shippingPreview) return { ...row, linkLabel: shippedLinkLabel, text: shippedNotice };
                 row.linkLabel = orderLinkLabel;
                 return { ...row, text: row.type === 'paid' ? paidNotice(amount) : messages[row.type] };
             });
@@ -112,6 +119,7 @@ export function openInbox(db, smsFrom) {
             if (body.type === 'shipped' && !order.registered) {
                 throw new HttpError(409, '주소 등록 후 발송 알림을 미리 볼 수 있어요.');
             }
+            if (body.type === 'shipped' && order.shipmentId !== null) return { created: false };
             return { created: insert.run(body.orderId, body.type).changes === 1 };
         },
     };

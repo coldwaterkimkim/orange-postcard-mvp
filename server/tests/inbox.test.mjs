@@ -89,7 +89,10 @@ test('preview eligibility follows payment and address registration, even for a p
     assert.equal((await preview('reminder')).status, 409);
     assert.deepEqual(await preview('resend'), { status: 200, body: { created: true } });
     assert.deepEqual(await preview('shipped'), { status: 200, body: { created: true } });
-    assert.deepEqual((await inbox(app)).map(row => row.type), ['shipped', 'resend', 'address', 'reminder', 'paid']);
+    const messages = await inbox(app);
+    assert.deepEqual(messages.map(row => row.type), ['shipped', 'resend', 'address', 'reminder', 'paid']);
+    assert.equal(messages[0].linkLabel, '배송 확인하기');
+    assert.match(messages[0].text, /우편함에 도착하면 다시 안내/);
 });
 
 test('concurrent and restarted preview retries report whether a row was created', async t => {

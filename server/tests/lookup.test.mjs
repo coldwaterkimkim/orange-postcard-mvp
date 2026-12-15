@@ -109,8 +109,10 @@ test('authenticated sender lookup follows actual production and shipment without
     const before = (await list(app, cookie)).body.orders[0];
     assert.equal(before.fulfillmentStatus, 'ready_to_produce');
     for (const [action, fulfillmentStatus] of [['produce', 'ready_to_ship'], ['ship', 'shipped']]) {
-        assert.equal((await app.call(path + '/' + action, { headers, body: {} })).status, 200);
-        assert.deepEqual((await list(app, cookie)).body, { orders: [{ ...before, fulfillmentStatus }] });
+        const body = action === 'ship' ? { trackingNumber: '0123456789012' } : {};
+        assert.equal((await app.call(path + '/' + action, { headers, body })).status, 200);
+        assert.deepEqual((await list(app, cookie)).body, { orders: [{ ...before, fulfillmentStatus,
+            ...(action === 'ship' && { ...body, deliveredAt: null, lastTrackedAt: null }) }] });
     }
 });
 

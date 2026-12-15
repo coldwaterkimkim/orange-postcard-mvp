@@ -71,7 +71,7 @@ test('발송 지연은 제작 후 24시간부터 집계하고 미결제 모의 �
     await app.pay(order.ownerToken, 'approve');
     await app.call('/api/address', { token: order.ownerToken, body: { postcode: '01234', baseAddress: '가상로', detailAddress: '' } });
     const action = async name => app.call('/api/admin/orders/' + order.orderId + '/' + name,
-        { headers: await adminLogin(app,password), body: {} });
+        { headers: await adminLogin(app,password), body: name === 'ship' ? { trackingNumber: '0123456789012' } : {} });
     const path = '/api/admin/operations';
     const load = async filter => (await app.call(path, { headers: await adminLogin(app,password),
         body: filter ? { filter, offset: 0 } : undefined })).body;

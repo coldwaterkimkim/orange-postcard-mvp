@@ -1,8 +1,8 @@
-import { randomUUID } from 'node:crypto';
+import { randomInt, randomUUID } from 'node:crypto';
 import { fields, HttpError } from './input.mjs';
 import { atPort } from './postcode.mjs';
 
-const stages = ['awaiting_address', 'ready_to_produce', 'ready_to_ship', 'shipped', 'failed', 'cancelled'];
+const stages = ['awaiting_address', 'ready_to_produce', 'ready_to_ship', 'shipped', 'delivered', 'failed', 'cancelled'];
 
 // Follow the same approvals, number allocation, message and fulfillment rules as manual checkout.
 // This function is bound only to the disposable shop. No client-supplied contact or address fields.
@@ -16,8 +16,12 @@ function seedOrder(store, stage) {
     store.applyPaymentResult(ownerToken, { status: paid ? 'paid' : stage, dueAt: null });
     if (paid && stage !== 'awaiting_address') {
         store.registerAddress(ownerToken, { postcode: '00000', baseAddress: '가상시 테스트로', detailAddress: '테스트동' });
-        if (stage === 'ready_to_ship' || stage === 'shipped') store.fulfillment.advance(orderId, 'produce', {});
-        if (stage === 'shipped') store.fulfillment.advance(orderId, 'ship', {});
+        if (['ready_to_ship', 'shipped', 'delivered'].includes(stage)) store.fulfillment.advance(orderId, 'produce', {});
+        if (stage === 'shipped' || stage === 'delivered') {
+            const trackingNumber = String(randomInt(10 ** 13)).padStart(13, '0');
+            store.fulfillment.advance(orderId, 'ship', { trackingNumber });
+            if (stage === 'delivered') store.fulfillment.advance(orderId, 'deliver', { expectedTrackingNumber: trackingNumber });
+        }
     }
     const order = store.order(ownerToken);
     return {

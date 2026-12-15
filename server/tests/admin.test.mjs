@@ -8,6 +8,7 @@ import { cliAdminPassword } from '../admin-auth.mjs';
 import { adminLogin, fixture } from './helpers.mjs';
 
 const password = 'synthetic-local-admin-password';
+const shipping = { trackingNumber: '0123456789012' };
 const address = { postcode: '00000', baseAddress: '가상시 시험로', detailAddress: '합성동' };
 const root = '/api/admin/orders';
 const iso = ms => new Date(ms).toISOString();
@@ -94,7 +95,7 @@ test('admin list records real payment transitions including delayed approval and
     assert.deepEqual(await read(), paid);
 });
 
-test('admin list and detail expose scoped fields and the four fulfillment stages commit once with a single shipment message', async t => {
+test('admin list and detail expose scoped fields and production and dispatch commit once with a single shipment message', async t => {
     let now = Date.now();
     const app = await fixture(t, { adminPassword: password, clock: () => now });
     let headers = await login(app);
@@ -117,7 +118,7 @@ test('admin list and detail expose scoped fields and the four fulfillment stages
     const owner = () => app.call('/api/order', { token: buyer.ownerToken });
     const { shareToken, postcardNumber } = (await owner()).body;
     assert.equal((await ops(path)).body.order.fulfillmentStatus, 'awaiting_address');
-    assert.equal((await ops(path + '/ship', {})).status, 409);
+    assert.equal((await ops(path + '/ship', shipping)).status, 409);
     assert.equal((await ops(path + '/produce', {})).status, 409);
     assert.equal((await app.call(root + path, { token: buyer.ownerToken })).status, 401);
     assert.equal((await app.call(root + path + '/produce', { token: shareToken, body: {} })).status, 401);
@@ -139,20 +140,21 @@ test('admin list and detail expose scoped fields and the four fulfillment stages
     await app.call('/api/inbox/preview', { body: { orderId: buyer.orderId, type: 'shipped' } });
     const inbox = await app.call('/api/inbox');
     assert.equal((await ops(path)).body.order.shippedAt, null);
-    assert.equal((await ops(path + '/ship', {})).status, 409);
+    assert.equal((await ops(path + '/ship', shipping)).status, 409);
     assert.equal((await ops(path + '/produce', { orderId: older.orderId })).status, 400);
     const produced = await Promise.all([ops(path + '/produce', {}), ops(path + '/produce', {})]);
     assert.deepEqual(produced[0], produced[1]);
     assert.deepEqual(produced[0].body.order, { ...ready, producedAt: iso(now), fulfillmentStatus: 'ready_to_ship' });
     assert.equal((await owner()).body.fulfillmentStatus, 'ready_to_ship');
     now += 1000;
-    const shipped = await ops(path + '/ship', {});
-    assert.deepEqual(shipped.body.order, { ...produced[0].body.order, shippedAt: iso(now), fulfillmentStatus: 'shipped' });
+    const shipped = await ops(path + '/ship', shipping);
+    assert.deepEqual(shipped.body.order, { ...produced[0].body.order, ...shipping, shippedAt: iso(now),
+        deliveredAt: null, lastTrackedAt: null, fulfillmentStatus: 'shipped' });
     await app.stop();
     await app.boot();
     headers = await login(app);
     now += 1000;
-    assert.deepEqual(await ops(path + '/ship', {}), shipped);
+    assert.deepEqual(await ops(path + '/ship', shipping), shipped);
     assert.deepEqual(await ops(path + '/produce', {}), shipped);
     assert.equal((await owner()).body.fulfillmentStatus, 'shipped');
     assert.equal((await ops('/' + older.orderId)).body.order.fulfillmentStatus, 'ready_to_produce');
@@ -288,12 +290,13 @@ test('shipping once queues one notice; concurrent return/loss/reship logs never 
     const op = (action, body = {}) => app.call(root + '/' + orderId + '/' + action, { headers, body });
     const log = (kind, expectedCount, requestId) => op('incident', {
         kind, reason: '모의 사유', followUp: '모의 처리', expectedCount, requestId,
+        ...(kind === 'reshipped' && { trackingNumber: '0123456789013' }),
     });
     await app.pay(ownerToken, 'approve');
     await app.call('/api/address', { token: ownerToken, body: address });
     assert.equal((await log('lost', 0, 'synthetic-incident-1')).status, 409);
     await op('produce');
-    const [first, second] = await Promise.all([op('ship'),op('ship')]);
+    const [first, second] = await Promise.all([op('ship', shipping),op('ship', shipping)]);
     assert.deepEqual(first,second);
     const shipped = iso(now);
     assert.equal(first.body.order.shippedAt, shipped);
@@ -310,9 +313,9 @@ test('shipping once queues one notice; concurrent return/loss/reship logs never 
     assert.deepEqual(again.body.order.incidents.map(row => row.kind), ['reshipped','lost','returned']);
     assert.equal(again.body.order.shippedAt, shipped);
     assert.equal((await log('reshipped', 3, 'synthetic-incident-4')).status, 409);
-    assert.equal((await op('ship')).body.order.shippedAt, shipped);
+    assert.equal((await op('ship', shipping)).status, 409);
+    assert.equal((await op('ship', { trackingNumber: '0123456789013' })).body.order.shippedAt, shipped);
     const notices = (await app.call('/api/inbox')).body.messages.filter(row => row.type === 'shipped');
-    assert.equal(notices.length, 1);
-    assert.equal(notices[0].createdAt, shipped);
+    assert.deepEqual(notices.map(item => item.createdAt), [iso(now), shipped]);
     assert.doesNotMatch(JSON.stringify((await app.call('/api/order', { token: ownerToken })).body), /incidents|모의 사유/);
 });
