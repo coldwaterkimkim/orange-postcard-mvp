@@ -110,10 +110,10 @@ begin
     assert pg_temp.rpc('POST','admin/login','{"password":"wrong"}')->>'__error'='401', 'Wrong operator password';
     admin := pg_temp.rpc('POST','admin/login','{"password":"fixture-operator"}')->>'__session';
     assert admin ~ '^[0-9a-f]{64}$', 'Operator session';
-    assert pg_temp.rpc('POST','admin/orders/' || order_id || '/ship','{}',null,admin)->>'__error'='409', 'Order of fulfillment';
+    assert pg_temp.rpc('POST','admin/orders/' || order_id || '/ship','{"trackingNumber":"0000000000001"}',null,admin)->>'__error'='409', 'Order of fulfillment';
     perform pg_temp.rpc('POST','admin/orders/' || order_id || '/produce','{}',null,admin);
     assert pg_temp.rpc('GET','order','{}',token)->>'fulfillmentStatus'='ready_to_ship', 'Production status';
-    perform pg_temp.rpc('POST','admin/orders/' || order_id || '/ship','{}',null,admin);
+    perform pg_temp.rpc('POST','admin/orders/' || order_id || '/ship','{"trackingNumber":"0000000000001"}',null,admin);
     assert pg_temp.rpc('GET','lookup/orders','{}',null,customer)#>>'{orders,0,fulfillmentStatus}'='shipped', 'Shared shipment status';
 
     state := pg_temp.rpc('POST',admin_path || '/answer','{"body":"시험 답변"}',null,admin);

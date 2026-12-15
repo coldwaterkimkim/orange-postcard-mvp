@@ -111,7 +111,7 @@ begin
         '{"postcode":"01234","baseAddress":"가상로","detailAddress":"합성주소"}',link,null,'fixture')->>'registered'='true';
     admin := public.postcard_request('payapp-fixture','POST','/api/admin/login','{"password":"operator-fixture"}',null,null,'fixture')->>'__session';
     assert public.postcard_request('payapp-fixture','POST','/api/admin/orders/'||oid||'/produce','{}',null,admin,'fixture')#>>'{order,fulfillmentStatus}'='ready_to_ship';
-    assert public.postcard_request('payapp-fixture','POST','/api/admin/orders/'||oid||'/ship','{}',null,admin,'fixture')#>>'{order,fulfillmentStatus}'='shipped';
+    assert public.postcard_request('payapp-fixture','POST','/api/admin/orders/'||oid||'/ship','{"trackingNumber":"0000000000001"}',null,admin,'fixture')#>>'{order,fulfillmentStatus}'='shipped';
 end $$;
 reset role;
 do $$

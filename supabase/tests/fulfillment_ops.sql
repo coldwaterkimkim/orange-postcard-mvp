@@ -35,15 +35,15 @@ begin
     assert public.postcard_request('fixture-bridge','POST',search,'{"pageSize":101}',null,admin,'fixture')->>'__error'='400';
     assert public.postcard_request('fixture-bridge','POST',path || '/incident',incident,null,admin,'fixture')->>'__error'='409';
     perform public.postcard_request('fixture-bridge','POST',path || '/produce','{}',null,admin,'fixture');
-    result := public.postcard_request('fixture-bridge','POST',path || '/ship','{}',null,admin,'fixture');
+    result := public.postcard_request('fixture-bridge','POST',path || '/ship','{"trackingNumber":"0000000000001"}',null,admin,'fixture');
     original := result#>>'{order,shippedAt}';
     assert original is not null;
-    result := public.postcard_request('fixture-bridge','POST',path || '/ship','{}',null,admin,'fixture');
+    result := public.postcard_request('fixture-bridge','POST',path || '/ship','{"trackingNumber":"0000000000001"}',null,admin,'fixture');
     assert result#>>'{order,shippedAt}'=original;
     perform public.postcard_request('fixture-bridge','POST',path || '/incident',incident,null,admin,'fixture');
     result := public.postcard_request('fixture-bridge','POST',path || '/incident',incident,null,admin,'fixture');
     assert jsonb_array_length(result#>'{order,incidents}')=1;
-    incident := incident || '{"kind":"reshipped","requestId":"ops-incident-00002","expectedCount":1}'::jsonb;
+    incident := incident || '{"kind":"reshipped","trackingNumber":"0000000000002","requestId":"ops-incident-00002","expectedCount":1}'::jsonb;
     result := public.postcard_request('fixture-bridge','POST',path || '/incident',incident,null,admin,'fixture');
     assert result#>>'{order,incidents,0,kind}'='reshipped' and result#>>'{order,shippedAt}'=original;
     result := public.postcard_request('fixture-bridge','POST',search,'{"filter":"shipped"}',null,admin,'fixture');

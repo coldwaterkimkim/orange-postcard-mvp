@@ -21,7 +21,7 @@ begin
     assert result#>>'{order,onHold}'='true' and postcard.order_blocked(target);
     assert (select summary->>'onHold'='true' from postcard.customer_orders where orderid=target);
     begin
-        perform postcard.order_request('POST',url || '/ship','{"addressRevision":1}',null);
+        perform postcard.order_request('POST',url || '/ship','{"addressRevision":1,"trackingNumber":"0000000000001"}',null);
         assert false;
     exception when sqlstate 'P0001' then assert sqlerrm like '409:%'; end;
     result := postcard.order_request('POST',url || '/reissue','{"mode":"remake","addressRevision":1}',null);

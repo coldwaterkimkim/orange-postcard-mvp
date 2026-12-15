@@ -49,7 +49,7 @@ begin
         select 1 from (values
             ('paid', 'new', E'엽서 1장(3,900원) 결제가 완료되었습니다.\n받는 분의 주소를 입력하거나 주소 입력 링크를 공유해 주세요.\n내 엽서 확인하기\n' || postcard.order_sms_link('new')),
             ('address', 'new', E'받는 분의 주소가 등록되었습니다.\n내 엽서 확인하기\n' || postcard.order_sms_link('new')),
-            ('shipped', 'new', E'엽서를 우편으로 발송했습니다.\n내 엽서 확인하기\n' || postcard.order_sms_link('new')),
+            ('shipped', 'new', E'엽서를 발송했습니다.\n우편함에 도착하면 다시 안내해 드리겠습니다.\n배송 확인하기\n' || postcard.order_sms_link('new')),
             ('otp', 'fresh', '인증번호는 012345입니다. 3분 안에 입력해 주세요.'),
             ('reply', 'inquiry', E'남겨주신 문의에 답변이 등록되었습니다.\n답변 확인하기 https://orangepostcard.vercel.app/inquiries/?via=sms#inquiry')
         ) as expected(kind, ref, message)

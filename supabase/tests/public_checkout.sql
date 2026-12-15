@@ -82,7 +82,7 @@ begin
     perform postcard.order_request('POST','/api/address','{"postcode":"00000","baseAddress":"합성 주소","detailAddress":""}',share);
     assert postcard.sms_stop(item,stamp+interval '48 hours')='superseded';
     perform postcard.order_request('POST','/api/admin/orders/'||target||'/produce','{}',null);
-    perform postcard.order_request('POST','/api/admin/orders/'||target||'/ship','{}',null);
+    perform postcard.order_request('POST','/api/admin/orders/'||target||'/ship','{"trackingNumber":"0000000000001"}',null);
     assert (select count(*) from postcard.ops_messages where ref=target)=5;
     assert (select count(distinct kind) from postcard.sms_outbox where ref=target)=5;
     assert not exists(select from postcard.sms_outbox where ref<>target or phone<>'01000000000');
