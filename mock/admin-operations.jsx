@@ -10,7 +10,7 @@ const labels = {
     today: '신규 결제', amount: '결제 금액', pending: '미답변 문의', registration: '답변 문자 등록 실패',
     over24: '주소 미등록 24시간 이상', over72: '주소 미등록 72시간 이상', over7: '주소 미등록 7일 이상',
     payment_review: '결제 확인 필요', payment_issuing: '결제창 발급 중', payment_waiting: '결제 통보 대기',
-    ship_late: '발송 지연', late: '제작 대기 48시간 이상', held: '처리 보류', undated: '결제 시각 미확인', shipped: '발송 완료',
+    ship_late: '발송 지연', late: '제작 대기 48시간 이상', held: '처리 보류', undated: '결제 시각 미확인', shipped: '배송 중', delivered: '도착 완료',
     ...Object.fromEntries(Object.entries(deliveryLabels).map(([key, label]) => ['sms_' + key, label])),
 };
 const attention = {
@@ -19,7 +19,7 @@ const attention = {
 };
 const categories = {
     all: '모든 문자', otp: '인증번호', reply: '문의 답변', paid: '결제 완료', address: '주소 등록',
-    reminder24: '주소 미등록 1차', reminder72: '주소 미등록 2차', shipped: '우편 발송',
+    reminder24: '주소 미등록 1차', reminder72: '주소 미등록 2차', shipped: '우편 발송', arrival: '우편함 도착',
 };
 const backupStatus = { off: '보고 꺼짐', ok: '정상', stale: '지연', failed: '실패', unknown: '확인 필요' };
 const alerts = {

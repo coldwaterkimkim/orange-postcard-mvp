@@ -5,7 +5,8 @@ const stages = [
     ['awaiting_address', '결제 완료 · 주소 대기'],
     ['ready_to_produce', '주소 등록 · 제작 대기'],
     ['ready_to_ship', '제작 완료 · 발송 대기'],
-    ['shipped', '발송 완료'],
+    ['shipped', '배송 중'],
+    ['delivered', '도착 완료'],
     ['failed', '결제 실패'],
     ['cancelled', '결제 취소'],
 ];

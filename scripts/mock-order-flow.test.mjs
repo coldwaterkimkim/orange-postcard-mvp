@@ -481,10 +481,16 @@ async function expectAddressProgress(page, registered) {
   assert.ok(stepsBox.y >= titleBox.y + titleBox.height, '제목과 단계가 겹치지 않는다');
   assert.ok(noteBox.y >= stepsBox.y + stepsBox.height - 1);
   const items = progress.getByRole('listitem');
-  await expect(items).toHaveCount(5);
+  await expect(items).toHaveCount(6);
   const labels = ['작성 완료', '결제 완료', registered ? '주소 등록 완료' : '주소 등록 현재',
-    registered ? '제작 현재' : '제작 예정', '발송 예정'];
+    registered ? '제작 현재' : '제작 예정', '발송 예정', '도착 예정'];
   for (const [index, label] of labels.entries()) await expect(items.nth(index)).toHaveAccessibleName(label);
+  const boxes = await progress.locator('.progress-label').evaluateAll(labels => labels.map(label => {
+    const { left, right, height } = label.getBoundingClientRect();
+    return { left, right, height };
+  }));
+  for (let i = 1; i < boxes.length; i++) assert.ok(boxes[i].left >= boxes[i - 1].right, '진행 단계 문구가 겹치지 않는다');
+  if (page.viewportSize().width >= 375) assert.equal(boxes[2].height, boxes[0].height);
   const current = progress.locator('[aria-current="step"]');
   await expect(current).toHaveCount(1);
   await expect(current).toHaveAccessibleName(registered ? '제작 현재' : '주소 등록 현재');

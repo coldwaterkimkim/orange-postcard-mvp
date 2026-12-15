@@ -74,7 +74,7 @@ body { margin: 0; background: var(--paper); color: var(--ink); font-family: Pret
 .paid-description { margin: 14px 0 0; color: var(--muted); font-size: 15px; line-height: 1.55; text-align: center; }
 .paid-progress {
     --done: #2d714b; --track: #98938d; --marker: 14px;
-    display: grid; grid-template-columns: var(--marker) repeat(4, minmax(0, 1fr));
+    display: grid; grid-template-columns: var(--marker); grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr);
     list-style: none; margin: 20px 0 0; padding: 0;
 }
 .paid-progress li {
@@ -90,6 +90,15 @@ body { margin: 0; background: var(--paper); color: var(--ink); font-family: Pret
 .paid-progress .is-complete .progress-marker { background: var(--done); border-color: var(--done); color: white; font-size: 10px; line-height: 1; font-weight: 700; }
 .paid-progress [aria-current="step"] { color: var(--done); font-weight: 600; }
 .paid-progress [aria-current="step"] .progress-marker { border: 2px solid var(--done); }
+@container (max-width: 280px) {
+    .paid-progress li:nth-child(3) .progress-label {
+        width: 2.1em; white-space: normal; word-break: keep-all; overflow-wrap: normal; text-align: center;
+    }
+}
+.paid-tracking { border-top: 1px solid var(--line); padding: 18px 0 8px; }
+.paid-tracking p { display: flex; align-items: baseline; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; margin: 0 0 12px; font-size: 14px; }
+.paid-tracking strong { font-size: 17px; font-variant-numeric: tabular-nums; }
+.paid-tracking a { background: white; text-decoration: none; color: inherit; }
 .paid-address, .paid-share { border-top: 1px solid var(--line); padding: 18px 0 16px; }
 .paid-address h2, .paid-share h2 { margin: 0; color: #716b64; font-size: 13px; font-weight: 650; }
 .paid-address > .action { margin-top: 18px; }

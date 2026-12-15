@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { api } from './client.js';
+import { legacyShipment } from './fulfillment.js';
 import { orderNumberLabel } from './order-label.mjs';
 import { useRefreshPace, useVisibleRefresh } from './visible-refresh.js';
 import { ShipConfirmation, ShippingHistory } from './admin-shipping.jsx';
@@ -15,7 +16,8 @@ const localTools = typeof __POSTCARD_INCLUDE_INBOX__ === 'undefined' || __POSTCA
 const filters = [
     ['ready_to_produce', '제작할 엽서'],
     ['ready_to_ship', '발송할 엽서'],
-    ['shipped', '발송 완료'],
+    ['shipped', '배송 중'],
+    ['delivered', '도착 완료'],
     ['awaiting_address', '주소 대기'],
     ['held', '처리 보류'],
     ['unpaid', '미결제'],
@@ -23,7 +25,7 @@ const filters = [
 ];
 const stages = {
     awaiting_address: '주소 대기', ready_to_produce: '제작 대기',
-    ready_to_ship: '발송 대기', shipped: '발송 완료',
+    ready_to_ship: '발송 대기', shipped: '배송 중', delivered: '도착 완료',
     pending: '결제 대기', processing: '결제 확인 중', failed: '결제 실패', cancelled: '결제 취소',
 };
 const actions = {
@@ -36,6 +38,7 @@ const dateFormat = new Intl.DateTimeFormat('ko-KR', {
 });
 function stageName(order) {
     if (order.onHold) return '처리 보류';
+    if (legacyShipment(order)) return '발송 완료';
     if (order.fulfillmentStatus === 'ready_to_produce') {
         if (order.rework === 'envelope') return '봉투 교체';
         if (order.rework === 'remake') return '재제작';
@@ -44,7 +47,7 @@ function stageName(order) {
 }
 const stageTimeFields = {
     awaiting_address: 'paidAt', ready_to_produce: 'readyAt',
-    ready_to_ship: 'producedAt', shipped: 'shippedAt', pending: 'createdAt',
+    ready_to_ship: 'producedAt', shipped: 'shippedAt', delivered: 'deliveredAt', pending: 'createdAt',
     processing: 'paymentUpdatedAt', failed: 'paymentUpdatedAt', cancelled: 'paymentUpdatedAt',
 };
 function StageTime({ order }) {
@@ -118,7 +121,9 @@ function OrderDetail({ id, summary, onBack, onUpdate, onDenied }) {
             if (action) {
                 if (action.endpoint === 'produce') onBack();
                 onUpdate(result);
-                setNotice(({ produce: '제작 완료를 기록했어요.', ship: '발송을 등록했어요.', incident: '처리 이력을 저장했어요.', hold: '처리를 보류했어요.',
+                setNotice(({ produce: '제작 완료를 기록했어요.', ship: '발송을 등록했어요.',
+                    'correct-tracking': '준등기 번호를 정정했어요.', deliver: '도착 완료로 등록했어요.',
+                    incident: '처리 이력을 저장했어요.', hold: '처리를 보류했어요.',
                     resume: '보류를 해제했어요.', reissue: '기존 링크를 폐기하고 새 주소 입력 링크를 발급했어요.' })[action.endpoint]);
             }
         } catch (e) {
@@ -153,14 +158,17 @@ function OrderDetail({ id, summary, onBack, onUpdate, onDenied }) {
 
     // Refresh the private detail only after the compact list signals a change.
     const outdated = Boolean(order && summary &&
-        (order.fulfillmentStatus !== summary.fulfillmentStatus || order.status !== summary.status || order.addressRevision !== summary.addressRevision));
+        (order.fulfillmentStatus !== summary.fulfillmentStatus || order.status !== summary.status ||
+            order.addressRevision !== summary.addressRevision ||
+            ('trackingNumber' in summary && order.trackingNumber !== summary.trackingNumber) ||
+            ('lastTrackedAt' in summary && order.lastTrackedAt !== summary.lastTrackedAt)));
     useEffect(() => {
         if (outdated) load(null, true);
     }, [summary, outdated, load]);
 
     const action = order && !order.onHold && actions[order.fulfillmentStatus];
     function run(next) {
-        if (next.endpoint === 'incident') return load(next);
+        if (['incident', 'correct-tracking', 'deliver'].includes(next.endpoint)) return load(next);
         return load({ ...next, body: { ...next.body, addressRevision: order.addressRevision ?? 0 } });
     }
     return <section className="admin-detail" aria-labelledby="admin-detail-title">
@@ -182,14 +190,15 @@ function OrderDetail({ id, summary, onBack, onUpdate, onDenied }) {
             <h3>엽서 본문</h3>
             <p className="admin-message">{order.message}</p>
             <dl className="admin-facts admin-times">
-                {[['paidAt', '결제 완료'], ['readyAt', '주소 등록'], ['producedAt', '제작 완료'], ['shippedAt', '발송 등록']]
+                {[['paidAt', '결제 완료'], ['readyAt', '주소 등록'], ['producedAt', '제작 완료'], ['shippedAt', '발송 등록'],
+                    ['lastTrackedAt', '최근 배송조회'], ['deliveredAt', '도착 완료']]
                     .map(([key, label]) => order[key] && <React.Fragment key={key}>
                         <dt>{label}</dt><dd><time dateTime={order[key]}>{dateFormat.format(new Date(order[key]))}</time></dd>
                     </React.Fragment>)}
             </dl>
             {notice && <p role="status" className="admin-notice">{notice}</p>}
             {action?.endpoint === 'ship' && <ShipConfirmation key={'ship-' + (order.addressRevision ?? 0)} order={order} disabled={busy || outdated} run={run} />}
-            {order.shippedAt && <ShippingHistory key={'shipping-' + (order.incidents?.length || 0)} order={order}
+            {order.shippedAt && <ShippingHistory key={[order.trackingNumber, order.fulfillmentStatus, order.incidents?.length].join(':')} order={order}
                 disabled={busy || outdated} run={run} dateFormat={dateFormat} />}
             {action?.endpoint === 'produce' && <button type="button" className="postcard-cta action" disabled={busy || outdated}
                 onClick={() => run(action)}>{busy ? '처리 중…' : order.rework === 'envelope'
@@ -351,7 +360,8 @@ function AdminDesk({ entry }) {
         setQueue(previous => {
             const updated = { orderId: order.orderId, addressRevision: order.addressRevision, onHold: order.onHold,
                 rework: order.rework, status: order.status, fulfillmentStatus: order.fulfillmentStatus,
-                readyAt: order.readyAt, producedAt: order.producedAt, shippedAt: order.shippedAt };
+                readyAt: order.readyAt, producedAt: order.producedAt, shippedAt: order.shippedAt,
+                trackingNumber: order.trackingNumber, deliveredAt: order.deliveredAt, lastTrackedAt: order.lastTrackedAt };
             return { ...previous, selected: updated,
                 orders: previous.orders.map(row => row.orderId === order.orderId ? { ...row, ...updated } : row) };
         });

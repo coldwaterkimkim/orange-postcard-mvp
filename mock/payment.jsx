@@ -1,4 +1,4 @@
-import { orderActor, orderKeys, paidRedirect, paidView, paymentWindow, retryPayment, whenVisible } from './analytics.mjs';
+import { orderActor, orderKeys, paidRedirect, paidView, paymentWindow, retryPayment, track, whenVisible } from './analytics.mjs';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { payappEnabled } from './cloud-runtime.js';
 import { PayappActions } from './payapp.jsx';
@@ -6,7 +6,7 @@ import { useOrderSession } from './order-session.js';
 import { lookupPath, forgetOrder } from './order-access.js';
 import { api, orderPath, won } from './client.js';
 import { SenderAddress } from './address.jsx';
-import { fulfillmentState, fulfillmentStates } from './fulfillment.js';
+import { fulfillmentFinished, fulfillmentState, fulfillmentStates, legacyShipment, trackingURL } from './fulfillment.js';
 import { useRefreshPace, useVisibleRefresh } from './visible-refresh.js';
 import { ShareOptions } from './share.jsx';
 import { forgetPendingOrder } from './pending-orders.js';
@@ -71,9 +71,8 @@ export function useOrder(token, watchStatus = null) {
         return cancelRead;
     }, [refresh, cancelRead]);
 
-    const shipped = order?.fulfillmentStatus === 'shipped';
     const interval = order?.status === 'processing' ? 1000 : order?.status === watchStatus ? delay : null;
-    useVisibleRefresh(refresh, cancelRead, shipped ? null : interval);
+    useVisibleRefresh(refresh, cancelRead, order && fulfillmentFinished(order) ? null : interval);
 
     function rememberGiftMessage(giftMessage) {
         // A GET started before the confirmed edit must not restore the older wording.
@@ -187,11 +186,18 @@ function MockPay({ token, order, error, refresh }) {
     </>;
 }
 
-function OrderProgress({ stage }) {
+const steps = ['작성', '결제', '주소 등록', '제작', '발송', '도착'];
+const deliveryTime = new Intl.DateTimeFormat('ko-KR', {
+    timeZone: 'Asia/Seoul', year: 'numeric', month: 'long', day: 'numeric',
+    hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+});
+
+function OrderProgress({ stage, legacy }) {
     const completed = 2 + fulfillmentStates.indexOf(stage);
-    const current = stage === 'awaiting_address' || stage === 'ready_to_produce' ? completed : null;
+    const current = ['awaiting_address', 'ready_to_produce', 'shipped'].includes(stage) ? completed : null;
+    const labels = legacy ? steps.slice(0, -1) : steps;
     return <ol className="paid-progress" role="list" aria-label="엽서 진행 상황">
-        {['작성', '결제', '주소 등록', '제작', '발송'].map((label, index) => {
+        {labels.map((label, index) => {
             const status = index < completed ? '완료' : index === current ? '현재' : '예정';
             return <li key={label} aria-label={`${label} ${status}`}
                 aria-current={status === '현재' ? 'step' : undefined}
@@ -258,6 +264,8 @@ function PaidOrder({ token, order, error, refresh, backLink, rememberGiftMessage
     const registered = stage !== 'awaiting_address';
     const shipping = stage === 'ready_to_ship';
     const shipped = stage === 'shipped';
+    const delivered = stage === 'delivered';
+    const tracking = (shipped || delivered) && !order.onHold && trackingURL(order.trackingNumber);
     const { copied, markCopied } = useRecipientLinkCopied(token, order.orderId, order.recipientLinkCopied === true, order.addressRevision);
     const focusTarget = useRef(null);
     const wasRegistered = useRef(registered);
@@ -283,10 +291,17 @@ function PaidOrder({ token, order, error, refresh, backLink, rememberGiftMessage
         step = '처리 보류';
         heading = '주문을 확인하고 있어요';
         description = '확인이 끝나면 다음 단계를 안내해 드릴게요.';
+    } else if (delivered) {
+        step = '배달 완료';
+        heading = '엽서가 우편함에 도착했어요.';
+        description = order.deliveredAt && <time dateTime={order.deliveredAt}>
+            {deliveryTime.format(new Date(order.deliveredAt))}
+        </time>;
     } else if (shipped) {
         step = '발송 완료';
         heading = '엽서를 발송했어요';
-        description = <>{recipientLabel(order.receiverName)} 우편으로 전달될 예정이에요.</>;
+        description = tracking ? '우편함에 도착하면 문자로 알려드릴게요.'
+            : <>{recipientLabel(order.receiverName)} 우편으로 전달될 예정이에요.</>;
     } else if (shipping) {
         step = '제작 완료 · 발송 대기';
         heading = '엽서 제작을 마쳤어요';
@@ -308,12 +323,20 @@ function PaidOrder({ token, order, error, refresh, backLink, rememberGiftMessage
             <p className="paid-receipt"><span>결제 완료 · 엽서 1장</span><strong>{won(order.amount)}</strong></p>
         </header>
         <div className="paid-intro">
-            <p className="paid-step">{step}</p>
+            <p className="paid-step" aria-live="polite">{step}</p>
             <h1 className={registered ? undefined : 'paid-entry-title'}
                 ref={registered ? focusTarget : undefined} tabIndex={-1}>{heading}</h1>
-            <OrderProgress stage={stage} />
-            <p className="paid-description">{description}</p>
+            <OrderProgress stage={stage} legacy={legacyShipment(order)} />
+            {description && <p className="paid-description">{description}</p>}
         </div>
+        {tracking && <section className="paid-tracking ph-no-capture" aria-label="준등기 배송 정보">
+            <p>준등기 번호 <strong>{order.trackingNumber}</strong></p>
+            <a className="secondary paid-outline" href={tracking} target="_blank" rel="noopener noreferrer"
+                referrerPolicy="no-referrer" title="새 창에서 열기"
+                onClick={() => keys.order_key && track('delivery_tracking_clicked', { order_key: keys.order_key })}>
+                우체국 배송조회
+            </a>
+        </section>}
         {error && <OrderIssue error={error} retry={refresh} />}
         {!registered && !order.onHold && <>
             <section className="paid-address" aria-labelledby="paid-address-title">

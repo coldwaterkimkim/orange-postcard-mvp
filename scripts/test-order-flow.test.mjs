@@ -9,7 +9,8 @@ const stages = [
     ['결제 완료 · 주소 대기', '주소 등록 현재'],
     ['주소 등록 · 제작 대기', '제작 현재'],
     ['제작 완료 · 발송 대기', '제작 완료'],
-    ['발송 완료', '발송 완료'],
+    ['배송 중', '도착 현재'],
+    ['도착 완료', '도착 완료'],
     ['결제 실패', null],
     ['결제 취소', null],
 ];
@@ -43,7 +44,7 @@ for (const engine of [chromium, webkit]) {
         await page.locator('#admin-password').fill(password);
         await button(page, '로그인').click();
         await button(page, '테스트 주문 만들기').click();
-        await expect(page.getByRole('radio')).toHaveCount(6);
+        await expect(page.getByRole('radio')).toHaveCount(stages.length);
         for (const width of [320, 375, 390, 395, 430, 1000]) {
             await page.setViewportSize({ width, height: 844 });
             assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
@@ -80,6 +81,24 @@ for (const engine of [chromium, webkit]) {
                 await expect(order.getByRole('listitem', { name: '주소 등록 현재' })).toBeVisible();
                 assert.equal(new URL(order.url()).hash, '');
             }
+            if (label === '배송 중' || label === '도착 완료') {
+                const tracking = order.getByRole('link', { name: '우체국 배송조회' });
+                await expect(tracking).toBeVisible();
+                await expect(order.locator('.paid-tracking strong')).toHaveText(/^\d{13}$/);
+                if (label === '배송 중') {
+                    // Before tracking was introduced, a shipped order had no later event.
+                    await order.route('**/api/admin/sandbox/order', async route => {
+                        const response = await route.fetch();
+                        const { trackingNumber, lastTrackedAt, deliveredAt, ...legacy } = await response.json();
+                        await route.fulfill({ response, json: legacy });
+                    });
+                    await order.reload();
+                    await expect(order.getByRole('listitem', { name: '발송 완료' })).toBeVisible();
+                    await expect(order.locator('.paid-progress li')).toHaveCount(5);
+                    await expect(tracking).toHaveCount(0);
+                    await expect(order.locator('.paid-description')).toContainText('우편으로 전달될 예정이에요.');
+                }
+            }
             await order.close();
             if (label === stages[0][0]) {
                 for (const [name, path] of [['엽서 공유 화면','/address/'], ['선물 공유 화면','/gift-address/']]) {
@@ -93,10 +112,11 @@ for (const engine of [chromium, webkit]) {
         }
         const queue = await popup('테스트 주문 관리');
         await expect(button(queue, '테스트 주문 만들기')).toHaveCount(0);
-        await expect(queue.getByRole('button', { name: /전체 주문/ })).toContainText('6');
+        await expect(queue.getByRole('button', { name: /전체 주문/ })).toContainText(String(stages.length));
         await queue.close();
         const inbox = await popup('개발 문자함');
         await expect(inbox.locator('.inbox-list')).toContainText('결제');
+        await expect(inbox.getByRole('heading', { name: '우편함 도착 안내' })).toHaveCount(1);
         await inbox.close();
         await expect(page.getByRole('button', { name: /전체 주문/ })).toContainText('0');
         await button(page, '테스트 주문 초기화').click();

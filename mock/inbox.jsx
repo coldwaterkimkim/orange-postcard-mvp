@@ -5,7 +5,7 @@ import { displayPhone } from '../write/phone-field.jsx';
 const eventNames = {
     reminder24: '주소 미등록 1차 안내', reminder72: '주소 미등록 2차 안내',
     paid: '결제 완료', address: '주소 등록 완료', reminder: '주소 입력 안내',
-    resend: '주문 링크 다시 받기', shipped: '우편 접수 안내', saved: '나중에 주소 입력하기',
+    resend: '주문 링크 다시 받기', shipped: '우편 접수 안내', arrival: '우편함 도착 안내', saved: '나중에 주소 입력하기',
     'lookup-code': '내 엽서 조회 인증번호', 'inquiry-answer': '문의 답변 도착',
 };
 const previewTypes = ['reminder', 'resend', 'shipped'];

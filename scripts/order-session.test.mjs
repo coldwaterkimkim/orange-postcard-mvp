@@ -6,7 +6,7 @@ import { start } from '../server/dev.mjs';
 import { draft } from '../server/tests/helpers.mjs';
 
 for (const mode of ['다른 탭 로그아웃', '인증 만료']) {
-    test('발송 완료 목록과 상세는 주기 조회 없이 닫힌다 · ' + mode, async t => {
+    test('도착 완료 목록과 상세는 주기 조회 없이 닫힌다 · ' + mode, async t => {
         let now = Date.now();
         const password = 'synthetic-only-session';
         const app = await start({ host: '127.0.0.1', port: 0, filename: ':memory:', adminPassword: password, clock: () => now });
@@ -27,7 +27,11 @@ for (const mode of ['다른 탭 로그아웃', '인증 만료']) {
         await post('mock-payment', { outcome: 'approve' }, ownerToken);
         await post('address', { postcode: '01234', baseAddress: '예시로', detailAddress: '합성동' }, ownerToken);
         await post('admin/login', { password });
-        for (const action of ['produce','ship']) await post('admin/orders/' + orderId + '/' + action, {});
+        const path = 'admin/orders/' + orderId + '/';
+        const trackingNumber = '0012345678901';
+        await post(path + 'produce', {});
+        await post(path + 'ship', { trackingNumber });
+        await post(path + 'deliver', { expectedTrackingNumber: trackingNumber });
         const list = await ctx.newPage();
         await list.clock.install();
         await list.goto('/my-postcards/');
@@ -38,20 +42,20 @@ for (const mode of ['다른 탭 로그아웃', '인증 만료']) {
         const { messages } = await (await ctx.request.get('/api/inbox')).json();
         await list.locator('#lookup-code').fill(messages.find(m => m.type === 'lookup-code').text.match(/\b\d{6}\b/)[0]);
         await list.getByRole('button', { name: '인증하고 내 엽서 보기' }).click();
-        const row = list.getByRole('link', { name: /발송 완료/ });
+        const row = list.getByRole('link', { name: /도착 완료/ });
         await expect(row).toBeVisible();
         now += 1_740_000;
         await list.reload();
         await expect(row).toBeVisible();
         const detail = await ctx.newPage();
         await detail.goto(await row.getAttribute('href'));
-        const title = detail.getByRole('heading', { name: '엽서를 발송했어요' });
+        const title = detail.getByRole('heading', { name: '엽서가 우편함에 도착했어요.' });
         await expect(title).toBeVisible();
         const owner = await ctx.newPage();
         await owner.goto('/');
         await owner.evaluate(token => sessionStorage.setItem('postcard.mock.order-access', token), ownerToken);
         await owner.goto('/complete/');
-        const receipt = owner.getByRole('heading', { name: '엽서를 발송했어요' });
+        const receipt = owner.getByRole('heading', { name: '엽서가 우편함에 도착했어요.' });
         await expect(receipt).toBeVisible();
         let reads = 0;
         ctx.on('request', req => { if (/\/api\/(?:lookup\/)?orders?$/.test(req.url())) reads++; });

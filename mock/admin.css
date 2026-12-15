@@ -148,13 +148,21 @@
 .admin-shipping-history { font-size: 14px; overflow-wrap: anywhere; }
 .admin-shipping-history form, .admin-shipping-history label { display: grid; gap: 6px; min-width: 0; }
 .admin-shipping-history label { font-weight: 650; }
-.admin-shipping-history :is(input, select) { min-height: 44px; min-width: 0; width: 100%; box-sizing: border-box; padding: 8px; font: inherit; font-weight: 400; font-size: 16px; border: 1px solid var(--line); border-radius: 4px; }
+.admin-shipping-history :is(input:not([type="checkbox"]), select), .tracking-field input { min-height: 44px; min-width: 0; width: 100%; box-sizing: border-box; padding: 8px; font: inherit; font-weight: 400; font-size: 16px; border: 1px solid var(--line); border-radius: 4px; }
 .admin-shipping-history ol { padding: 0; list-style: none; }
 .admin-shipping-history li { padding: 10px 0; border-bottom: 1px solid var(--line); }
 .admin-shipping-history p { margin: 4px 0; color: var(--muted); }
 .admin-page .admin-ship-dialog { max-width: min(420px, 92vw); padding: 20px; }
 .admin-ship-dialog h3 { margin-top: 0; }
 .admin-ship-dialog .secondary { width: 100%; }
+.admin-tracking, .admin-ship-dialog form, .admin-ship-dialog .tracking-field { display: grid; gap: 10px; min-width: 0; }
+.admin-tracking > div { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px; }
+.admin-tracking strong, .tracking-field input { font-variant-numeric: tabular-nums; }
+.admin-page .admin-ship-dialog :is(h3, p, .action) { margin: 0; }
+.admin-page .admin-ship-dialog .action { padding-inline: 8px; }
+.admin-page .admin-ship-dialog .tracking-check { display: flex; align-items: center; gap: 10px; min-height: 44px; }
+.tracking-check input { flex: none; width: 20px; height: 20px; }
+.tracking-field small { color: #982716; font-size: 14px; font-weight: 400; }
 
 .admin-page .admin-tabs { flex-wrap: wrap; }
 .admin-operations .admin-panel-heading { flex-wrap: wrap; column-gap: 8px; }

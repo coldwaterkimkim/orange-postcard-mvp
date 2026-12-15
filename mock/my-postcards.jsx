@@ -5,7 +5,7 @@ import { useOrderSession } from './order-session.js';
 import { api } from './client.js';
 import { detailPath, validReference } from './order-access.js';
 import { orderNumberLabel, recipientLabel } from './order-label.mjs';
-import { customerStageLabels, fulfillmentState } from './fulfillment.js';
+import { customerStageLabels, fulfillmentFinished, fulfillmentState, legacyShipment } from './fulfillment.js';
 import { useRefreshPace, useVisibleRefresh } from './visible-refresh.js';
 
 const scrollKey = 'postcard.lookup.scroll';
@@ -34,7 +34,7 @@ function OrderList({ orders, onEdit, loggingOut }) {
             return <li key={order.orderId}><a href={detailPath(order.orderId)} onClick={rememberPosition}>
                 <strong>{recipientLabel(order.receiverName)}</strong>
                 <span className={stage === 'awaiting_address' ? 'lookup-status needs-address' : 'lookup-status'}>
-                    <span className="lookup-state">{order.onHold ? '처리 보류' : customerStageLabels[stage]}</span>
+                    <span className="lookup-state">{order.onHold ? '처리 보류' : legacyShipment(order) ? '발송 완료' : customerStageLabels[stage]}</span>
                     <span className="lookup-arrow" aria-hidden="true" />
                 </span>
                 <span className="lookup-date">{orderNumberLabel(order)}</span>
@@ -129,7 +129,7 @@ export function MyPostcards({ token }) {
         };
     }, [refresh]);
 
-    const hasActiveOrders = orders.some(order => order.fulfillmentStatus !== 'shipped');
+    const hasActiveOrders = orders.some(order => !fulfillmentFinished(order));
     useVisibleRefresh(refresh, cancelRead, screen === 'orders' && hasActiveOrders ? delay : null, !['verify', 'unavailable'].includes(screen) && !loggingOut);
 
     useLayoutEffect(() => {
